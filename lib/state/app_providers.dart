@@ -1,0 +1,1545 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
+import 'package:uuid/uuid.dart';
+
+import '../core/models/app_settings.dart';
+import '../core/models/bird_detection.dart';
+import '../core/models/recording_cycle.dart';
+import '../core/models/recording_session.dart';
+import '../core/models/schedule_config.dart';
+import '../core/models/upload_queue_item.dart';
+import '../core/models/weather_snapshot.dart';
+import '../core/models/webdav_config.dart';
+import '../services/audio_decoder_service.dart';
+import '../services/birdnet_service.dart';
+import '../services/database_service.dart';
+import '../services/device_health_service.dart';
+import '../services/location_service.dart';
+import '../services/notification_service.dart';
+import '../services/scheduler_service.dart';
+import '../services/settings_storage.dart';
+import '../services/solar_calculator.dart';
+import '../services/spectrogram_service.dart';
+import '../services/wav_utils.dart';
+import '../services/weather_service.dart';
+import '../services/webdav_service.dart';
+
+const _uuid = Uuid();
+
+final birdNetServiceProvider = Provider<BirdNetService>((ref) {
+  final service = BirdNetService();
+  ref.onDispose(() {
+    service.dispose();
+  });
+  return service;
+});
+
+final birdNetInitProvider = FutureProvider<void>((ref) async {
+  final service = ref.watch(birdNetServiceProvider);
+  await service.initializeWorker();
+  await DatabaseService.instance.recoverInterruptedSessions();
+  final settings = await SettingsStorage.loadAppSettings();
+  if (settings.deletionPolicy == LocalDeletionPolicy.autoPruneExpired &&
+      settings.retentionDays > 0) {
+    await DatabaseService.instance.pruneSessionsOlderThan(
+      settings.retentionDays,
+    );
+  }
+});
+
+final gpsAcquiringProvider =
+    NotifierProvider<GpsAcquiringNotifier, bool>(GpsAcquiringNotifier.new);
+
+class GpsAcquiringNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setAcquiring(bool value) => state = value;
+}
+
+enum SettingsJumpTarget { weatherLookup }
+
+class SettingsJumpRequest {
+  final int seq;
+  final SettingsJumpTarget target;
+
+  const SettingsJumpRequest({required this.seq, required this.target});
+}
+
+final activeTabProvider =
+    NotifierProvider<ActiveTabNotifier, int>(ActiveTabNotifier.new);
+
+class ActiveTabNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setTab(int index) => state = index;
+}
+
+final settingsJumpProvider =
+    NotifierProvider<SettingsJumpNotifier, SettingsJumpRequest?>(
+  SettingsJumpNotifier.new,
+);
+
+class SettingsJumpNotifier extends Notifier<SettingsJumpRequest?> {
+  int _seq = 0;
+
+  @override
+  SettingsJumpRequest? build() => null;
+
+  void jumpTo(SettingsJumpTarget target) {
+    state = SettingsJumpRequest(seq: ++_seq, target: target);
+  }
+}
+
+final appSettingsProvider =
+    AsyncNotifierProvider<AppSettingsNotifier, AppSettings>(
+  AppSettingsNotifier.new,
+);
+
+class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
+  final _locationService = LocationService();
+
+  @override
+  Future<AppSettings> build() async {
+    final loaded = await SettingsStorage.loadAppSettings();
+    if (loaded.useGpsLocation) {
+      unawaited(_refreshGpsSilently(loaded));
+    }
+    return loaded;
+  }
+
+  Future<void> _refreshGpsSilently(AppSettings current) async {
+    ref.read(gpsAcquiringProvider.notifier).setAcquiring(true);
+    try {
+      final loc = await _locationService.getCurrentLocation();
+      if (loc != null) {
+        final updated = current.copyWith(
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          gpsAccuracyMeters: loc.accuracyMeters,
+        );
+        await SettingsStorage.saveAppSettings(updated);
+        state = AsyncData(updated);
+      }
+    } finally {
+      ref.read(gpsAcquiringProvider.notifier).setAcquiring(false);
+    }
+  }
+
+  Future<void> updateSettings(
+    AppSettings Function(AppSettings) transform,
+  ) async {
+    final current = state.value ?? const AppSettings();
+    final updated = transform(current);
+    state = AsyncData(updated);
+    await SettingsStorage.saveAppSettings(updated);
+  }
+
+  Future<LocationResult?> refreshLocation() async {
+    ref.read(gpsAcquiringProvider.notifier).setAcquiring(true);
+    try {
+      final loc = await _locationService.getCurrentLocation();
+      if (loc != null) {
+        await updateSettings(
+          (s) => s.copyWith(
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            gpsAccuracyMeters: loc.accuracyMeters,
+            useGpsLocation: true,
+          ),
+        );
+      }
+      return loc;
+    } finally {
+      ref.read(gpsAcquiringProvider.notifier).setAcquiring(false);
+    }
+  }
+}
+
+final weatherSnapshotProvider = FutureProvider<WeatherSnapshot?>((ref) async {
+  final settings = await ref.watch(appSettingsProvider.future);
+  return WeatherService().fetchCurrentWeather(
+    latitude: settings.latitude,
+    longitude: settings.longitude,
+    enabled: settings.weatherEnabled,
+  );
+});
+
+final geoScoresProvider = FutureProvider<Float32List?>((ref) async {
+  await ref.watch(birdNetInitProvider.future);
+  final settings = await ref.watch(appSettingsProvider.future);
+  if (!settings.geoFilterEnabled ||
+      settings.latitude == null ||
+      settings.longitude == null) {
+    return null;
+  }
+  final birdNet = ref.read(birdNetServiceProvider);
+  return birdNet.computeGeoScores(
+    latitude: settings.latitude!,
+    longitude: settings.longitude!,
+    week: settings.weekOverride,
+  );
+});
+
+final sessionsProvider =
+    AsyncNotifierProvider<SessionsNotifier, List<RecordingSession>>(
+  SessionsNotifier.new,
+);
+
+class SessionsNotifier extends AsyncNotifier<List<RecordingSession>> {
+  @override
+  Future<List<RecordingSession>> build() async {
+    await DatabaseService.instance.recoverInterruptedSessions();
+    return DatabaseService.instance.getSessions();
+  }
+
+  Future<void> refresh() async {
+    state = AsyncData(await DatabaseService.instance.getSessions());
+  }
+
+  Future<void> deleteSession(String id) async {
+    await DatabaseService.instance.deleteSession(id);
+    await refresh();
+  }
+
+  Future<void> deleteSessions(Iterable<String> ids) async {
+    for (final id in ids) {
+      await DatabaseService.instance.deleteSession(id);
+    }
+    await refresh();
+  }
+
+  Future<void> markInterruptedAsCompleted(RecordingSession session) async {
+    final detections =
+        await DatabaseService.instance.getDetectionsForSession(session.id);
+    final cycles =
+        await DatabaseService.instance.getCyclesForSession(session.id);
+    final uniqueSpecies =
+        detections.map((d) => d.scientificName).toSet().length;
+    final finalized = session.copyWith(
+      status: SessionStatus.completed,
+      endedAt: session.endedAt ?? DateTime.now(),
+      totalElapsedSeconds: (session.endedAt ?? DateTime.now())
+          .difference(session.startedAt)
+          .inSeconds,
+      detectionCount: detections.length,
+      uniqueSpeciesCount: uniqueSpecies,
+      completedCycles:
+          cycles.where((c) => c.status == CycleStatus.completed).length,
+      failedCycles:
+          cycles.where((c) => c.status != CycleStatus.completed).length,
+    );
+    await DatabaseService.instance.upsertSession(finalized);
+    await refresh();
+  }
+
+  Future<WebDavSyncSummary> uploadSession(RecordingSession session) =>
+      uploadSessions([session]);
+
+  Future<WebDavSyncSummary> uploadSessions(
+    List<RecordingSession> sessions,
+  ) async {
+    final toUpload = sessions.where((s) => !s.uploadedToWebdav).toList();
+    if (toUpload.isEmpty) {
+      return const WebDavSyncSummary(uploaded: 0, failed: 0);
+    }
+
+    final davConfig = await ref.read(webDavConfigProvider.future);
+    if (!davConfig.enabled || !davConfig.isConfigured) {
+      return const WebDavSyncSummary(
+        uploaded: 0,
+        failed: 0,
+        lastError: 'Configure & enable WebDAV in Settings first.',
+      );
+    }
+
+    final db = DatabaseService.instance;
+    final dav = WebDavService();
+    for (final session in toUpload) {
+      final detections = await db.getDetectionsForSession(session.id);
+      final cycles = await db.getCyclesForSession(session.id);
+      await dav.enqueueSessionExports(
+        session,
+        detections,
+        davConfig,
+        cycles: cycles.isEmpty ? null : cycles,
+      );
+    }
+    return ref.read(uploadQueueProvider.notifier).syncNow();
+  }
+}
+
+class LiveListeningState {
+  final bool isListening;
+  final bool isStarting;
+  final bool isPaused;
+  final double levelDb;
+  final Duration elapsed;
+  final List<Float32List> spectrogramColumns;
+  final List<BirdDetection> detections;
+  final List<InferencePrediction> latestWindowPredictions;
+  final String? statusMessage;
+  final String? inferenceStatus;
+  final String? activeSessionId;
+  final RecordingSession? completedSessionToShow;
+
+  const LiveListeningState({
+    this.isListening = false,
+    this.isStarting = false,
+    this.isPaused = false,
+    this.levelDb = -60.0,
+    this.elapsed = Duration.zero,
+    this.spectrogramColumns = const [],
+    this.detections = const [],
+    this.latestWindowPredictions = const [],
+    this.statusMessage,
+    this.inferenceStatus,
+    this.activeSessionId,
+    this.completedSessionToShow,
+  });
+
+  LiveListeningState copyWith({
+    bool? isListening,
+    bool? isStarting,
+    bool? isPaused,
+    double? levelDb,
+    Duration? elapsed,
+    List<Float32List>? spectrogramColumns,
+    List<BirdDetection>? detections,
+    List<InferencePrediction>? latestWindowPredictions,
+    String? statusMessage,
+    String? inferenceStatus,
+    bool clearStatus = false,
+    String? activeSessionId,
+    bool clearSessionId = false,
+    RecordingSession? completedSessionToShow,
+    bool clearCompletedSession = false,
+  }) {
+    return LiveListeningState(
+      isListening: isListening ?? this.isListening,
+      isStarting: isStarting ?? this.isStarting,
+      isPaused: isPaused ?? this.isPaused,
+      levelDb: levelDb ?? this.levelDb,
+      elapsed: elapsed ?? this.elapsed,
+      spectrogramColumns: spectrogramColumns ?? this.spectrogramColumns,
+      detections: detections ?? this.detections,
+      latestWindowPredictions:
+          latestWindowPredictions ?? this.latestWindowPredictions,
+      statusMessage: clearStatus ? null : (statusMessage ?? this.statusMessage),
+      inferenceStatus: inferenceStatus ?? this.inferenceStatus,
+      activeSessionId:
+          clearSessionId ? null : (activeSessionId ?? this.activeSessionId),
+      completedSessionToShow: clearCompletedSession
+          ? null
+          : (completedSessionToShow ?? this.completedSessionToShow),
+    );
+  }
+}
+
+final liveControllerProvider =
+    NotifierProvider<LiveController, LiveListeningState>(LiveController.new);
+
+class LiveController extends Notifier<LiveListeningState> {
+  AudioRecorder? _recorder;
+  StreamSubscription<Uint8List>? _audioSub;
+  Timer? _inferenceTimer;
+  Timer? _clockTimer;
+
+  final SpectrogramProcessor _spectrogram = SpectrogramProcessor();
+  // Hold up to 10s in ring buffer so pre/post buffers & custom clip durations work cleanly.
+  static const int _ringCapacity = BirdNetService.sampleRate * 10;
+  final Float32List _ringBuffer = Float32List(_ringCapacity);
+  int _ringWriteIndex = 0;
+  int _samplesFilled = 0;
+  bool _inferencing = false;
+  double _activeInferenceRateHz = 1.0;
+
+  BytesBuilder? _sessionPcm;
+  DateTime? _sessionStartTime;
+  String? _sessionId;
+  String _sessionTitle = 'Live ID';
+  String _observerName = 'Field Observer';
+  double? _sessionLat;
+  double? _sessionLon;
+  double? _sessionAcc;
+  WeatherSnapshot? _sessionWeather;
+  final Map<int, DateTime> _lastSavedSpeciesTime = {};
+  final Set<int> _seenSpeciesInSession = {};
+
+  @override
+  LiveListeningState build() {
+    ref.onDispose(_cleanupResources);
+    ref.listen<AsyncValue<AppSettings>>(appSettingsProvider, (_, next) {
+      final rate = next.value?.inferenceRateHz;
+      if (rate != null &&
+          state.isListening &&
+          (rate - _activeInferenceRateHz).abs() > 1e-3) {
+        _scheduleInferenceTimer(rate);
+      }
+    });
+    return const LiveListeningState();
+  }
+
+  void _scheduleInferenceTimer(double rateHz) {
+    final clampedRate = rateHz.clamp(0.5, 4.0);
+    _activeInferenceRateHz = clampedRate;
+    final intervalMs = (1000.0 / clampedRate).round();
+    _inferenceTimer?.cancel();
+    _inferenceTimer = Timer.periodic(
+      Duration(milliseconds: intervalMs),
+      (_) => _runWindowInference(),
+    );
+  }
+
+  void clearCompletedSessionNavigation() {
+    state = state.copyWith(clearCompletedSession: true);
+  }
+
+  Future<void> startListening({
+    String? sessionName,
+    String? observerName,
+  }) async {
+    if (state.isListening || state.isStarting) return;
+
+    state = state.copyWith(
+      isStarting: true,
+      inferenceStatus: 'Initialising BirdNET model...',
+      clearCompletedSession: true,
+    );
+
+    try {
+      final micStatus = await Permission.microphone.request();
+      if (!micStatus.isGranted) {
+        state = state.copyWith(
+          isStarting: false,
+          statusMessage: 'Microphone permission is required for Live ID.',
+          inferenceStatus: 'Permission denied',
+        );
+        return;
+      }
+
+      await Permission.notification.request();
+      await ref.read(birdNetInitProvider.future);
+
+      final settings =
+          ref.read(appSettingsProvider).value ?? const AppSettings();
+      final sessionId = _uuid.v4();
+      final now = DateTime.now();
+      _sessionId = sessionId;
+      _sessionStartTime = now;
+      _sessionTitle = (sessionName != null && sessionName.trim().isNotEmpty)
+          ? sessionName.trim()
+          : 'Live ID • ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+      _observerName = (observerName != null && observerName.trim().isNotEmpty)
+          ? observerName.trim()
+          : settings.defaultObserver;
+      _sessionLat = settings.latitude;
+      _sessionLon = settings.longitude;
+      _sessionAcc = settings.gpsAccuracyMeters;
+      _sessionWeather = settings.weatherEnabled
+          ? await WeatherService().loadCachedWeather()
+          : null;
+
+      _sessionPcm = BytesBuilder(copy: false);
+      _spectrogram.clear();
+      _ringWriteIndex = 0;
+      _samplesFilled = 0;
+      _lastSavedSpeciesTime.clear();
+      _seenSpeciesInSession.clear();
+
+      if (settings.useGpsLocation) {
+        unawaited(
+          ref.read(appSettingsProvider.notifier).refreshLocation().then(
+            (loc) async {
+              if (loc != null && _sessionId == sessionId) {
+                _sessionLat = loc.latitude;
+                _sessionLon = loc.longitude;
+                _sessionAcc = loc.accuracyMeters;
+                final cur = await DatabaseService.instance.getSession(sessionId);
+                if (cur != null) {
+                  await DatabaseService.instance.upsertSession(
+                    cur.copyWith(
+                      latitude: loc.latitude,
+                      longitude: loc.longitude,
+                      gpsAccuracyMeters: loc.accuracyMeters,
+                    ),
+                  );
+                }
+              }
+            },
+          ),
+        );
+      }
+
+      unawaited(
+        WeatherService()
+            .fetchCurrentWeather(
+          latitude: _sessionLat,
+          longitude: _sessionLon,
+          enabled: settings.weatherEnabled,
+        )
+            .then((w) async {
+          if (w != null && _sessionId == sessionId) {
+            _sessionWeather = w;
+            final cur = await DatabaseService.instance.getSession(sessionId);
+            if (cur != null) {
+              await DatabaseService.instance.upsertSession(
+                cur.copyWith(weather: w),
+              );
+            }
+          }
+        }),
+      );
+
+      await DatabaseService.instance.upsertSession(
+        RecordingSession(
+          id: sessionId,
+          mode: SessionMode.live,
+          title: _sessionTitle,
+          observerName: _observerName,
+          status: SessionStatus.inProgress,
+          startedAt: now,
+          latitude: _sessionLat,
+          longitude: _sessionLon,
+          gpsAccuracyMeters: _sessionAcc,
+          weather: _sessionWeather,
+        ),
+      );
+
+      _recorder = AudioRecorder();
+      final recordConfig = RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: BirdNetService.sampleRate,
+        numChannels: 1,
+        device: settings.preferredInputDeviceId != null
+            ? InputDevice(
+                id: settings.preferredInputDeviceId!,
+                label: settings.preferredInputDeviceLabel,
+              )
+            : null,
+        androidConfig: AndroidRecordConfig(
+          audioSource:
+              SchedulerService.toRecordAudioSource(settings.audioSource),
+        ),
+      );
+
+      final stream = await _recorder!.startStream(recordConfig);
+      await _startForegroundIndicator('Chehak ID Live', 'Listening at 48 kHz');
+
+      state = LiveListeningState(
+        isListening: true,
+        isStarting: false,
+        isPaused: false,
+        activeSessionId: sessionId,
+        inferenceStatus: 'Mic active • BirdNET running',
+        statusMessage: 'Listening at 48 kHz mono...',
+      );
+
+      _audioSub = stream.listen(
+        _onAudioChunk,
+        onError: (Object err) async {
+          state = state.copyWith(
+            statusMessage: 'Audio stream error: $err',
+            inferenceStatus: 'Stream error',
+          );
+          if (settings.notifyMonitoringFailure) {
+            await NotificationService.instance.showAlert(
+              id: 5003,
+              title: 'Live ID Microphone Error',
+              body: err.toString(),
+            );
+          }
+        },
+      );
+
+      _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!state.isListening || state.isPaused || _sessionStartTime == null) {
+          return;
+        }
+        state = state.copyWith(
+          elapsed: DateTime.now().difference(_sessionStartTime!),
+        );
+      });
+
+      _scheduleInferenceTimer(settings.inferenceRateHz);
+    } catch (e) {
+      state = state.copyWith(
+        isStarting: false,
+        statusMessage: 'Failed to start Live ID: $e',
+        inferenceStatus: 'Error',
+      );
+    }
+  }
+
+  Future<void> _startForegroundIndicator(String title, String text) async {
+    try {
+      if (await FlutterForegroundTask.isRunningService) return;
+      await FlutterForegroundTask.startService(
+        serviceId: 4041,
+        notificationTitle: title,
+        notificationText: text,
+        serviceTypes: [ForegroundServiceTypes.microphone],
+      );
+    } catch (_) {}
+  }
+
+  void resetBoard() {
+    if (state.isListening || state.isStarting) return;
+    _spectrogram.clear();
+    state = const LiveListeningState();
+  }
+
+  void _onAudioChunk(Uint8List pcmBytes) {
+    if (!state.isListening || state.isPaused || _sessionId == null) return;
+    _sessionPcm?.add(pcmBytes);
+
+    final floats = WavUtils.pcm16BytesToFloat32(pcmBytes);
+    if (floats.isEmpty) return;
+
+    double sumSq = 0.0;
+    for (var i = 0; i < floats.length; i++) {
+      final s = floats[i];
+      sumSq += s * s;
+      _ringBuffer[_ringWriteIndex] = s;
+      _ringWriteIndex = (_ringWriteIndex + 1) % _ringCapacity;
+      if (_samplesFilled < _ringCapacity) {
+        _samplesFilled++;
+      }
+    }
+
+    final rms = math.sqrt(sumSq / floats.length);
+    final db = (20.0 * math.log(math.max(rms, 1e-4)) / math.ln10)
+        .clamp(-80.0, 0.0);
+
+    _spectrogram.addSamples(floats);
+
+    state = state.copyWith(
+      levelDb: db,
+      spectrogramColumns: _spectrogram.columns,
+    );
+  }
+
+  Future<void> _runWindowInference() async {
+    if (_inferencing || !state.isListening || state.isPaused) {
+      return;
+    }
+
+    final settings =
+        ref.read(appSettingsProvider).value ?? const AppSettings();
+    final windowSamples =
+        (settings.windowDurationSeconds.clamp(1.0, 6.0) *
+                BirdNetService.sampleRate)
+            .round();
+    if (_samplesFilled < windowSamples) {
+      return;
+    }
+
+    final activeSessionId = _sessionId;
+    if (activeSessionId == null) return;
+
+    _inferencing = true;
+    try {
+      // Extract the configured analysis window for BirdNET inference
+      final ordered = Float32List(windowSamples);
+      final startIdx =
+          (_ringWriteIndex - windowSamples + _ringCapacity) % _ringCapacity;
+      for (var i = 0; i < windowSamples; i++) {
+        ordered[i] = _ringBuffer[(startIdx + i) % _ringCapacity];
+      }
+
+      final geoScores = ref.read(geoScoresProvider).value;
+      final birdNet = ref.read(birdNetServiceProvider);
+
+      final preds = await birdNet.predictSegment(
+        ordered,
+        threshold: settings.confidenceThreshold,
+        sensitivity: settings.sensitivity,
+        geoScores: geoScores,
+        locationFilterMode: settings.locationFilterMode,
+        geoWeight: settings.geoWeight,
+        excludedCategories: settings.excludedCategories,
+        excludedSpecies: settings.excludedSpecies,
+        maxResults: 5,
+      );
+
+      if (!state.isListening || _sessionId != activeSessionId) return;
+
+      final now = DateTime.now();
+      final startTime = _sessionStartTime ?? now;
+      final offsetSec = now.difference(startTime).inMilliseconds / 1000.0;
+
+      final newlySaved = <BirdDetection>[];
+      String? sharedClipPath;
+      if (settings.saveAudioClips && preds.isNotEmpty) {
+        final hasNewDetection = preds.any((p) {
+          final last = _lastSavedSpeciesTime[p.label.index];
+          return last == null || now.difference(last).inSeconds >= 3;
+        });
+        if (hasNewDetection) {
+          final clipSec = settings.clipDurationSeconds
+              .clamp(3, 10)
+              .clamp(3, _samplesFilled ~/ BirdNetService.sampleRate);
+          final clipSamplesLen =
+              math.min(_samplesFilled, clipSec * BirdNetService.sampleRate);
+          final clipBuf = Float32List(clipSamplesLen);
+          final clipStartIdx =
+              (_ringWriteIndex - clipSamplesLen + _ringCapacity) %
+                  _ringCapacity;
+          for (var i = 0; i < clipSamplesLen; i++) {
+            clipBuf[i] = _ringBuffer[(clipStartIdx + i) % _ringCapacity];
+          }
+          final docsDir = await getApplicationDocumentsDirectory();
+          sharedClipPath = p.join(
+            docsDir.path,
+            'clips',
+            '${activeSessionId}_${now.millisecondsSinceEpoch}${settings.recordingFormat.fileExtension}',
+          );
+          await WavUtils.writeFloat32Audio(
+            sharedClipPath,
+            clipBuf,
+            format: settings.recordingFormat,
+          );
+        }
+      }
+
+      if (!state.isListening || _sessionId != activeSessionId) return;
+
+      for (final pred in preds) {
+        final last = _lastSavedSpeciesTime[pred.label.index];
+        if (last != null && now.difference(last).inSeconds < 3) {
+          continue;
+        }
+        _lastSavedSpeciesTime[pred.label.index] = now;
+
+        final isFirstInSession = _seenSpeciesInSession.add(pred.label.index);
+        if (isFirstInSession && settings.notifyNewSpecies) {
+          unawaited(
+            NotificationService.instance.showAlert(
+              id: 5100 + (pred.label.index % 900),
+              title: 'New Bird Identified',
+              body:
+                  '${pred.label.commonName} (${(pred.confidence * 100).round()}%)',
+            ),
+          );
+        }
+
+        final detection = BirdDetection(
+          id: _uuid.v4(),
+          sessionId: activeSessionId,
+          labelIndex: pred.label.index,
+          scientificName: pred.label.scientificName,
+          commonName: pred.label.commonName,
+          confidence: pred.confidence,
+          rawConfidence: pred.rawConfidence,
+          geoScore: pred.geoScore,
+          timestamp: now,
+          offsetSeconds: math.max(0.0, offsetSec - 3.0),
+          latitude: _sessionLat,
+          longitude: _sessionLon,
+          gpsAccuracyMeters: _sessionAcc,
+          clipPath: sharedClipPath,
+        );
+        await DatabaseService.instance.insertDetection(detection);
+        newlySaved.add(detection);
+      }
+
+      if (newlySaved.isNotEmpty) {
+        await ref.read(appSettingsProvider.notifier).updateSettings(
+              (s) => s.copyWith(
+                lastIdentificationAt: now,
+                lastIdentifiedSpecies: newlySaved.first.commonName,
+              ),
+            );
+      }
+
+      if (!state.isListening || _sessionId != activeSessionId) return;
+
+      final updatedList = [...newlySaved, ...state.detections];
+      state = state.copyWith(
+        latestWindowPredictions: preds,
+        detections: updatedList,
+        inferenceStatus: 'Mic active • BirdNET running',
+        statusMessage: preds.isEmpty
+            ? 'Listening... (${updatedList.length} detections)'
+            : 'Detected: ${preds.first.label.commonName} (${(preds.first.confidence * 100).round()}%)',
+      );
+    } catch (e) {
+      if (!state.isListening || _sessionId != activeSessionId) return;
+      state = state.copyWith(
+        statusMessage: 'Inference error: $e',
+        inferenceStatus: 'Inference error',
+      );
+    } finally {
+      _inferencing = false;
+    }
+  }
+
+  void togglePause() {
+    if (!state.isListening) return;
+    state = state.copyWith(
+      isPaused: !state.isPaused,
+      inferenceStatus: state.isPaused ? 'Mic active • BirdNET running' : 'Paused',
+      statusMessage: state.isPaused ? 'Resumed listening' : 'Paused',
+    );
+  }
+
+  Future<RecordingSession?> stopListening() async {
+    if (!state.isListening) return null;
+
+    final sessionId = _sessionId;
+    final startTime = _sessionStartTime;
+    final endTime = DateTime.now();
+
+    // Immediately stop accepting incoming audio/inference results before awaits
+    _sessionId = null;
+    _sessionStartTime = null;
+    _inferenceTimer?.cancel();
+    _inferenceTimer = null;
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    _spectrogram.clear();
+    _ringWriteIndex = 0;
+    _samplesFilled = 0;
+    _lastSavedSpeciesTime.clear();
+    _seenSpeciesInSession.clear();
+
+    state = const LiveListeningState();
+
+    await _audioSub?.cancel();
+    _audioSub = null;
+
+    try {
+      await _recorder?.stop();
+      await _recorder?.dispose();
+    } catch (_) {}
+    _recorder = null;
+
+    try {
+      if (await FlutterForegroundTask.isRunningService) {
+        await FlutterForegroundTask.stopService();
+      }
+    } catch (_) {}
+
+    final settings = ref.read(appSettingsProvider).value ?? const AppSettings();
+    final pcmBytes = _sessionPcm?.takeBytes();
+    _sessionPcm = null;
+
+    RecordingSession? finalSession;
+    if (sessionId != null && startTime != null) {
+      String? audioPath;
+      if (settings.recordingMode == RecordingModeOption.fullAndClips &&
+          pcmBytes != null &&
+          pcmBytes.isNotEmpty) {
+        final docsDir = await getApplicationDocumentsDirectory();
+        audioPath = p.join(
+          docsDir.path,
+          'recordings',
+          'live_${startTime.millisecondsSinceEpoch}${settings.recordingFormat.fileExtension}',
+        );
+        await WavUtils.writePcm16Audio(
+          audioPath,
+          pcmBytes,
+          format: settings.recordingFormat,
+        );
+      }
+
+      final detections =
+          await DatabaseService.instance.getDetectionsForSession(sessionId);
+      final uniqueSpecies =
+          detections.map((d) => d.scientificName).toSet().length;
+      final elapsedSeconds = endTime.difference(startTime).inSeconds;
+
+      finalSession = RecordingSession(
+        id: sessionId,
+        mode: SessionMode.live,
+        title: _sessionTitle,
+        observerName: _observerName,
+        status: SessionStatus.completed,
+        startedAt: startTime,
+        endedAt: endTime,
+        totalElapsedSeconds: elapsedSeconds,
+        activeListeningSeconds: elapsedSeconds,
+        latitude: _sessionLat,
+        longitude: _sessionLon,
+        gpsAccuracyMeters: _sessionAcc,
+        weather: _sessionWeather,
+        audioPath: audioPath,
+        detectionCount: detections.length,
+        uniqueSpeciesCount: uniqueSpecies,
+      );
+      await DatabaseService.instance.upsertSession(finalSession);
+    }
+
+    _spectrogram.clear();
+    _ringWriteIndex = 0;
+    _samplesFilled = 0;
+    _lastSavedSpeciesTime.clear();
+    _seenSpeciesInSession.clear();
+    _sessionId = null;
+    _sessionStartTime = null;
+
+    state = LiveListeningState(
+      completedSessionToShow: finalSession,
+    );
+
+    await ref.read(sessionsProvider.notifier).refresh();
+    return finalSession;
+  }
+
+  void _cleanupResources() {
+    _audioSub?.cancel();
+    _inferenceTimer?.cancel();
+    _clockTimer?.cancel();
+    _recorder?.dispose();
+  }
+}
+
+enum ScheduledPhase { idle, waitingWindow, listeningCycle, resting, finalizing }
+
+class ScheduledMonitorState {
+  final ScheduledPhase phase;
+  final RecordingSession? activeSession;
+  final List<RecordingCycle> cycles;
+  final Duration phaseRemaining;
+  final Duration totalElapsed;
+  final int activeListeningSeconds;
+  final int totalDetections;
+  final int uniqueSpecies;
+  final String? statusText;
+  final DateTime? windowStart;
+  final DateTime? windowEnd;
+  final RecordingSession? completedSessionToShow;
+
+  const ScheduledMonitorState({
+    this.phase = ScheduledPhase.idle,
+    this.activeSession,
+    this.cycles = const [],
+    this.phaseRemaining = Duration.zero,
+    this.totalElapsed = Duration.zero,
+    this.activeListeningSeconds = 0,
+    this.totalDetections = 0,
+    this.uniqueSpecies = 0,
+    this.statusText,
+    this.windowStart,
+    this.windowEnd,
+    this.completedSessionToShow,
+  });
+
+  bool get isRunning => phase != ScheduledPhase.idle;
+
+  ScheduledMonitorState copyWith({
+    ScheduledPhase? phase,
+    RecordingSession? activeSession,
+    bool clearActiveSession = false,
+    List<RecordingCycle>? cycles,
+    Duration? phaseRemaining,
+    Duration? totalElapsed,
+    int? activeListeningSeconds,
+    int? totalDetections,
+    int? uniqueSpecies,
+    String? statusText,
+    DateTime? windowStart,
+    DateTime? windowEnd,
+    RecordingSession? completedSessionToShow,
+    bool clearCompletedSession = false,
+  }) {
+    return ScheduledMonitorState(
+      phase: phase ?? this.phase,
+      activeSession:
+          clearActiveSession ? null : (activeSession ?? this.activeSession),
+      cycles: cycles ?? this.cycles,
+      phaseRemaining: phaseRemaining ?? this.phaseRemaining,
+      totalElapsed: totalElapsed ?? this.totalElapsed,
+      activeListeningSeconds:
+          activeListeningSeconds ?? this.activeListeningSeconds,
+      totalDetections: totalDetections ?? this.totalDetections,
+      uniqueSpecies: uniqueSpecies ?? this.uniqueSpecies,
+      statusText: statusText ?? this.statusText,
+      windowStart: windowStart ?? this.windowStart,
+      windowEnd: windowEnd ?? this.windowEnd,
+      completedSessionToShow: clearCompletedSession
+          ? null
+          : (completedSessionToShow ?? this.completedSessionToShow),
+    );
+  }
+}
+
+final scheduledControllerProvider =
+    NotifierProvider<ScheduledController, ScheduledMonitorState>(
+  ScheduledController.new,
+);
+
+class ScheduledController extends Notifier<ScheduledMonitorState> {
+  bool _stopRequested = false;
+
+  @override
+  ScheduledMonitorState build() => const ScheduledMonitorState();
+
+  void clearCompletedSessionNavigation() {
+    state = state.copyWith(clearCompletedSession: true);
+  }
+
+  Future<void> startScheduledSession(ScheduleConfig config) async {
+    if (state.isRunning) return;
+
+    final mic = await Permission.microphone.request();
+    if (!mic.isGranted) {
+      state = state.copyWith(
+        statusText: 'Microphone permission required to start Scheduled ID.',
+      );
+      return;
+    }
+    await Permission.notification.request();
+    await ref.read(birdNetInitProvider.future);
+
+    var settings = ref.read(appSettingsProvider).value ?? const AppSettings();
+    if (settings.useGpsLocation) {
+      final loc = await LocationService().getCurrentLocation();
+      if (loc != null) {
+        await ref.read(appSettingsProvider.notifier).updateSettings(
+              (s) => s.copyWith(
+                latitude: loc.latitude,
+                longitude: loc.longitude,
+                gpsAccuracyMeters: loc.accuracyMeters,
+              ),
+            );
+        settings = ref.read(appSettingsProvider).value ?? settings;
+      }
+    }
+
+    final lat = settings.latitude ?? 0.0;
+    final lon = settings.longitude ?? 0.0;
+    final window = SolarCalculator.resolveWindow(
+      config,
+      latitude: lat,
+      longitude: lon,
+    );
+
+    final weather = await WeatherService().fetchCurrentWeather(
+      latitude: settings.latitude,
+      longitude: settings.longitude,
+      enabled: settings.weatherEnabled,
+    );
+
+    final sessionId = _uuid.v4();
+    final startTime = DateTime.now();
+    final scheduleSummary = _describeSchedule(config, window);
+
+    var session = RecordingSession(
+      id: sessionId,
+      mode: SessionMode.scheduled,
+      title: config.sessionName.trim().isEmpty
+          ? 'Scheduled Monitoring'
+          : config.sessionName.trim(),
+      observerName: config.observerName.trim().isEmpty
+          ? settings.defaultObserver
+          : config.observerName.trim(),
+      status: SessionStatus.inProgress,
+      startedAt: startTime,
+      latitude: settings.latitude,
+      longitude: settings.longitude,
+      gpsAccuracyMeters: settings.gpsAccuracyMeters,
+      weather: weather,
+      scheduleSummary: scheduleSummary,
+    );
+    await DatabaseService.instance.upsertSession(session);
+    await ref.read(sessionsProvider.notifier).refresh();
+
+    try {
+      await FlutterForegroundTask.startService(
+        serviceId: 4042,
+        notificationTitle: 'Chehak Scheduled ID Running',
+        notificationText: session.title,
+        serviceTypes: [ForegroundServiceTypes.microphone],
+      );
+    } catch (_) {}
+
+    _stopRequested = false;
+    state = ScheduledMonitorState(
+      phase: ScheduledPhase.waitingWindow,
+      activeSession: session,
+      cycles: const [],
+      windowStart: window.start,
+      windowEnd: window.end,
+      statusText: 'Initialised scheduled session...',
+    );
+
+    unawaited(_runScheduleLoop(session, config, window));
+  }
+
+  Future<void> stopScheduledSession() async {
+    if (!state.isRunning) return;
+    _stopRequested = true;
+    state = state.copyWith(
+      phase: ScheduledPhase.finalizing,
+      statusText: 'Stopping and finalising last cycle...',
+    );
+  }
+
+  Future<void> _runScheduleLoop(
+    RecordingSession initialSession,
+    ScheduleConfig config,
+    ResolvedScheduleWindow window,
+  ) async {
+    var session = initialSession;
+    final birdNet = ref.read(birdNetServiceProvider);
+    final cycles = <RecordingCycle>[];
+    int cycleNum = 0;
+    int activeSec = 0;
+
+    try {
+      while (!_stopRequested) {
+        final now = DateTime.now();
+        if (window.isExpiredAt(now)) {
+          break;
+        }
+
+        // Wait if before start window
+        if (window.start != null && now.isBefore(window.start!)) {
+          final rem = window.start!.difference(now);
+          state = state.copyWith(
+            phase: ScheduledPhase.waitingWindow,
+            phaseRemaining: rem,
+            totalElapsed: now.difference(session.startedAt),
+            statusText: 'Waiting for scheduled start window...',
+          );
+          await Future<void>.delayed(const Duration(seconds: 1));
+          continue;
+        }
+
+        // Active cycle
+        cycleNum++;
+        final appSettings =
+            ref.read(appSettingsProvider).value ?? const AppSettings();
+        final geoScores = ref.read(geoScoresProvider).value;
+
+        var cycleDuration = config.cycleDurationSeconds;
+        if (window.end != null) {
+          final untilEnd = window.end!.difference(DateTime.now()).inSeconds;
+          if (untilEnd <= 3) break;
+          if (untilEnd < cycleDuration) {
+            cycleDuration = untilEnd;
+          }
+        }
+
+        state = state.copyWith(
+          phase: ScheduledPhase.listeningCycle,
+          phaseRemaining: Duration(seconds: cycleDuration),
+          statusText: 'Cycle #$cycleNum active (listening & inferring)...',
+        );
+
+        final cycleStart = DateTime.now();
+        final result = await SchedulerService.runSingleCycle(
+          session: session,
+          cycleNumber: cycleNum,
+          durationSeconds: cycleDuration,
+          birdNet: birdNet,
+          appSettings: appSettings,
+          autoUploadWebdav: config.autoUploadWebdav,
+          isStopRequested: () =>
+              _stopRequested || window.isExpiredAt(DateTime.now()),
+          geoScores: geoScores,
+          onTick: (rem) {
+            state = state.copyWith(
+              phaseRemaining: rem,
+              totalElapsed: DateTime.now().difference(session.startedAt),
+            );
+          },
+        );
+
+        activeSec += DateTime.now().difference(cycleStart).inSeconds;
+        cycles.add(result.cycle);
+
+        final allDetections =
+            await DatabaseService.instance.getDetectionsForSession(session.id);
+        final uniqueSpecies =
+            allDetections.map((d) => d.scientificName).toSet().length;
+
+        session = session.copyWith(
+          activeListeningSeconds: activeSec,
+          completedCycles:
+              cycles.where((c) => c.status == CycleStatus.completed).length,
+          failedCycles:
+              cycles.where((c) => c.status != CycleStatus.completed).length,
+          detectionCount: allDetections.length,
+          uniqueSpeciesCount: uniqueSpecies,
+        );
+        await DatabaseService.instance.upsertSession(session);
+        await ref.read(uploadQueueProvider.notifier).refresh();
+
+        state = state.copyWith(
+          activeSession: session,
+          cycles: List.unmodifiable(cycles),
+          activeListeningSeconds: activeSec,
+          totalDetections: allDetections.length,
+          uniqueSpecies: uniqueSpecies,
+          statusText: result.message,
+        );
+
+        if (_stopRequested || window.isExpiredAt(DateTime.now())) {
+          break;
+        }
+
+        // Rest period: stop audio capture & inference completely
+        if (config.restDurationSeconds > 0) {
+          for (var r = config.restDurationSeconds; r > 0; r--) {
+            if (_stopRequested || window.isExpiredAt(DateTime.now())) break;
+            state = state.copyWith(
+              phase: ScheduledPhase.resting,
+              phaseRemaining: Duration(seconds: r),
+              totalElapsed: DateTime.now().difference(session.startedAt),
+              statusText:
+                  'Resting (mic & inference off) • next cycle in ${r}s',
+            );
+            await Future<void>.delayed(const Duration(seconds: 1));
+          }
+        }
+      }
+    } finally {
+      state = state.copyWith(
+        phase: ScheduledPhase.finalizing,
+        statusText: 'Finalising session & uploading manifest...',
+      );
+
+      final endTime = DateTime.now();
+      final allDetections =
+          await DatabaseService.instance.getDetectionsForSession(session.id);
+      final allCycles =
+          await DatabaseService.instance.getCyclesForSession(session.id);
+      final uniqueSpecies =
+          allDetections.map((d) => d.scientificName).toSet().length;
+
+      session = session.copyWith(
+        status: SessionStatus.completed,
+        endedAt: endTime,
+        totalElapsedSeconds: endTime.difference(session.startedAt).inSeconds,
+        activeListeningSeconds: activeSec,
+        completedCycles:
+            allCycles.where((c) => c.status == CycleStatus.completed).length,
+        failedCycles:
+            allCycles.where((c) => c.status != CycleStatus.completed).length,
+        detectionCount: allDetections.length,
+        uniqueSpeciesCount: uniqueSpecies,
+      );
+      await DatabaseService.instance.upsertSession(session);
+
+      final davConfig = await SettingsStorage.loadWebDavConfig();
+      if (config.autoUploadWebdav &&
+          davConfig.enabled &&
+          davConfig.isConfigured) {
+        final dav = WebDavService();
+        await dav.enqueueSessionExports(
+          session,
+          allDetections,
+          davConfig,
+          cycles: allCycles,
+          isFinalScheduledManifest: true,
+        );
+        await dav.syncPendingQueue(davConfig);
+        session = (await DatabaseService.instance.getSession(session.id)) ??
+            session;
+      }
+
+      try {
+        if (await FlutterForegroundTask.isRunningService) {
+          await FlutterForegroundTask.stopService();
+        }
+      } catch (_) {}
+
+      await SettingsStorage.saveScheduleConfig(
+        config.copyWith(
+          lastRunAt: endTime,
+          lastStatus:
+              'Completed ${allCycles.length} cycle(s), ${allDetections.length} detections.',
+        ),
+      );
+      await ref.read(scheduleConfigProvider.notifier).refresh();
+      await ref.read(sessionsProvider.notifier).refresh();
+      await ref.read(uploadQueueProvider.notifier).refresh();
+
+      state = ScheduledMonitorState(
+        phase: ScheduledPhase.idle,
+        statusText: 'Scheduled session complete.',
+        completedSessionToShow: session,
+      );
+    }
+  }
+
+  static String _describeSchedule(
+    ScheduleConfig c,
+    ResolvedScheduleWindow w,
+  ) {
+    final cycleMin = (c.cycleDurationSeconds / 60).toStringAsFixed(1);
+    final restMin = (c.restDurationSeconds / 60).toStringAsFixed(1);
+    switch (c.scheduleType) {
+      case ScheduleType.untilStopped:
+        return 'Until stopped • ${cycleMin}m listen / ${restMin}m rest';
+      case ScheduleType.sunriseSunset:
+        return 'Sunrise/Sunset • ${cycleMin}m listen / ${restMin}m rest';
+      case ScheduleType.fixedPeriod:
+        return 'Fixed period • ${cycleMin}m listen / ${restMin}m rest';
+    }
+  }
+}
+
+class FileAnalysisState {
+  final bool isAnalyzing;
+  final double progress;
+  final String? fileName;
+  final String? filePath;
+  final double durationSeconds;
+  final RecordingSession? session;
+  final List<BirdDetection> detections;
+  final String? error;
+
+  const FileAnalysisState({
+    this.isAnalyzing = false,
+    this.progress = 0.0,
+    this.fileName,
+    this.filePath,
+    this.durationSeconds = 0.0,
+    this.session,
+    this.detections = const [],
+    this.error,
+  });
+}
+
+final fileAnalysisProvider =
+    NotifierProvider<FileAnalysisController, FileAnalysisState>(
+  FileAnalysisController.new,
+);
+
+class FileAnalysisController extends Notifier<FileAnalysisState> {
+  final _decoder = AudioDecoderService();
+
+  @override
+  FileAnalysisState build() => const FileAnalysisState();
+
+  Future<void> analyzeFile(String filePath) async {
+    final fileName = p.basename(filePath);
+    state = FileAnalysisState(
+      isAnalyzing: true,
+      progress: 0.05,
+      fileName: fileName,
+      filePath: filePath,
+    );
+
+    try {
+      await ref.read(birdNetInitProvider.future);
+      final decoded = await _decoder.decodeTo48kMono(filePath);
+      final settings =
+          ref.read(appSettingsProvider).value ?? const AppSettings();
+      final geoScores = ref.read(geoScoresProvider).value;
+      final birdNet = ref.read(birdNetServiceProvider);
+
+      final segLen =
+          (settings.windowDurationSeconds.clamp(1.0, 6.0) *
+                  BirdNetService.sampleRate)
+              .round();
+      final overlapSamples =
+          (settings.analysisOverlapSeconds.clamp(0.0, 2.5) *
+                  BirdNetService.sampleRate)
+              .round();
+      final hopSamples =
+          math.max(BirdNetService.sampleRate ~/ 2, segLen - overlapSamples);
+
+      final samples = decoded.samples;
+      final totalSteps = samples.length <= segLen
+          ? 1
+          : ((samples.length - segLen) / hopSamples).floor() + 1;
+
+      final sessionId = _uuid.v4();
+      final now = DateTime.now();
+      final detections = <BirdDetection>[];
+
+      for (var step = 0; step < totalSteps; step++) {
+        final start = step * hopSamples;
+        final end = math.min(start + segLen, samples.length);
+        final chunk = Float32List(segLen);
+        chunk.setRange(0, end - start, samples, start);
+
+        final preds = await birdNet.predictSegment(
+          chunk,
+          threshold: settings.confidenceThreshold,
+          sensitivity: settings.sensitivity,
+          geoScores: geoScores,
+          locationFilterMode: settings.locationFilterMode,
+          geoWeight: settings.geoWeight,
+          excludedCategories: settings.excludedCategories,
+          excludedSpecies: settings.excludedSpecies,
+          maxResults: 5,
+        );
+
+        final offsetSec = start / BirdNetService.sampleRate;
+        for (final pred in preds) {
+          detections.add(
+            BirdDetection(
+              id: _uuid.v4(),
+              sessionId: sessionId,
+              labelIndex: pred.label.index,
+              scientificName: pred.label.scientificName,
+              commonName: pred.label.commonName,
+              confidence: pred.confidence,
+              rawConfidence: pred.rawConfidence,
+              geoScore: pred.geoScore,
+              timestamp:
+                  now.add(Duration(milliseconds: (offsetSec * 1000).round())),
+              offsetSeconds: offsetSec,
+              latitude: settings.latitude,
+              longitude: settings.longitude,
+              gpsAccuracyMeters: settings.gpsAccuracyMeters,
+            ),
+          );
+        }
+
+        state = FileAnalysisState(
+          isAnalyzing: true,
+          progress: 0.1 + 0.9 * ((step + 1) / totalSteps),
+          fileName: fileName,
+          filePath: filePath,
+          durationSeconds: decoded.durationSeconds,
+          detections: List.unmodifiable(detections),
+        );
+      }
+
+      final uniqueSpecies =
+          detections.map((d) => d.scientificName).toSet().length;
+      final session = RecordingSession(
+        id: sessionId,
+        mode: SessionMode.file,
+        title: fileName,
+        observerName: settings.defaultObserver,
+        status: SessionStatus.completed,
+        startedAt: now,
+        endedAt: DateTime.now(),
+        totalElapsedSeconds: decoded.durationSeconds.round(),
+        activeListeningSeconds: decoded.durationSeconds.round(),
+        latitude: settings.latitude,
+        longitude: settings.longitude,
+        gpsAccuracyMeters: settings.gpsAccuracyMeters,
+        audioPath: filePath,
+        detectionCount: detections.length,
+        uniqueSpeciesCount: uniqueSpecies,
+      );
+
+      await DatabaseService.instance.upsertSession(session);
+      if (detections.isNotEmpty) {
+        await DatabaseService.instance.insertDetectionsBatch(
+          sessionId,
+          detections,
+        );
+      }
+      await ref.read(sessionsProvider.notifier).refresh();
+
+      state = FileAnalysisState(
+        isAnalyzing: false,
+        progress: 1.0,
+        fileName: fileName,
+        filePath: filePath,
+        durationSeconds: decoded.durationSeconds,
+        session: session,
+        detections: detections,
+      );
+    } catch (e) {
+      state = FileAnalysisState(
+        isAnalyzing: false,
+        progress: 0.0,
+        fileName: fileName,
+        filePath: filePath,
+        error: e.toString(),
+      );
+    }
+  }
+}
+
+final scheduleConfigProvider =
+    AsyncNotifierProvider<ScheduleConfigNotifier, ScheduleConfig>(
+  ScheduleConfigNotifier.new,
+);
+
+class ScheduleConfigNotifier extends AsyncNotifier<ScheduleConfig> {
+  @override
+  Future<ScheduleConfig> build() => SettingsStorage.loadScheduleConfig();
+
+  Future<void> updateConfig(
+    ScheduleConfig Function(ScheduleConfig) transform,
+  ) async {
+    final current = state.value ?? const ScheduleConfig();
+    final updated = transform(current);
+    state = AsyncData(updated);
+    await SettingsStorage.saveScheduleConfig(updated);
+  }
+
+  Future<void> refresh() async {
+    state = AsyncData(await SettingsStorage.loadScheduleConfig());
+  }
+}
+
+final webDavConfigProvider =
+    AsyncNotifierProvider<WebDavConfigNotifier, WebDavConfig>(
+  WebDavConfigNotifier.new,
+);
+
+class WebDavConfigNotifier extends AsyncNotifier<WebDavConfig> {
+  @override
+  Future<WebDavConfig> build() => SettingsStorage.loadWebDavConfig();
+
+  Future<void> updateConfig(WebDavConfig Function(WebDavConfig) transform) async {
+    final current = state.value ?? const WebDavConfig();
+    final updated = transform(current);
+    state = AsyncData(updated);
+    await SettingsStorage.saveWebDavConfig(updated);
+    await SchedulerService.applyBackgroundSyncSchedule();
+  }
+
+  Future<void> refresh() async {
+    state = AsyncData(await SettingsStorage.loadWebDavConfig());
+  }
+}
+
+final uploadQueueProvider =
+    AsyncNotifierProvider<UploadQueueNotifier, List<UploadQueueItem>>(
+  UploadQueueNotifier.new,
+);
+
+class UploadQueueNotifier extends AsyncNotifier<List<UploadQueueItem>> {
+  @override
+  Future<List<UploadQueueItem>> build() {
+    return DatabaseService.instance.getUploadQueue();
+  }
+
+  Future<void> refresh() async {
+    state = AsyncData(await DatabaseService.instance.getUploadQueue());
+  }
+
+  Future<WebDavSyncSummary> syncNow() async {
+    final config = await ref.read(webDavConfigProvider.future);
+    final summary = await WebDavService().syncPendingQueue(config);
+    await refresh();
+    await ref.read(webDavConfigProvider.notifier).refresh();
+    await ref.read(sessionsProvider.notifier).refresh();
+    return summary;
+  }
+
+  Future<void> clearCompleted() async {
+    await DatabaseService.instance.clearCompletedUploads();
+    await refresh();
+  }
+}
+
+final storageStatsProvider = FutureProvider<LocalStorageStats>((ref) {
+  return DatabaseService.instance.calculateLocalStorageStats();
+});
+
+final deviceHealthProvider = FutureProvider<DeviceHealthSnapshot?>((ref) {
+  return DeviceHealthService().getDeviceHealth();
+});

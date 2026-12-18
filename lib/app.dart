@@ -1,0 +1,234 @@
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core/models/app_settings.dart';
+import 'core/theme/app_theme.dart';
+import 'state/app_providers.dart';
+import 'ui/screens/history_screen.dart';
+import 'ui/screens/live_screen.dart';
+import 'ui/screens/scheduled_screen.dart';
+import 'ui/screens/settings_screen.dart';
+import 'ui/widgets/glass_surface.dart';
+
+class ChehakApp extends ConsumerWidget {
+  const ChehakApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings =
+        ref.watch(appSettingsProvider).value ?? const AppSettings();
+
+    return MaterialApp(
+      title: 'Chehak ID',
+      debugShowCheckedModeBanner: false,
+      locale: settings.appLanguage.locale,
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: settings.themeMode == ThemeMode.dark
+          ? ThemeMode.dark
+          : ThemeMode.light,
+      home: const WithForegroundTask(child: HomeShell()),
+    );
+  }
+}
+
+class HomeShell extends ConsumerWidget {
+  const HomeShell({super.key});
+
+  static const _screens = <Widget>[
+    LiveScreen(),
+    ScheduledScreen(),
+    HistoryScreen(),
+    SettingsScreen(),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final index = ref.watch(activeTabProvider);
+    void selectTab(int tab) => ref.read(activeTabProvider.notifier).setTab(tab);
+
+    return Scaffold(
+      extendBody: true,
+      body: ChehakGlassBackdrop(
+        child: IndexedStack(index: index, children: _screens),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: GlassContainer(
+            blur: 28,
+            borderRadius: BorderRadius.circular(999),
+            tintColor: tokens.glassNavFill,
+            borderColor: tokens.glassBorder,
+            borderWidth: 1.25,
+            padding: const EdgeInsets.all(5),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.10),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+              BoxShadow(
+                color: tokens.accent.withValues(alpha: 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, 2),
+              ),
+            ],
+            child: SizedBox(
+              height: 54,
+              child: Row(
+                children: [
+                  _NavItem(
+                    label: 'Live ID',
+                    selected: index == 0,
+                    tokens: tokens,
+                    onTap: () => selectTab(0),
+                    iconBuilder: (color) => _LiveWaveformMicIcon(color: color),
+                  ),
+                  _NavItem(
+                    label: 'Auto ID',
+                    selected: index == 1,
+                    tokens: tokens,
+                    onTap: () => selectTab(1),
+                    iconBuilder: (color) => Icon(
+                      Icons.access_time_rounded,
+                      size: 23,
+                      color: color,
+                    ),
+                  ),
+                  _NavItem(
+                    label: 'History',
+                    selected: index == 2,
+                    tokens: tokens,
+                    onTap: () => selectTab(2),
+                    iconBuilder: (color) => Icon(
+                      Icons.article_outlined,
+                      size: 23,
+                      color: color,
+                    ),
+                  ),
+                  _NavItem(
+                    label: 'Settings',
+                    selected: index == 3,
+                    tokens: tokens,
+                    onTap: () => selectTab(3),
+                    iconBuilder: (color) => Icon(
+                      Icons.settings_outlined,
+                      size: 23,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final ChehakTokens tokens;
+  final VoidCallback onTap;
+  final Widget Function(Color color) iconBuilder;
+
+  const _NavItem({
+    required this.label,
+    required this.selected,
+    required this.tokens,
+    required this.onTap,
+    required this.iconBuilder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor = selected ? tokens.accent : tokens.mutedSoft;
+    final labelColor = selected ? tokens.text : tokens.mutedSoft;
+
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        splashColor: tokens.accent.withValues(alpha: 0.08),
+        highlightColor: Colors.transparent,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: selected
+                ? tokens.accentSoft.withValues(alpha: 0.68)
+                : Colors.transparent,
+            border: selected
+                ? Border.all(
+                    color: tokens.accent.withValues(alpha: 0.24),
+                    width: 0.9,
+                  )
+                : null,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(height: 24, child: Center(child: iconBuilder(iconColor))),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: labelColor,
+                  height: 1.1,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Custom mic + symmetric soundwave bars icon matching the Live ID tab artwork.
+class _LiveWaveformMicIcon extends StatelessWidget {
+  final Color color;
+
+  const _LiveWaveformMicIcon({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        _waveBar(6, color),
+        const SizedBox(width: 2),
+        _waveBar(12, color),
+        const SizedBox(width: 1),
+        Icon(Icons.mic_rounded, size: 22, color: color),
+        const SizedBox(width: 1),
+        _waveBar(12, color),
+        const SizedBox(width: 2),
+        _waveBar(6, color),
+      ],
+    );
+  }
+
+  Widget _waveBar(double height, Color color) {
+    return Container(
+      width: 2,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(99),
+      ),
+    );
+  }
+}

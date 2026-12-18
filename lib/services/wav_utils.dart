@@ -1,0 +1,468 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import '../core/models/app_settings.dart';
+
+class DecodedAudio {
+  final Float32List samples;
+  final int sampleRate;
+  final double durationSeconds;
+
+  const DecodedAudio({
+    required this.samples,
+    required this.sampleRate,
+    required this.durationSeconds,
+  });
+}
+
+abstract final class WavUtils {
+  static const int targetSampleRate = 48000;
+
+  /// Writes a mono 16-bit PCM WAV file from normalized float samples in [-1, 1].
+  static Future<File> writeFloat32AsWav(
+    String path,
+    Float32List samples, {
+    int sampleRate = targetSampleRate,
+  }) async {
+    final pcmBytes = float32ToPcm16Bytes(samples);
+    return writePcm16AsWav(path, pcmBytes, sampleRate: sampleRate);
+  }
+
+  /// Writes normalized float samples in either WAV or FLAC according to [format].
+  static Future<File> writeFloat32Audio(
+    String path,
+    Float32List samples, {
+    required RecordingFormatOption format,
+    int sampleRate = targetSampleRate,
+  }) {
+    final pcmBytes = float32ToPcm16Bytes(samples);
+    return writePcm16Audio(
+      path,
+      pcmBytes,
+      format: format,
+      sampleRate: sampleRate,
+    );
+  }
+
+  /// Writes mono 16-bit PCM bytes in either WAV or FLAC according to [format].
+  static Future<File> writePcm16Audio(
+    String path,
+    Uint8List pcmBytes, {
+    required RecordingFormatOption format,
+    int sampleRate = targetSampleRate,
+    int channels = 1,
+  }) {
+    switch (format) {
+      case RecordingFormatOption.wav:
+        return writePcm16AsWav(
+          path,
+          pcmBytes,
+          sampleRate: sampleRate,
+          channels: channels,
+        );
+      case RecordingFormatOption.flac:
+        if (channels != 1) {
+          throw ArgumentError.value(
+            channels,
+            'channels',
+            'FLAC encoder supports mono (1 channel) audio only.',
+          );
+        }
+        return writePcm16AsFlac(path, pcmBytes, sampleRate: sampleRate);
+    }
+  }
+
+  /// Writes a mono 16-bit PCM FLAC file from raw little-endian PCM16 bytes.
+  static Future<File> writePcm16AsFlac(
+    String path,
+    Uint8List pcmBytes, {
+    int sampleRate = targetSampleRate,
+  }) async {
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    final flacBytes = encodePcm16AsFlac(pcmBytes, sampleRate: sampleRate);
+    await file.writeAsBytes(flacBytes, flush: true);
+    return file;
+  }
+
+  /// Encodes mono little-endian 16-bit PCM bytes into an RFC 9639 lossless FLAC stream.
+  static Uint8List encodePcm16AsFlac(
+    Uint8List pcmBytes, {
+    int sampleRate = targetSampleRate,
+  }) {
+    const int fixedBlockSize = 4096;
+    const int bitsPerSample = 16;
+    const int channels = 1;
+    final totalSamples = pcmBytes.length ~/ 2;
+    final nominalBlockSize = totalSamples == 0
+        ? 16
+        : math.max(16, math.min(fixedBlockSize, totalSamples));
+
+    final out = BytesBuilder(copy: false);
+    // "fLaC" stream marker + last-metadata-block STREAMINFO (34 bytes).
+    out.add(const [0x66, 0x4C, 0x61, 0x43, 0x80, 0x00, 0x00, 0x22]);
+
+    final streamInfo = Uint8List(34);
+    final siData = ByteData.view(streamInfo.buffer);
+    siData.setUint16(0, nominalBlockSize, Endian.big);
+    siData.setUint16(2, nominalBlockSize, Endian.big);
+    // Bytes 4..9 = 0 (minFrameSize/maxFrameSize unknown).
+    streamInfo[10] = (sampleRate >> 12) & 0xFF;
+    streamInfo[11] = (sampleRate >> 4) & 0xFF;
+    streamInfo[12] = ((sampleRate & 0xF) << 4) |
+        (((channels - 1) & 0x7) << 1) |
+        (((bitsPerSample - 1) >> 4) & 0x1);
+    streamInfo[13] =
+        (((bitsPerSample - 1) & 0xF) << 4) | ((totalSamples >> 32) & 0xF);
+    streamInfo[14] = (totalSamples >> 24) & 0xFF;
+    streamInfo[15] = (totalSamples >> 16) & 0xFF;
+    streamInfo[16] = (totalSamples >> 8) & 0xFF;
+    streamInfo[17] = totalSamples & 0xFF;
+    // Bytes 18..33 remain zero (uncomputed MD5 per RFC 9639).
+    out.add(streamInfo);
+
+    final sampleRateCode = sampleRate == 48000 ? 0x0A : 0x00;
+    var sampleOffset = 0;
+    var frameIndex = 0;
+
+    while (sampleOffset < totalSamples) {
+      final blockSamples = math.min(fixedBlockSize, totalSamples - sampleOffset);
+      final frame = BytesBuilder(copy: false);
+
+      // Frame sync (14 bits) + reserved (0) + fixed blocking strategy (0).
+      frame.addByte(0xFF);
+      frame.addByte(0xF8);
+
+      final isStandard4096 = blockSamples == fixedBlockSize;
+      final blockSizeCode = isStandard4096 ? 0x0C : 0x07;
+      frame.addByte((blockSizeCode << 4) | sampleRateCode);
+      // Mono (0000) + 16-bit (100) + reserved (0).
+      frame.addByte(0x08);
+
+      _writeFlacUtf8Int(frame, frameIndex);
+      if (!isStandard4096) {
+        final bsMinusOne = blockSamples - 1;
+        frame.addByte((bsMinusOne >> 8) & 0xFF);
+        frame.addByte(bsMinusOne & 0xFF);
+      }
+
+      final headerBytes = frame.toBytes();
+      final crc8 = _crc8Flac(headerBytes);
+      final frameWithCrc = BytesBuilder(copy: false);
+      frameWithCrc.add(headerBytes);
+      frameWithCrc.addByte(crc8);
+
+      final byteOffset = sampleOffset * 2;
+      final firstLo = pcmBytes[byteOffset];
+      final firstHi = pcmBytes[byteOffset + 1];
+      var allEqual = true;
+      for (var i = 1; i < blockSamples; i++) {
+        final idx = byteOffset + i * 2;
+        if (pcmBytes[idx] != firstLo || pcmBytes[idx + 1] != firstHi) {
+          allEqual = false;
+          break;
+        }
+      }
+
+      if (allEqual) {
+        // CONSTANT subframe (type 0) + 1 big-endian int16 sample.
+        frameWithCrc.addByte(0x00);
+        frameWithCrc.addByte(firstHi);
+        frameWithCrc.addByte(firstLo);
+      } else {
+        // VERBATIM subframe (type 1 => header byte 0x02) + big-endian samples.
+        frameWithCrc.addByte(0x02);
+        final payload = Uint8List(blockSamples * 2);
+        for (var i = 0; i < blockSamples; i++) {
+          final src = byteOffset + i * 2;
+          final dst = i * 2;
+          payload[dst] = pcmBytes[src + 1];
+          payload[dst + 1] = pcmBytes[src];
+        }
+        frameWithCrc.add(payload);
+      }
+
+      final preFooter = frameWithCrc.toBytes();
+      final crc16 = _crc16Flac(preFooter);
+      out.add(preFooter);
+      out.addByte((crc16 >> 8) & 0xFF);
+      out.addByte(crc16 & 0xFF);
+
+      sampleOffset += blockSamples;
+      frameIndex++;
+    }
+
+    return out.toBytes();
+  }
+
+  static void _writeFlacUtf8Int(BytesBuilder out, int value) {
+    if (value < 0x80) {
+      out.addByte(value);
+    } else if (value < 0x800) {
+      out.addByte(0xC0 | (value >> 6));
+      out.addByte(0x80 | (value & 0x3F));
+    } else if (value < 0x10000) {
+      out.addByte(0xE0 | (value >> 12));
+      out.addByte(0x80 | ((value >> 6) & 0x3F));
+      out.addByte(0x80 | (value & 0x3F));
+    } else if (value < 0x200000) {
+      out.addByte(0xF0 | (value >> 18));
+      out.addByte(0x80 | ((value >> 12) & 0x3F));
+      out.addByte(0x80 | ((value >> 6) & 0x3F));
+      out.addByte(0x80 | (value & 0x3F));
+    } else if (value < 0x4000000) {
+      out.addByte(0xF8 | (value >> 24));
+      out.addByte(0x80 | ((value >> 18) & 0x3F));
+      out.addByte(0x80 | ((value >> 12) & 0x3F));
+      out.addByte(0x80 | ((value >> 6) & 0x3F));
+      out.addByte(0x80 | (value & 0x3F));
+    } else {
+      out.addByte(0xFC | (value >> 30));
+      out.addByte(0x80 | ((value >> 24) & 0x3F));
+      out.addByte(0x80 | ((value >> 18) & 0x3F));
+      out.addByte(0x80 | ((value >> 12) & 0x3F));
+      out.addByte(0x80 | ((value >> 6) & 0x3F));
+      out.addByte(0x80 | (value & 0x3F));
+    }
+  }
+
+  static int _crc8Flac(Uint8List bytes) {
+    var crc = 0;
+    for (final b in bytes) {
+      crc ^= b;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = ((crc & 0x80) != 0) ? ((crc << 1) ^ 0x07) & 0xFF : (crc << 1) & 0xFF;
+      }
+    }
+    return crc;
+  }
+
+  static int _crc16Flac(Uint8List bytes) {
+    var crc = 0;
+    for (final b in bytes) {
+      crc ^= (b << 8);
+      for (var bit = 0; bit < 8; bit++) {
+        crc = ((crc & 0x8000) != 0)
+            ? ((crc << 1) ^ 0x8005) & 0xFFFF
+            : (crc << 1) & 0xFFFF;
+      }
+    }
+    return crc;
+  }
+
+  /// Writes a mono 16-bit PCM WAV file from raw little-endian PCM16 bytes.
+  static Future<File> writePcm16AsWav(
+    String path,
+    Uint8List pcmBytes, {
+    int sampleRate = targetSampleRate,
+    int channels = 1,
+  }) async {
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    final header = buildWavHeader(
+      dataLength: pcmBytes.length,
+      sampleRate: sampleRate,
+      channels: channels,
+      bitsPerSample: 16,
+    );
+    final sink = file.openWrite();
+    sink.add(header);
+    sink.add(pcmBytes);
+    await sink.flush();
+    await sink.close();
+    return file;
+  }
+
+  static Uint8List buildWavHeader({
+    required int dataLength,
+    required int sampleRate,
+    int channels = 1,
+    int bitsPerSample = 16,
+  }) {
+    final byteRate = sampleRate * channels * bitsPerSample ~/ 8;
+    final blockAlign = channels * bitsPerSample ~/ 8;
+    final header = ByteData(44);
+    // "RIFF"
+    header.setUint8(0, 0x52);
+    header.setUint8(1, 0x49);
+    header.setUint8(2, 0x46);
+    header.setUint8(3, 0x46);
+    header.setUint32(4, 36 + dataLength, Endian.little);
+    // "WAVE"
+    header.setUint8(8, 0x57);
+    header.setUint8(9, 0x41);
+    header.setUint8(10, 0x56);
+    header.setUint8(11, 0x45);
+    // "fmt "
+    header.setUint8(12, 0x66);
+    header.setUint8(13, 0x6D);
+    header.setUint8(14, 0x74);
+    header.setUint8(15, 0x20);
+    header.setUint32(16, 16, Endian.little); // PCM fmt chunk size
+    header.setUint16(20, 1, Endian.little); // PCM format
+    header.setUint16(22, channels, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, byteRate, Endian.little);
+    header.setUint16(32, blockAlign, Endian.little);
+    header.setUint16(34, bitsPerSample, Endian.little);
+    // "data"
+    header.setUint8(36, 0x64);
+    header.setUint8(37, 0x61);
+    header.setUint8(38, 0x74);
+    header.setUint8(39, 0x61);
+    header.setUint32(40, dataLength, Endian.little);
+    return header.buffer.asUint8List();
+  }
+
+  static Uint8List float32ToPcm16Bytes(Float32List samples) {
+    final bytes = Uint8List(samples.length * 2);
+    final bd = ByteData.sublistView(bytes);
+    for (var i = 0; i < samples.length; i++) {
+      final clamped = samples[i].clamp(-1.0, 1.0);
+      final pcm = (clamped * 32767.0).round().clamp(-32768, 32767);
+      bd.setInt16(i * 2, pcm, Endian.little);
+    }
+    return bytes;
+  }
+
+  static Float32List pcm16BytesToFloat32(Uint8List bytes) {
+    final count = bytes.length ~/ 2;
+    final out = Float32List(count);
+    final bd = ByteData.sublistView(bytes);
+    for (var i = 0; i < count; i++) {
+      out[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
+    }
+    return out;
+  }
+
+  /// Parses a WAV file (PCM 8/16/24/32 or IEEE Float32), mixes down to mono,
+  /// and resamples to [targetSampleRate] (48,000 Hz) if needed.
+  static DecodedAudio decodeWavBytes(
+    Uint8List bytes, {
+    int desiredSampleRate = targetSampleRate,
+  }) {
+    if (bytes.length < 44) {
+      throw const FormatException('File is too small to be a valid WAV file.');
+    }
+    final bd = ByteData.sublistView(bytes);
+    final riff = String.fromCharCodes(bytes.sublist(0, 4));
+    final wave = String.fromCharCodes(bytes.sublist(8, 12));
+    if (riff != 'RIFF' || wave != 'WAVE') {
+      throw const FormatException('Invalid WAV header (missing RIFF/WAVE).');
+    }
+
+    int offset = 12;
+    int audioFormat = 1;
+    int numChannels = 1;
+    int sampleRate = 48000;
+    int bitsPerSample = 16;
+    int? dataOffset;
+    int dataLength = 0;
+
+    while (offset + 8 <= bytes.length) {
+      final chunkId = String.fromCharCodes(bytes.sublist(offset, offset + 4));
+      final chunkSize = bd.getUint32(offset + 4, Endian.little);
+      final payloadStart = offset + 8;
+
+      if (chunkId == 'fmt ' && payloadStart + 16 <= bytes.length) {
+        audioFormat = bd.getUint16(payloadStart, Endian.little);
+        numChannels = bd.getUint16(payloadStart + 2, Endian.little);
+        sampleRate = bd.getUint32(payloadStart + 4, Endian.little);
+        bitsPerSample = bd.getUint16(payloadStart + 14, Endian.little);
+      } else if (chunkId == 'data') {
+        dataOffset = payloadStart;
+        dataLength = math.min(chunkSize, bytes.length - payloadStart);
+        break;
+      }
+
+      // Chunks are word-aligned (even byte boundary)
+      offset = payloadStart + chunkSize + (chunkSize.isOdd ? 1 : 0);
+    }
+
+    if (dataOffset == null || dataLength <= 0) {
+      throw const FormatException('WAV file contains no audio data chunk.');
+    }
+    if (numChannels <= 0 || sampleRate <= 0) {
+      throw const FormatException('Invalid WAV channel count or sample rate.');
+    }
+
+    final bytesPerSample = bitsPerSample ~/ 8;
+    final frameSize = bytesPerSample * numChannels;
+    if (frameSize <= 0) {
+      throw const FormatException('Unsupported WAV bit depth.');
+    }
+
+    final frameCount = dataLength ~/ frameSize;
+    final mono = Float32List(frameCount);
+
+    for (var i = 0; i < frameCount; i++) {
+      double sum = 0.0;
+      final frameStart = dataOffset + i * frameSize;
+      for (var c = 0; c < numChannels; c++) {
+        final samplePos = frameStart + c * bytesPerSample;
+        sum += _readSample(bd, samplePos, audioFormat, bitsPerSample);
+      }
+      mono[i] = sum / numChannels;
+    }
+
+    final resampled = sampleRate == desiredSampleRate
+        ? mono
+        : resampleLinear(mono, sampleRate, desiredSampleRate);
+
+    return DecodedAudio(
+      samples: resampled,
+      sampleRate: desiredSampleRate,
+      durationSeconds: resampled.length / desiredSampleRate,
+    );
+  }
+
+  static double _readSample(
+    ByteData bd,
+    int pos,
+    int audioFormat,
+    int bitsPerSample,
+  ) {
+    if (audioFormat == 3 && bitsPerSample == 32) {
+      return bd.getFloat32(pos, Endian.little).clamp(-1.0, 1.0);
+    }
+    switch (bitsPerSample) {
+      case 8:
+        return (bd.getUint8(pos) - 128) / 128.0;
+      case 16:
+        return bd.getInt16(pos, Endian.little) / 32768.0;
+      case 24:
+        final b0 = bd.getUint8(pos);
+        final b1 = bd.getUint8(pos + 1);
+        final b2 = bd.getUint8(pos + 2);
+        var value = b0 | (b1 << 8) | (b2 << 16);
+        if ((value & 0x800000) != 0) {
+          value |= ~0xFFFFFF;
+        }
+        return value / 8388608.0;
+      case 32:
+        return bd.getInt32(pos, Endian.little) / 2147483648.0;
+      default:
+        throw FormatException('Unsupported WAV bit depth: $bitsPerSample');
+    }
+  }
+
+  static Float32List resampleLinear(
+    Float32List input,
+    int srcRate,
+    int dstRate,
+  ) {
+    if (srcRate == dstRate || input.isEmpty) return input;
+    final ratio = srcRate / dstRate;
+    final outLength = (input.length / ratio).ceil();
+    final out = Float32List(outLength);
+    for (var i = 0; i < outLength; i++) {
+      final srcIdx = i * ratio;
+      final i0 = srcIdx.floor();
+      final i1 = math.min(i0 + 1, input.length - 1);
+      final frac = srcIdx - i0;
+      out[i] = input[i0] * (1.0 - frac) + input[i1] * frac;
+    }
+    return out;
+  }
+}

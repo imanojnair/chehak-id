@@ -1,0 +1,429 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Five-step confidence & geo-occurrence ramp tailored to Chehak Journal's
+/// organic forest palette.
+class ScoreColors extends ThemeExtension<ScoreColors> {
+  final Color veryLow;
+  final Color low;
+  final Color mid;
+  final Color high;
+  final Color veryHigh;
+
+  const ScoreColors({
+    required this.veryLow,
+    required this.low,
+    required this.mid,
+    required this.high,
+    required this.veryHigh,
+  });
+
+  static const light = ScoreColors(
+    veryLow: Color(0xFFB3261E),
+    low: Color(0xFFC85A17),
+    mid: Color(0xFFB37B00),
+    high: Color(0xFF4C8C38),
+    veryHigh: Color(0xFF1E7844),
+  );
+
+  static const dark = ScoreColors(
+    veryLow: Color(0xFFF28B82),
+    low: Color(0xFFFFAB70),
+    mid: Color(0xFFFDD663),
+    high: Color(0xFF81C995),
+    veryHigh: Color(0xFF4ADE80),
+  );
+
+  Color forScore(double score) {
+    if (score < 0.20) return veryLow;
+    if (score < 0.40) return low;
+    if (score < 0.60) return mid;
+    if (score < 0.80) return high;
+    return veryHigh;
+  }
+
+  @override
+  ScoreColors copyWith({
+    Color? veryLow,
+    Color? low,
+    Color? mid,
+    Color? high,
+    Color? veryHigh,
+  }) {
+    return ScoreColors(
+      veryLow: veryLow ?? this.veryLow,
+      low: low ?? this.low,
+      mid: mid ?? this.mid,
+      high: high ?? this.high,
+      veryHigh: veryHigh ?? this.veryHigh,
+    );
+  }
+
+  @override
+  ScoreColors lerp(ThemeExtension<ScoreColors>? other, double t) {
+    if (other is! ScoreColors) return this;
+    return ScoreColors(
+      veryLow: Color.lerp(veryLow, other.veryLow, t)!,
+      low: Color.lerp(low, other.low, t)!,
+      mid: Color.lerp(mid, other.mid, t)!,
+      high: Color.lerp(high, other.high, t)!,
+      veryHigh: Color.lerp(veryHigh, other.veryHigh, t)!,
+    );
+  }
+}
+
+/// Chehak Journal semantic surface tokens (--bg, --surface, --surface-tint, etc.).
+class ChehakTokens extends ThemeExtension<ChehakTokens> {
+  final Color bg;
+  final Color surface;
+  final Color surfaceTint;
+  final Color text;
+  final Color muted;
+  final Color mutedSoft;
+  final Color accent;
+  final Color accentHover;
+  final Color accentSoft;
+  final Color accentText;
+  final Color border;
+  final Color borderStrong;
+  final Color glassFill;
+  final Color glassNavFill;
+  final Color glassHighlight;
+  final Color glassBorder;
+  final Color ambientPrimary;
+  final Color ambientSecondary;
+
+  const ChehakTokens({
+    required this.bg,
+    required this.surface,
+    required this.surfaceTint,
+    required this.text,
+    required this.muted,
+    required this.mutedSoft,
+    required this.accent,
+    required this.accentHover,
+    required this.accentSoft,
+    required this.accentText,
+    required this.border,
+    required this.borderStrong,
+    required this.glassFill,
+    required this.glassNavFill,
+    required this.glassHighlight,
+    required this.glassBorder,
+    required this.ambientPrimary,
+    required this.ambientSecondary,
+  });
+
+  static const light = ChehakTokens(
+    bg: Color(0xFFF3F6F0),
+    surface: Color(0xFFFCFBF7),
+    surfaceTint: Color(0xFFEEF4EF),
+    text: Color(0xFF13261B),
+    muted: Color(0xFF3D5144),
+    mutedSoft: Color(0xFF66776C),
+    accent: Color(0xFF1E7844),
+    accentHover: Color(0xFF155931),
+    accentSoft: Color(0xFFD9EDE1),
+    accentText: Color(0xFF124A29),
+    border: Color(0xFFDFE4DC),
+    borderStrong: Color(0xFFC4D0C6),
+    glassFill: Color(0xB8FFFFFF),
+    glassNavFill: Color(0x9EF8FBF8),
+    glassHighlight: Color(0xE6FFFFFF),
+    glassBorder: Color(0x99FFFFFF),
+    ambientPrimary: Color(0x3639A968),
+    ambientSecondary: Color(0x2EB6CCA2),
+  );
+
+  static const dark = ChehakTokens(
+    bg: Color(0xFF0C1410),
+    surface: Color(0xFF15201A),
+    surfaceTint: Color(0xFF1B2B22),
+    text: Color(0xFFEAF2EC),
+    muted: Color(0xFFB1C4B8),
+    mutedSoft: Color(0xFF7D9385),
+    accent: Color(0xFF39A968),
+    accentHover: Color(0xFF2B8852),
+    accentSoft: Color(0xFF173826),
+    accentText: Color(0xFF9EE6BB),
+    border: Color(0xFF25352C),
+    borderStrong: Color(0xFF354B3E),
+    glassFill: Color(0xA616241D),
+    glassNavFill: Color(0x8E15241C),
+    glassHighlight: Color(0x26FFFFFF),
+    glassBorder: Color(0x30AEE8C5),
+    ambientPrimary: Color(0x3D1E7844),
+    ambientSecondary: Color(0x2E2E5940),
+  );
+
+  @override
+  ChehakTokens copyWith({
+    Color? bg,
+    Color? surface,
+    Color? surfaceTint,
+    Color? text,
+    Color? muted,
+    Color? mutedSoft,
+    Color? accent,
+    Color? accentHover,
+    Color? accentSoft,
+    Color? accentText,
+    Color? border,
+    Color? borderStrong,
+    Color? glassFill,
+    Color? glassNavFill,
+    Color? glassHighlight,
+    Color? glassBorder,
+    Color? ambientPrimary,
+    Color? ambientSecondary,
+  }) {
+    return ChehakTokens(
+      bg: bg ?? this.bg,
+      surface: surface ?? this.surface,
+      surfaceTint: surfaceTint ?? this.surfaceTint,
+      text: text ?? this.text,
+      muted: muted ?? this.muted,
+      mutedSoft: mutedSoft ?? this.mutedSoft,
+      accent: accent ?? this.accent,
+      accentHover: accentHover ?? this.accentHover,
+      accentSoft: accentSoft ?? this.accentSoft,
+      accentText: accentText ?? this.accentText,
+      border: border ?? this.border,
+      borderStrong: borderStrong ?? this.borderStrong,
+      glassFill: glassFill ?? this.glassFill,
+      glassNavFill: glassNavFill ?? this.glassNavFill,
+      glassHighlight: glassHighlight ?? this.glassHighlight,
+      glassBorder: glassBorder ?? this.glassBorder,
+      ambientPrimary: ambientPrimary ?? this.ambientPrimary,
+      ambientSecondary: ambientSecondary ?? this.ambientSecondary,
+    );
+  }
+
+  @override
+  ChehakTokens lerp(ThemeExtension<ChehakTokens>? other, double t) {
+    if (other is! ChehakTokens) return this;
+    return ChehakTokens(
+      bg: Color.lerp(bg, other.bg, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      surfaceTint: Color.lerp(surfaceTint, other.surfaceTint, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      muted: Color.lerp(muted, other.muted, t)!,
+      mutedSoft: Color.lerp(mutedSoft, other.mutedSoft, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      accentHover: Color.lerp(accentHover, other.accentHover, t)!,
+      accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      accentText: Color.lerp(accentText, other.accentText, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      borderStrong: Color.lerp(borderStrong, other.borderStrong, t)!,
+      glassFill: Color.lerp(glassFill, other.glassFill, t)!,
+      glassNavFill: Color.lerp(glassNavFill, other.glassNavFill, t)!,
+      glassHighlight: Color.lerp(glassHighlight, other.glassHighlight, t)!,
+      glassBorder: Color.lerp(glassBorder, other.glassBorder, t)!,
+      ambientPrimary: Color.lerp(ambientPrimary, other.ambientPrimary, t)!,
+      ambientSecondary: Color.lerp(ambientSecondary, other.ambientSecondary, t)!,
+    );
+  }
+}
+
+abstract final class AppTheme {
+  static const String serifFont = 'Georgia';
+
+  static ThemeData light() {
+    const t = ChehakTokens.light;
+    final colorScheme = ColorScheme.light(
+      primary: t.accent,
+      onPrimary: Colors.white,
+      primaryContainer: t.accentSoft,
+      onPrimaryContainer: t.accentText,
+      secondary: t.muted,
+      onSecondary: Colors.white,
+      secondaryContainer: t.surfaceTint,
+      onSecondaryContainer: t.text,
+      tertiary: const Color(0xFFB37B00),
+      onTertiary: Colors.white,
+      tertiaryContainer: const Color(0xFFF6E7C1),
+      onTertiaryContainer: const Color(0xFF473000),
+      error: const Color(0xFFB3261E),
+      onError: Colors.white,
+      surface: t.surface,
+      onSurface: t.text,
+      surfaceContainerHighest: t.surfaceTint,
+      onSurfaceVariant: t.muted,
+      outline: t.borderStrong,
+      outlineVariant: t.border,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: t.bg,
+      cardTheme: CardThemeData(
+        color: t.glassFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: t.glassBorder, width: 1.1),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: t.surface.withValues(alpha: 0.90),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: t.glassBorder, width: 1.1),
+        ),
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
+        foregroundColor: t.text,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: t.surface,
+        indicatorColor: t.accentSoft,
+        surfaceTintColor: Colors.transparent,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? t.accentText : t.mutedSoft,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(
+            color: selected ? t.accentText : t.mutedSoft,
+          );
+        }),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: t.surface,
+        selectedColor: t.accentSoft,
+        side: BorderSide(color: t.border),
+        shape: const StadiumBorder(),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: t.accent,
+          foregroundColor: Colors.white,
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: t.accentText,
+          side: BorderSide(color: t.borderStrong),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      dividerTheme: DividerThemeData(color: t.border, space: 1),
+      extensions: const [ScoreColors.light, ChehakTokens.light],
+    );
+  }
+
+  static ThemeData dark() {
+    const t = ChehakTokens.dark;
+    final colorScheme = ColorScheme.dark(
+      primary: t.accent,
+      onPrimary: const Color(0xFF072312),
+      primaryContainer: t.accentSoft,
+      onPrimaryContainer: t.accentText,
+      secondary: t.muted,
+      onSecondary: const Color(0xFF102017),
+      secondaryContainer: t.surfaceTint,
+      onSecondaryContainer: t.text,
+      tertiary: const Color(0xFFFDD663),
+      onTertiary: const Color(0xFF3E2D00),
+      tertiaryContainer: const Color(0xFF47370A),
+      onTertiaryContainer: const Color(0xFFFFECB3),
+      error: const Color(0xFFF28B82),
+      onError: const Color(0xFF4A0A08),
+      surface: t.surface,
+      onSurface: t.text,
+      surfaceContainerHighest: t.surfaceTint,
+      onSurfaceVariant: t.muted,
+      outline: t.borderStrong,
+      outlineVariant: t.border,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: t.bg,
+      cardTheme: CardThemeData(
+        color: t.glassFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: t.glassBorder, width: 1.1),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: t.surface.withValues(alpha: 0.90),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: t.glassBorder, width: 1.1),
+        ),
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
+        foregroundColor: t.text,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: t.surface,
+        indicatorColor: t.accentSoft,
+        surfaceTintColor: Colors.transparent,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? t.accentText : t.mutedSoft,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(
+            color: selected ? t.accentText : t.mutedSoft,
+          );
+        }),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: t.surface,
+        selectedColor: t.accentSoft,
+        side: BorderSide(color: t.border),
+        shape: const StadiumBorder(),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: t.accent,
+          foregroundColor: const Color(0xFF072312),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: t.accentText,
+          side: BorderSide(color: t.borderStrong),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      dividerTheme: DividerThemeData(color: t.border, space: 1),
+      extensions: const [ScoreColors.dark, ChehakTokens.dark],
+    );
+  }
+}

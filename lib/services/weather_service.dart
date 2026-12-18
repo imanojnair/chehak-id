@@ -1,0 +1,82 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/models/weather_snapshot.dart';
+
+class WeatherService {
+  static const _kCachedWeatherKey = 'cached_weather_snapshot';
+  final http.Client _client;
+
+  WeatherService({http.Client? client}) : _client = client ?? http.Client();
+
+  /// Fetches live Open-Meteo conditions when online (matching Chehak Journal),
+  /// falling back silently to a fresh cached snapshot if offline.
+  Future<WeatherSnapshot?> fetchCurrentWeather({
+    required double? latitude,
+    required double? longitude,
+    bool enabled = true,
+  }) async {
+    if (!enabled) {
+      return null;
+    }
+    if (latitude == null || longitude == null) {
+      return loadCachedWeather();
+    }
+
+    try {
+      final uri = Uri.https('api.open-meteo.com', '/v1/forecast', {
+        'latitude': latitude.toStringAsFixed(5),
+        'longitude': longitude.toStringAsFixed(5),
+        'current':
+            'temperature_2m,wind_speed_10m,precipitation,cloud_cover,weather_code',
+        'timezone': 'auto',
+      });
+      final resp = await _client.get(uri).timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final jsonMap = jsonDecode(resp.body) as Map<String, dynamic>;
+        final current = jsonMap['current'] as Map<String, dynamic>?;
+        if (current != null) {
+          final code = (current['weather_code'] as num?)?.toInt();
+          final snap = WeatherSnapshot(
+            temperatureC: (current['temperature_2m'] as num?)?.toDouble(),
+            windSpeedKmh: (current['wind_speed_10m'] as num?)?.toDouble(),
+            precipitationMm: (current['precipitation'] as num?)?.toDouble(),
+            cloudCoverPercent: (current['cloud_cover'] as num?)?.toDouble(),
+            weatherCode: code,
+            condition: WeatherSnapshot.describeWmoCode(code),
+            fetchedAt: DateTime.now(),
+            latitude: latitude,
+            longitude: longitude,
+          );
+          await _cacheWeather(snap);
+          return snap;
+        }
+      }
+    } catch (_) {
+      // Offline capture must never block on weather lookup.
+    }
+
+    return loadCachedWeather();
+  }
+
+  Future<void> _cacheWeather(WeatherSnapshot snap) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kCachedWeatherKey, jsonEncode(snap.toJson()));
+  }
+
+  Future<WeatherSnapshot?> loadCachedWeather() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kCachedWeatherKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final snap =
+          WeatherSnapshot.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      if (DateTime.now().difference(snap.fetchedAt).inHours <= 12) {
+        return snap;
+      }
+    } catch (_) {}
+    return null;
+  }
+}

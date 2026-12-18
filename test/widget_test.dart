@@ -1,0 +1,352 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:chehak_app/core/models/app_settings.dart';
+import 'package:chehak_app/core/models/bird_detection.dart';
+import 'package:chehak_app/core/models/recording_cycle.dart';
+import 'package:chehak_app/core/models/recording_session.dart';
+import 'package:chehak_app/core/models/schedule_config.dart';
+import 'package:chehak_app/core/models/weather_snapshot.dart';
+import 'package:chehak_app/core/models/webdav_config.dart';
+import 'package:chehak_app/services/birdnet_service.dart';
+import 'package:chehak_app/services/database_service.dart';
+import 'package:chehak_app/services/solar_calculator.dart';
+import 'package:chehak_app/services/spectrogram_service.dart';
+import 'package:chehak_app/services/wav_utils.dart';
+import 'package:chehak_app/services/webdav_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+void main() {
+  group('WavUtils', () {
+    test('round-trips PCM16 WAV and resamples 16kHz stereo to 48kHz mono', () {
+      const srcRate = 16000;
+      const frames = 1600;
+      final pcm = Uint8List(frames * 4);
+      final bd = ByteData.sublistView(pcm);
+      for (var i = 0; i < frames; i++) {
+        final val = (math.sin(2 * math.pi * 440 * i / srcRate) * 16000).round();
+        bd.setInt16(i * 4, val, Endian.little);
+        bd.setInt16(i * 4 + 2, val, Endian.little);
+      }
+
+      final header = WavUtils.buildWavHeader(
+        dataLength: pcm.length,
+        sampleRate: srcRate,
+        channels: 2,
+      );
+      final wavBytes = Uint8List.fromList([...header, ...pcm]);
+
+      final decoded = WavUtils.decodeWavBytes(wavBytes);
+      expect(decoded.sampleRate, 48000);
+      expect(decoded.samples.length, 4800);
+      expect(decoded.durationSeconds, closeTo(0.1, 0.001));
+    });
+
+    test('encodes mono 16-bit PCM into valid RFC 9639 FLAC stream', () {
+      const sampleRate = 48000;
+      const totalSamples = 5000; // 1 full 4096-sample block + 1 trailing 904 block
+      final pcm = Uint8List(totalSamples * 2);
+      final bd = ByteData.sublistView(pcm);
+      // First 4096 samples non-constant sine, trailing 904 samples constant silence.
+      for (var i = 0; i < 4096; i++) {
+        final val = (math.sin(2 * math.pi * 1000 * i / sampleRate) * 12000).round();
+        bd.setInt16(i * 2, val, Endian.little);
+      }
+
+      final flac = WavUtils.encodePcm16AsFlac(pcm, sampleRate: sampleRate);
+      // "fLaC" signature + last STREAMINFO header (0x80, 0x00, 0x00, 0x22)
+      expect(flac.sublist(0, 8), [0x66, 0x4C, 0x61, 0x43, 0x80, 0x00, 0x00, 0x22]);
+      // STREAMINFO sampleRate (20 bits @ byte 18..20) = 48000 (0x0BB80), mono, 16-bit
+      final srDecoded = (flac[18] << 12) | (flac[19] << 4) | (flac[20] >> 4);
+      final channelsDecoded = ((flac[20] >> 1) & 0x07) + 1;
+      final bpsDecoded = (((flac[20] & 0x01) << 4) | (flac[21] >> 4)) + 1;
+      final samplesDecoded = ((flac[21] & 0x0F) << 32) |
+          (flac[22] << 24) |
+          (flac[23] << 16) |
+          (flac[24] << 8) |
+          flac[25];
+      expect(srDecoded, sampleRate);
+      expect(channelsDecoded, 1);
+      expect(bpsDecoded, 16);
+      expect(samplesDecoded, totalSamples);
+      // Frame 0 sync code starts immediately after 42-byte header+STREAMINFO.
+      expect(flac[42], 0xFF);
+      expect(flac[43], 0xF8);
+      // AppSettings defaults
+      const defaults = AppSettings();
+      expect(defaults.appLanguage, AppLanguageOption.system);
+      expect(defaults.appLanguage.locale, isNull);
+      expect(defaults.recordingFormat, RecordingFormatOption.wav);
+      expect(defaults.locationFilterMode, LocationFilterMode.adaptive);
+    });
+
+    test('evaluateLocationFilter applies adaptive, off, filter, and weighting modes', () {
+      // Off: never penalized by rare geoScore
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.30,
+          threshold: 0.25,
+          mode: LocationFilterMode.off,
+          geoScore: 0.0,
+        ),
+        closeTo(0.30, 1e-6),
+      );
+
+      // Location filter: hides rare species below occurrence threshold, keeps abundant
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.90,
+          threshold: 0.25,
+          mode: LocationFilterMode.locationFilter,
+          geoScore: 0.005,
+        ),
+        isNull,
+      );
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.30,
+          threshold: 0.25,
+          mode: LocationFilterMode.locationFilter,
+          geoScore: 0.10,
+        ),
+        closeTo(0.30, 1e-6),
+      );
+
+      // Adaptive location filter: abundant never filtered; uncommon needs higher score
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.26,
+          threshold: 0.25,
+          mode: LocationFilterMode.adaptive,
+          geoScore: 0.10,
+        ),
+        closeTo(0.26, 1e-6),
+      );
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.40,
+          threshold: 0.25,
+          mode: LocationFilterMode.adaptive,
+          geoScore: 0.001,
+        ),
+        isNull,
+      );
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.92,
+          threshold: 0.25,
+          mode: LocationFilterMode.adaptive,
+          geoScore: 0.001,
+        ),
+        closeTo(0.92, 1e-6),
+      );
+
+      // Location weighting: multiplies score by location prior
+      final weighted = BirdNetService.evaluateLocationFilter(
+        rawProb: 0.80,
+        threshold: 0.25,
+        mode: LocationFilterMode.locationWeighting,
+        geoScore: 0.002,
+        geoWeight: 0.70,
+      );
+      expect(weighted, isNotNull);
+      expect(weighted!, lessThan(0.80));
+    });
+  });
+
+  group('SpectrogramProcessor', () {
+    test('computes bounded normalized columns from 48kHz audio', () {
+      final processor = SpectrogramProcessor();
+      final samples = Float32List(4800);
+      for (var i = 0; i < samples.length; i++) {
+        samples[i] = math.sin(2 * math.pi * 3000 * i / 48000) * 0.5;
+      }
+      processor.addSamples(samples);
+      expect(processor.columns, isNotEmpty);
+      expect(processor.columns.first.length, SpectrogramProcessor.displayBins);
+      for (final v in processor.columns.first) {
+        expect(v, inInclusiveRange(0.0, 1.0));
+      }
+    });
+  });
+
+  group('BirdNetService and SolarCalculator', () {
+    test('flatSigmoid maps 0 logit to 0.5 and applies additive logit sensitivity bias', () {
+      expect(BirdNetService.flatSigmoid(0.0), closeTo(0.5, 1e-6));
+      expect(BirdNetService.flatSigmoid(2.0), greaterThan(0.85));
+      expect(BirdNetService.flatSigmoid(-2.0), lessThan(0.15));
+
+      final boosted = BirdNetService.applySensitivityBias(0.5, 1.0);
+      final suppressed = BirdNetService.applySensitivityBias(0.5, -1.0);
+      expect(boosted, closeTo(BirdNetService.flatSigmoid(1.0), 1e-5));
+      expect(suppressed, closeTo(BirdNetService.flatSigmoid(-1.0), 1e-5));
+      expect(boosted, greaterThan(0.70));
+      expect(suppressed, lessThan(0.30));
+    });
+
+    test('weekToCosFeature stays within [0, 2]', () {
+      for (var w = 1; w <= 48; w++) {
+        final f = BirdNetService.weekToCosFeature(w);
+        expect(f, inInclusiveRange(0.0, 2.0));
+      }
+    });
+
+    test('classifyLabelCategory maps Birds, Mammals, Amphibians, Insects, and Non-animal sounds', () {
+      expect(
+        BirdNetService.classifyLabelCategory(
+          BirdSpeciesLabel.parse(0, 'Pycnonotus cafer_Red-vented Bulbul'),
+        ),
+        ExclusionCategory.birds,
+      );
+      expect(
+        BirdNetService.classifyLabelCategory(
+          BirdSpeciesLabel.parse(1, 'Canis lupus_Gray Wolf'),
+        ),
+        ExclusionCategory.mammals,
+      );
+      expect(
+        BirdNetService.classifyLabelCategory(
+          BirdSpeciesLabel.parse(2, 'Dryophytes cinereus_Green Treefrog'),
+        ),
+        ExclusionCategory.amphibians,
+      );
+      expect(
+        BirdNetService.classifyLabelCategory(
+          BirdSpeciesLabel.parse(3, 'Gryllus rubens_Southeastern Field Cricket'),
+        ),
+        ExclusionCategory.insects,
+      );
+      expect(
+        BirdNetService.classifyLabelCategory(
+          BirdSpeciesLabel.parse(4, 'Engine_Engine'),
+        ),
+        ExclusionCategory.nonAnimal,
+      );
+    });
+
+    test('computes sunrise before sunset and resolves solar schedule window', () {
+      final date = DateTime(2026, 6, 15, 12, 0);
+      final solar = SolarCalculator.computeSunriseSunset(date, 28.6139, 77.2090);
+      expect(solar.sunrise.isBefore(solar.sunset), isTrue);
+
+      final cfg = const ScheduleConfig(
+        scheduleType: ScheduleType.sunriseSunset,
+        startSolarEvent: SolarEvent.sunrise,
+        startOffsetMinutes: -30,
+        endSolarEvent: SolarEvent.sunset,
+        endOffsetMinutes: 30,
+      );
+      final window = SolarCalculator.resolveWindow(
+        cfg,
+        latitude: 28.6139,
+        longitude: 77.2090,
+        now: DateTime(2026, 6, 15, 4, 0),
+      );
+      expect(window.start, isNotNull);
+      expect(window.end, isNotNull);
+      expect(window.end!.isAfter(window.start!), isTrue);
+    });
+  });
+
+  group('Weather, Chehak Exports, and WebDAV', () {
+    test('WeatherSnapshot formats metric and imperial summaries', () {
+      final w = WeatherSnapshot(
+        temperatureC: 24.5,
+        windSpeedKmh: 12.0,
+        precipitationMm: 0.4,
+        cloudCoverPercent: 35,
+        weatherCode: 1,
+        condition: 'Partly Cloudy',
+        fetchedAt: DateTime.utc(2026, 12, 15),
+      );
+      expect(w.formatSummary(metric: true), contains('24.5°C'));
+      expect(w.formatSummary(metric: true), contains('Clouds 35%'));
+      expect(w.formatSummary(metric: false), contains('°F'));
+    });
+
+    test('CSV, Raven TSV, and JSON exports preserve session & cycle metadata', () {
+      final session = RecordingSession(
+        id: 'sess-1',
+        mode: SessionMode.scheduled,
+        title: 'Dawn Transect',
+        observerName: 'Asha',
+        startedAt: DateTime.utc(2026, 12, 15, 6, 30),
+        endedAt: DateTime.utc(2026, 12, 15, 6, 40),
+        totalElapsedSeconds: 600,
+        activeListeningSeconds: 300,
+        completedCycles: 1,
+        latitude: 28.6,
+        longitude: 77.2,
+        gpsAccuracyMeters: 4.5,
+        detectionCount: 1,
+        uniqueSpeciesCount: 1,
+      );
+      final cycle = RecordingCycle(
+        id: 'cyc-1',
+        sessionId: 'sess-1',
+        cycleNumber: 1,
+        startedAt: DateTime.utc(2026, 12, 15, 6, 30),
+        endedAt: DateTime.utc(2026, 12, 15, 6, 35),
+        status: CycleStatus.completed,
+        detectionCount: 1,
+        uniqueSpeciesCount: 1,
+      );
+      final det = BirdDetection(
+        id: 'det-1',
+        sessionId: 'sess-1',
+        cycleId: 'cyc-1',
+        labelIndex: 42,
+        scientificName: 'Pycnonotus cafer',
+        commonName: 'Red-vented Bulbul',
+        confidence: 0.912,
+        rawConfidence: 0.93,
+        geoScore: 0.85,
+        timestamp: DateTime.utc(2026, 12, 15, 6, 30, 3),
+        offsetSeconds: 3.0,
+        latitude: 28.6,
+        longitude: 77.2,
+        gpsAccuracyMeters: 4.5,
+      );
+
+      final csv = DatabaseService.instance.buildCsvExport(session, [det]);
+      final tsv = DatabaseService.instance.buildSelectionsTsv(session, [det]);
+      final json = DatabaseService.instance.buildJsonExport(
+        session,
+        [det],
+        cycle: cycle,
+      );
+      expect(csv, contains('Asha'));
+      expect(tsv, contains('Red-vented Bulbul\tPycnonotus cafer'));
+      expect(json, contains('"source": "Chehak ID"'));
+      expect(json, contains('"cycleId": "cyc-1"'));
+    });
+
+    test('WebDavService sends PROPFIND and MKCOL with Basic Auth', () async {
+      final methods = <String>[];
+      final authHeaders = <String?>[];
+      final mockClient = MockClient((request) async {
+        methods.add(request.method);
+        authHeaders.add(request.headers['Authorization']);
+        if (request.method == 'PROPFIND') {
+          return http.Response('<multistatus/>', 207);
+        }
+        return http.Response('', 201);
+      });
+
+      final service = WebDavService(client: mockClient);
+      const cfg = WebDavConfig(
+        enabled: true,
+        serverUrl: 'https://dav.example.com/files',
+        remoteFolder: '/Chehak/incoming',
+        username: 'birder',
+        password: 'secret',
+      );
+      final res = await service.testConnection(cfg);
+      expect(res.success, isTrue);
+      expect(methods, ['PROPFIND', 'MKCOL', 'MKCOL']);
+      expect(authHeaders.first, startsWith('Basic '));
+    });
+  });
+}

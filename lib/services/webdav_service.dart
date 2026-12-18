@@ -1,0 +1,577 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive_io.dart';
+import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../core/models/app_settings.dart';
+import '../core/models/bird_detection.dart';
+import '../core/models/recording_cycle.dart';
+import '../core/models/recording_session.dart';
+import '../core/models/upload_queue_item.dart';
+import '../core/models/webdav_config.dart';
+import 'database_service.dart';
+import 'notification_service.dart';
+import 'settings_storage.dart';
+
+class WebDavTestResult {
+  final bool success;
+  final int? statusCode;
+  final String message;
+
+  const WebDavTestResult({
+    required this.success,
+    this.statusCode,
+    required this.message,
+  });
+}
+
+class WebDavSyncSummary {
+  final int uploaded;
+  final int failed;
+  final String? lastError;
+
+  const WebDavSyncSummary({
+    required this.uploaded,
+    required this.failed,
+    this.lastError,
+  });
+}
+
+class WebDavService {
+  static const _uuid = Uuid();
+  final http.Client _client;
+
+  WebDavService({http.Client? client}) : _client = client ?? http.Client();
+
+  Map<String, String> _authHeaders(WebDavConfig config) {
+    final headers = <String, String>{};
+    if (config.username.isNotEmpty || config.password.isNotEmpty) {
+      final raw = '${config.username}:${config.password}';
+      headers['Authorization'] = 'Basic ${base64Encode(utf8.encode(raw))}';
+    }
+    return headers;
+  }
+
+  Uri _resolveUri(WebDavConfig config, String remotePath) {
+    final base = config.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanFolder =
+        config.remoteFolder.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final cleanPath = remotePath.trim().replaceAll(RegExp(r'^/+'), '');
+
+    final segments = <String>[];
+    if (cleanFolder.isNotEmpty) {
+      segments.addAll(cleanFolder.split('/').where((s) => s.isNotEmpty));
+    }
+    if (cleanPath.isNotEmpty) {
+      segments.addAll(cleanPath.split('/').where((s) => s.isNotEmpty));
+    }
+
+    final encoded = segments.map(Uri.encodeComponent).join('/');
+    return Uri.parse(encoded.isEmpty ? base : '$base/$encoded');
+  }
+
+  Future<WebDavTestResult> testConnection(WebDavConfig config) async {
+    if (!config.isConfigured) {
+      return const WebDavTestResult(
+        success: false,
+        message: 'Enter a valid http:// or https:// WebDAV URL.',
+      );
+    }
+
+    try {
+      final baseUri = Uri.parse(
+        config.serverUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+      );
+      final req = http.Request('PROPFIND', baseUri);
+      req.headers.addAll({
+        ..._authHeaders(config),
+        'Depth': '0',
+      });
+      final streamed = await _client.send(req).timeout(
+        const Duration(seconds: 12),
+      );
+      final body = await streamed.stream.bytesToString();
+
+      if (streamed.statusCode == 401 || streamed.statusCode == 403) {
+        return WebDavTestResult(
+          success: false,
+          statusCode: streamed.statusCode,
+          message: 'Authentication failed (HTTP ${streamed.statusCode}).',
+        );
+      }
+      if (streamed.statusCode < 200 || streamed.statusCode >= 400) {
+        return WebDavTestResult(
+          success: false,
+          statusCode: streamed.statusCode,
+          message:
+              'Server returned HTTP ${streamed.statusCode}: ${body.split('\n').first}',
+        );
+      }
+
+      if (config.remoteFolder.trim().isNotEmpty) {
+        await ensureRemoteDirectory(config, '');
+      }
+
+      return WebDavTestResult(
+        success: true,
+        statusCode: streamed.statusCode,
+        message: 'Connected (HTTP ${streamed.statusCode}) & target folder ready.',
+      );
+    } catch (e) {
+      return WebDavTestResult(
+        success: false,
+        message: 'Connection error: $e',
+      );
+    }
+  }
+
+  Future<void> ensureRemoteDirectory(
+    WebDavConfig config,
+    String relativeDir,
+  ) async {
+    final base = config.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanFolder =
+        config.remoteFolder.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final cleanRel = relativeDir.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+
+    final parts = <String>[
+      ...cleanFolder.split('/').where((s) => s.isNotEmpty),
+      ...cleanRel.split('/').where((s) => s.isNotEmpty),
+    ];
+
+    var current = base;
+    for (final part in parts) {
+      current = '$current/${Uri.encodeComponent(part)}';
+      final req = http.Request('MKCOL', Uri.parse(current));
+      req.headers.addAll(_authHeaders(config));
+      final resp = await _client.send(req).timeout(
+        const Duration(seconds: 10),
+      );
+      await resp.stream.drain<void>();
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw HttpException('WebDAV MKCOL unauthorized (${resp.statusCode})');
+      }
+    }
+  }
+
+  Future<void> uploadFile(
+    WebDavConfig config,
+    File localFile,
+    String remotePath, {
+    String contentType = 'application/octet-stream',
+  }) async {
+    final dir = p.posix.dirname(remotePath);
+    if (dir != '.' && dir.isNotEmpty) {
+      await ensureRemoteDirectory(config, dir);
+    } else {
+      await ensureRemoteDirectory(config, '');
+    }
+
+    final uri = _resolveUri(config, remotePath);
+    final bytes = await localFile.readAsBytes();
+    final req = http.Request('PUT', uri);
+    req.headers.addAll({
+      ..._authHeaders(config),
+      'Content-Type': contentType,
+      'Content-Length': bytes.length.toString(),
+    });
+    req.bodyBytes = bytes;
+
+    final resp = await _client.send(req).timeout(const Duration(seconds: 60));
+    final body = await resp.stream.bytesToString();
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw HttpException(
+        'PUT $remotePath failed with HTTP ${resp.statusCode}: $body',
+      );
+    }
+  }
+
+  /// Packages a completed Scheduled ID cycle into a Chehak Journal-compatible
+  /// ZIP bundle (JSON + Raven selections.txt + optional audio/clips) and queues
+  /// it for WebDAV upload.
+  Future<void> enqueueCyclePackage({
+    required RecordingSession session,
+    required RecordingCycle cycle,
+    required List<BirdDetection> cycleDetections,
+    required WebDavConfig config,
+  }) async {
+    final db = DatabaseService.instance;
+    final docsDir = await getApplicationDocumentsDirectory();
+    final exportDir = Directory(p.join(docsDir.path, 'exports'));
+    await exportDir.create(recursive: true);
+
+    final stamp = DateFormat('yyyy-MM-dd_HH-mm-ss').format(cycle.startedAt);
+    final baseName = 'Chehak_Scheduled_${stamp}_#${cycle.cycleNumber}';
+    final dateFolder = DateFormat('yyyy-MM-dd').format(cycle.startedAt);
+
+    final jsonText = db.buildJsonExport(
+      session,
+      cycleDetections,
+      cycle: cycle,
+    );
+    final tsvText = db.buildSelectionsTsv(session, cycleDetections);
+
+    if (config.packageAsChehakZip) {
+      final zipPath = p.join(exportDir.path, '$baseName.zip');
+      final encoder = ZipFileEncoder();
+      encoder.create(zipPath);
+
+      final jsonBytes = utf8.encode(jsonText);
+      encoder.addArchiveFile(
+        ArchiveFile('$baseName.json', jsonBytes.length, jsonBytes),
+      );
+      final tsvBytes = utf8.encode(tsvText);
+      encoder.addArchiveFile(
+        ArchiveFile('$baseName.selections.txt', tsvBytes.length, tsvBytes),
+      );
+
+      if (config.uploadAudio) {
+        if (cycle.audioPath != null && await File(cycle.audioPath!).exists()) {
+          final audioExt = p.extension(cycle.audioPath!);
+          final archiveExt = audioExt.isNotEmpty ? audioExt : '.wav';
+          await encoder.addFile(
+            File(cycle.audioPath!),
+            '$baseName$archiveExt',
+          );
+        } else {
+          final clipPaths = cycleDetections
+              .map((d) => d.clipPath)
+              .whereType<String>()
+              .toSet();
+          for (final cp in clipPaths) {
+            final f = File(cp);
+            if (await f.exists()) {
+              await encoder.addFile(f, p.basename(cp));
+            }
+          }
+        }
+      }
+      encoder.close();
+
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: zipPath,
+          remotePath: '$dateFolder/$baseName.zip',
+          mimeType: 'application/zip',
+          createdAt: DateTime.now(),
+        ),
+      );
+    } else {
+      await _enqueueLooseFiles(
+        session: session,
+        detections: cycleDetections,
+        jsonText: jsonText,
+        tsvText: tsvText,
+        audioPath: config.uploadAudio ? cycle.audioPath : null,
+        prefix: baseName,
+        dateFolder: dateFolder,
+        config: config,
+      );
+    }
+
+    await db.updateSessionUploadStatus(
+      session.id,
+      SessionUploadStatus.pending,
+    );
+  }
+
+  /// Packages a Live ID / File session (or final Scheduled ID session manifest)
+  /// for WebDAV upload.
+  Future<void> enqueueSessionExports(
+    RecordingSession session,
+    List<BirdDetection> detections,
+    WebDavConfig config, {
+    List<RecordingCycle>? cycles,
+    bool isFinalScheduledManifest = false,
+  }) async {
+    final db = DatabaseService.instance;
+    final docsDir = await getApplicationDocumentsDirectory();
+    final exportDir = Directory(p.join(docsDir.path, 'exports'));
+    await exportDir.create(recursive: true);
+
+    final stamp = DateFormat('yyyy-MM-dd_HH-mm-ss').format(session.startedAt);
+    final dateFolder = DateFormat('yyyy-MM-dd').format(session.startedAt);
+    final shortId = session.id.substring(0, 6);
+    final prefix = isFinalScheduledManifest
+        ? 'Chehak_Scheduled_${stamp}_${shortId}_manifest'
+        : 'Chehak_${session.mode.name}_${stamp}_$shortId';
+
+    final jsonText = db.buildJsonExport(
+      session,
+      detections,
+      cycles: cycles,
+    );
+    final tsvText = db.buildSelectionsTsv(session, detections);
+
+    if (isFinalScheduledManifest) {
+      final manifestFile = File(p.join(exportDir.path, '$prefix.json'));
+      await manifestFile.writeAsString(jsonText);
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: manifestFile.path,
+          remotePath: '$dateFolder/$prefix.json',
+          mimeType: 'application/json',
+          createdAt: DateTime.now(),
+        ),
+      );
+      await db.updateSessionUploadStatus(
+        session.id,
+        SessionUploadStatus.pending,
+      );
+      return;
+    }
+
+    if (config.packageAsChehakZip) {
+      final zipPath = p.join(exportDir.path, '$prefix.zip');
+      final encoder = ZipFileEncoder();
+      encoder.create(zipPath);
+
+      final jsonBytes = utf8.encode(jsonText);
+      encoder.addArchiveFile(
+        ArchiveFile('$prefix.json', jsonBytes.length, jsonBytes),
+      );
+      final tsvBytes = utf8.encode(tsvText);
+      encoder.addArchiveFile(
+        ArchiveFile('$prefix.selections.txt', tsvBytes.length, tsvBytes),
+      );
+      final csvBytes = utf8.encode(db.buildCsvExport(session, detections));
+      encoder.addArchiveFile(
+        ArchiveFile('$prefix.csv', csvBytes.length, csvBytes),
+      );
+
+      if (config.uploadAudio &&
+          session.audioPath != null &&
+          await File(session.audioPath!).exists()) {
+        final ext = p.extension(session.audioPath!);
+        await encoder.addFile(File(session.audioPath!), '$prefix$ext');
+      }
+      encoder.close();
+
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: zipPath,
+          remotePath: '$dateFolder/$prefix.zip',
+          mimeType: 'application/zip',
+          createdAt: DateTime.now(),
+        ),
+      );
+    } else {
+      await _enqueueLooseFiles(
+        session: session,
+        detections: detections,
+        jsonText: jsonText,
+        tsvText: tsvText,
+        audioPath: config.uploadAudio ? session.audioPath : null,
+        prefix: prefix,
+        dateFolder: dateFolder,
+        config: config,
+      );
+    }
+
+    await db.updateSessionUploadStatus(
+      session.id,
+      SessionUploadStatus.pending,
+    );
+  }
+
+  Future<void> _enqueueLooseFiles({
+    required RecordingSession session,
+    required List<BirdDetection> detections,
+    required String jsonText,
+    required String tsvText,
+    required String? audioPath,
+    required String prefix,
+    required String dateFolder,
+    required WebDavConfig config,
+  }) async {
+    final db = DatabaseService.instance;
+    final docsDir = await getApplicationDocumentsDirectory();
+    final exportDir = Directory(p.join(docsDir.path, 'exports'));
+    await exportDir.create(recursive: true);
+
+    if (config.uploadMetadata) {
+      final jsonFile = File(p.join(exportDir.path, '$prefix.json'));
+      await jsonFile.writeAsString(jsonText);
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: jsonFile.path,
+          remotePath: '$dateFolder/$prefix.json',
+          mimeType: 'application/json',
+          createdAt: DateTime.now(),
+        ),
+      );
+
+      final csvFile = File(p.join(exportDir.path, '$prefix.csv'));
+      await csvFile.writeAsString(db.buildCsvExport(session, detections));
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: csvFile.path,
+          remotePath: '$dateFolder/$prefix.csv',
+          mimeType: 'text/csv',
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+
+    if (config.uploadAudio &&
+        audioPath != null &&
+        await File(audioPath).exists()) {
+      final ext = p.extension(audioPath);
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: audioPath,
+          remotePath: '$dateFolder/$prefix$ext',
+          mimeType: switch (ext.toLowerCase()) {
+            '.wav' => 'audio/wav',
+            '.flac' => 'audio/flac',
+            _ => 'application/octet-stream',
+          },
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+  }
+
+  Future<WebDavSyncSummary> syncPendingQueue(WebDavConfig config) async {
+    if (!config.enabled || !config.isConfigured) {
+      return const WebDavSyncSummary(
+        uploaded: 0,
+        failed: 0,
+        lastError: 'WebDAV is disabled or unconfigured.',
+      );
+    }
+
+    final db = DatabaseService.instance;
+    final appSettings = await SettingsStorage.loadAppSettings();
+    final pending = await db.getPendingUploads();
+    int uploaded = 0;
+    int failed = 0;
+    String? lastError;
+    final touchedSessions = <String>{};
+
+    for (final item in pending) {
+      if (item.attempts >= config.maxRetries &&
+          item.status == UploadStatus.failed) {
+        continue;
+      }
+
+      final file = File(item.localPath);
+      if (!await file.exists()) {
+        await db.updateUploadStatus(
+          item.id,
+          UploadStatus.failed,
+          attempts: item.attempts + 1,
+          lastError: 'Local file missing: ${item.localPath}',
+        );
+        failed++;
+        touchedSessions.add(item.sessionId);
+        continue;
+      }
+
+      await db.updateUploadStatus(
+        item.id,
+        UploadStatus.uploading,
+        attempts: item.attempts + 1,
+      );
+
+      try {
+        await uploadFile(
+          config,
+          file,
+          item.remotePath,
+          contentType: item.mimeType,
+        );
+        await db.updateUploadStatus(
+          item.id,
+          UploadStatus.uploaded,
+          attempts: item.attempts + 1,
+          uploadedAt: DateTime.now(),
+        );
+        uploaded++;
+        touchedSessions.add(item.sessionId);
+      } catch (e) {
+        lastError = e.toString();
+        await db.updateUploadStatus(
+          item.id,
+          UploadStatus.failed,
+          attempts: item.attempts + 1,
+          lastError: lastError,
+        );
+        failed++;
+        touchedSessions.add(item.sessionId);
+      }
+    }
+
+    final allItems = await db.getUploadQueue();
+    for (final sessionId in touchedSessions) {
+      final sessionItems =
+          allItems.where((i) => i.sessionId == sessionId).toList();
+      if (sessionItems.isEmpty) continue;
+      final uploadedCount =
+          sessionItems.where((i) => i.status == UploadStatus.uploaded).length;
+      final failedCount =
+          sessionItems.where((i) => i.status == UploadStatus.failed).length;
+      if (uploadedCount == sessionItems.length) {
+        await db.updateSessionUploadStatus(
+          sessionId,
+          SessionUploadStatus.uploaded,
+          syncedAt: DateTime.now(),
+        );
+        if (appSettings.deletionPolicy ==
+            LocalDeletionPolicy.deleteAfterUpload) {
+          await db.deleteSessionAudioOnly(sessionId);
+        }
+      } else if (uploadedCount > 0) {
+        await db.updateSessionUploadStatus(
+          sessionId,
+          SessionUploadStatus.partial,
+        );
+      } else if (failedCount > 0) {
+        await db.updateSessionUploadStatus(
+          sessionId,
+          SessionUploadStatus.failed,
+        );
+      }
+    }
+
+    if (uploaded > 0) {
+      final now = DateTime.now();
+      await SettingsStorage.saveWebDavConfig(
+        config.copyWith(
+          lastSuccessAt: now,
+          lastSuccessMessage: 'Uploaded $uploaded item(s) at ${DateFormat('HH:mm').format(now)}',
+        ),
+      );
+    }
+    if (failed > 0 && appSettings.notifyUploadFailure) {
+      await NotificationService.instance.showAlert(
+        id: 5002,
+        title: 'Chehak WebDAV Upload Warning',
+        body: '$failed queued item(s) failed to upload.',
+      );
+    }
+
+    return WebDavSyncSummary(
+      uploaded: uploaded,
+      failed: failed,
+      lastError: lastError,
+    );
+  }
+}
