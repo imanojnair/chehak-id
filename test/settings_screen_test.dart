@@ -63,10 +63,7 @@ Widget _buildTestApp() {
       deviceHealthProvider.overrideWith((ref) async => null),
       liveControllerProvider.overrideWith(_FakeLiveController.new),
     ],
-    child: MaterialApp(
-      theme: AppTheme.light(),
-      home: const SettingsScreen(),
-    ),
+    child: MaterialApp(theme: AppTheme.light(), home: const SettingsScreen()),
   );
 }
 
@@ -127,8 +124,7 @@ void main() {
       }
 
       // Verify TOOLS is positioned at the bottom.
-      final healthY =
-          tester.getTopLeft(find.text('DEVICE & SYSTEM HEALTH')).dy;
+      final healthY = tester.getTopLeft(find.text('DEVICE & SYSTEM HEALTH')).dy;
       final toolsY = tester.getTopLeft(find.text('TOOLS')).dy;
       expect(toolsY, greaterThan(healthY));
 
@@ -157,8 +153,7 @@ void main() {
       final generalY = tester.getTopLeft(find.text('GENERAL')).dy;
       final detectionY = tester.getTopLeft(find.text('DETECTION')).dy;
       final audioY = tester.getTopLeft(find.text('AUDIO & RECORDING')).dy;
-      final webdavY =
-          tester.getTopLeft(find.text('WEBDAV SERVER CONFIG')).dy;
+      final webdavY = tester.getTopLeft(find.text('WEBDAV SERVER CONFIG')).dy;
       expect(detectionY, greaterThan(generalY));
       expect(audioY, greaterThan(detectionY));
       expect(webdavY, greaterThan(audioY));
@@ -291,12 +286,15 @@ void main() {
       await tester.tap(find.text('AUDIO & RECORDING'));
       await tester.pumpAndSettle();
       expect(find.text('Android Microphone Source'), findsOneWidget);
-      await tester.tap(find.text('Unprocessed (Recommended for Bioacoustics)'));
-      await tester.pumpAndSettle();
-      expect(find.byType(Dialog), findsOneWidget);
       await tester.tap(find.text('Standard Mic'));
       await tester.pumpAndSettle();
-      expect(find.text('Standard Mic'), findsOneWidget);
+      expect(find.byType(Dialog), findsOneWidget);
+      await tester.tap(find.text('Unprocessed (Recommended for Bioacoustics)'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Unprocessed (Recommended for Bioacoustics)'),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Full Session Audio + Detection Clips'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsOneWidget);
@@ -321,8 +319,9 @@ void main() {
         find.byWidgetPredicate(
           (w) =>
               w is Tooltip &&
-              (w.message ?? '')
-                  .contains('FLAC 16-bit Lossless • 32,000 Hz Mono'),
+              (w.message ?? '').contains(
+                'FLAC 16-bit Lossless • 32,000 Hz Mono',
+              ),
         ),
         findsOneWidget,
       );
@@ -393,7 +392,9 @@ void main() {
       expect(find.byType(Dialog), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Off')).dy,
-        lessThan(tester.getTopLeft(find.text('Adaptive location filter').last).dy),
+        lessThan(
+          tester.getTopLeft(find.text('Adaptive location filter').last).dy,
+        ),
       );
       await tester.tap(find.text('Off'));
       await tester.pumpAndSettle();
@@ -532,7 +533,9 @@ void main() {
       );
       expect(find.text('Upload Config'), findsOneWidget);
       expect(find.text('Package as zip'), findsNothing);
-      await tester.ensureVisible(find.text('ZIP • Audio, JSON, Raven • 3x / 10s'));
+      await tester.ensureVisible(
+        find.text('ZIP • Audio, JSON, Raven • 3x / 10s'),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('ZIP • Audio, JSON, Raven • 3x / 10s'));
       await tester.pumpAndSettle();
@@ -541,7 +544,10 @@ void main() {
       expect(find.text('Include'), findsOneWidget);
       expect(find.widgetWithText(FilterChip, 'Audio'), findsOneWidget);
       expect(find.widgetWithText(FilterChip, 'JSON'), findsOneWidget);
-      expect(find.widgetWithText(FilterChip, 'Raven Selections'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilterChip, 'Raven Selections'),
+        findsOneWidget,
+      );
       expect(find.text('Upload on Wi-Fi only'), findsOneWidget);
       expect(find.text('Max Retries: 3'), findsOneWidget);
       expect(find.text('Delay Between Retries: 10s'), findsOneWidget);
@@ -617,24 +623,23 @@ void main() {
     },
   );
 
-  testWidgets(
-    'FileAnalysisScreen hosts File Analysis Overlap slider',
-    (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appSettingsProvider.overrideWith(_FakeAppSettingsNotifier.new),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: const FileAnalysisScreen(),
-          ),
+  testWidgets('FileAnalysisScreen hosts File Analysis Overlap slider', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appSettingsProvider.overrideWith(_FakeAppSettingsNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const FileAnalysisScreen(),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      expect(find.text('File Analysis Overlap: 0.0s'), findsOneWidget);
-      expect(find.byType(Slider), findsOneWidget);
-    },
-  );
+    expect(find.text('File Analysis Overlap: 0.0s'), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget);
+  });
 }

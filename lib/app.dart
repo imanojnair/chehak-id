@@ -16,16 +16,20 @@ class ChehakApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final themeMode = ref.watch(
+      appSettingsProvider.select((value) => value.value?.themeMode),
+    );
+    final language = ref.watch(
+      appSettingsProvider.select((value) => value.value?.appLanguage),
+    );
 
     return MaterialApp(
       title: 'Chehak ID',
       debugShowCheckedModeBanner: false,
-      locale: settings.appLanguage.locale,
+      locale: (language ?? AppLanguageOption.system).locale,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: settings.themeMode == ThemeMode.dark
+      themeMode: (themeMode ?? ThemeMode.light) == ThemeMode.dark
           ? ThemeMode.dark
           : ThemeMode.light,
       home: const WithForegroundTask(child: HomeShell()),
@@ -60,7 +64,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final index = ref.watch(activeTabProvider);
     _visitedTabs.add(index);
     void selectTab(int tab) => ref.read(activeTabProvider.notifier).setTab(tab);
@@ -117,33 +122,24 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     selected: index == 1,
                     tokens: tokens,
                     onTap: () => selectTab(1),
-                    iconBuilder: (color) => Icon(
-                      Icons.access_time_rounded,
-                      size: 23,
-                      color: color,
-                    ),
+                    iconBuilder: (color) =>
+                        Icon(Icons.access_time_rounded, size: 23, color: color),
                   ),
                   _NavItem(
                     label: 'History',
                     selected: index == 2,
                     tokens: tokens,
                     onTap: () => selectTab(2),
-                    iconBuilder: (color) => Icon(
-                      Icons.article_outlined,
-                      size: 23,
-                      color: color,
-                    ),
+                    iconBuilder: (color) =>
+                        Icon(Icons.article_outlined, size: 23, color: color),
                   ),
                   _NavItem(
                     label: 'Settings',
                     selected: index == 3,
                     tokens: tokens,
                     onTap: () => selectTab(3),
-                    iconBuilder: (color) => Icon(
-                      Icons.settings_outlined,
-                      size: 23,
-                      color: color,
-                    ),
+                    iconBuilder: (color) =>
+                        Icon(Icons.settings_outlined, size: 23, color: color),
                   ),
                 ],
               ),
@@ -199,7 +195,10 @@ class _NavItem extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              SizedBox(height: 24, child: Center(child: iconBuilder(iconColor))),
+              SizedBox(
+                height: 24,
+                child: Center(child: iconBuilder(iconColor)),
+              ),
               const SizedBox(height: 3),
               Text(
                 label,

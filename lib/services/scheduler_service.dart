@@ -77,8 +77,9 @@ class SchedulerService {
         frequency: const Duration(minutes: 15),
         existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
         constraints: Constraints(
-          networkType:
-              dav.wifiOnly ? NetworkType.unmetered : NetworkType.connected,
+          networkType: dav.wifiOnly
+              ? NetworkType.unmetered
+              : NetworkType.connected,
         ),
       );
     }
@@ -155,7 +156,8 @@ class SchedulerService {
     );
     await Directory(p.dirname(recPath)).create(recursive: true);
 
-    final pcmBuffer = BytesBuilder(copy: false);
+    WavStreamWriter? wavWriter;
+    var wavWrite = Future<void>.value();
     StreamSubscription<Uint8List>? sub;
 
     const captureSampleRate = 48000;
@@ -175,7 +177,15 @@ class SchedulerService {
         ),
       );
       final stream = await recorder.startStream(recConfig);
-      sub = stream.listen(pcmBuffer.add);
+      wavWriter = await WavUtils.openWavStream(
+        recPath,
+        sampleRate: captureSampleRate,
+      );
+      sub = stream.listen((bytes) {
+        if (wavWriter != null) {
+          wavWrite = wavWrite.then((_) => wavWriter!.writePcm16(bytes));
+        }
+      });
 
       for (var sec = durationSeconds; sec > 0; sec--) {
         if (isStopRequested()) break;
@@ -209,12 +219,18 @@ class SchedulerService {
     await sub.cancel();
     await recorder.stop();
     await recorder.dispose();
+    await wavWrite;
+    await wavWriter.close();
 
     final segLen =
         (appSettings.windowDurationSeconds.clamp(1.0, 6.0) *
                 BirdNetService.sampleRate)
             .round();
-    final rawPcmBytes = pcmBuffer.takeBytes();
+    Uint8List rawPcmBytes = Uint8List(0);
+    final wavBytes = await File(recPath).readAsBytes();
+    rawPcmBytes = wavBytes.length > 44
+        ? Uint8List.sublistView(wavBytes, 44)
+        : Uint8List(0);
     final rawFloats = WavUtils.pcm16BytesToFloat32(rawPcmBytes);
     final floatSamples = captureSampleRate == BirdNetService.sampleRate
         ? rawFloats
@@ -228,8 +244,9 @@ class SchedulerService {
         : WavUtils.float32ToPcm16Bytes(floatSamples);
 
     if (pcmBytes.length < segLen * 2) {
-      final status =
-          isStopRequested() ? CycleStatus.interrupted : CycleStatus.failed;
+      final status = isStopRequested()
+          ? CycleStatus.interrupted
+          : CycleStatus.failed;
       final ended = cycle.copyWith(
         endedAt: DateTime.now(),
         status: status,
@@ -263,8 +280,16 @@ class SchedulerService {
     final postSamples =
         appSettings.postDetectionBufferSeconds * BirdNetService.sampleRate;
 
-    for (var start = 0; start + segLen <= floatSamples.length; start += segLen) {
-      final chunk = Float32List.sublistView(floatSamples, start, start + segLen);
+    for (
+      var start = 0;
+      start + segLen <= floatSamples.length;
+      start += segLen
+    ) {
+      final chunk = Float32List.sublistView(
+        floatSamples,
+        start,
+        start + segLen,
+      );
       final preds = await birdNet.predictSegment(
         chunk,
         threshold: appSettings.confidenceThreshold,
@@ -286,8 +311,11 @@ class SchedulerService {
           clipStart + clipSeconds * BirdNetService.sampleRate,
         );
         final clipEnd = math.min(floatSamples.length, desiredEnd);
-        final clipSlice =
-            Float32List.sublistView(floatSamples, clipStart, clipEnd);
+        final clipSlice = Float32List.sublistView(
+          floatSamples,
+          clipStart,
+          clipEnd,
+        );
         sharedClipPath = p.join(
           docsDir.path,
           'clips',
@@ -312,8 +340,9 @@ class SchedulerService {
             confidence: pred.confidence,
             rawConfidence: pred.rawConfidence,
             geoScore: pred.geoScore,
-            timestamp: cycleStart
-                .add(Duration(milliseconds: (offsetSec * 1000).round())),
+            timestamp: cycleStart.add(
+              Duration(milliseconds: (offsetSec * 1000).round()),
+            ),
             offsetSeconds: offsetSec,
             latitude: session.latitude,
             longitude: session.longitude,
@@ -328,11 +357,15 @@ class SchedulerService {
       await db.insertDetectionsBatch(session.id, detections);
     }
 
-    final uniqueSpecies =
-        detections.map((d) => d.scientificName).toSet().length;
+    final uniqueSpecies = detections
+        .map((d) => d.scientificName)
+        .toSet()
+        .length;
     var completedCycle = cycle.copyWith(
       endedAt: DateTime.now(),
-      status: isStopRequested() ? CycleStatus.interrupted : CycleStatus.completed,
+      status: isStopRequested()
+          ? CycleStatus.interrupted
+          : CycleStatus.completed,
       audioPath: savedAudioPath,
       detectionCount: detections.length,
       uniqueSpeciesCount: uniqueSpecies,
@@ -349,14 +382,14 @@ class SchedulerService {
         cycleDetections: detections,
         config: davConfig,
       );
-      final syncRes = await dav.syncPendingQueue(davConfig);
-      completedCycle = completedCycle.copyWith(
-        uploadStatus: syncRes.failed == 0
-            ? CycleUploadStatus.uploaded
-            : CycleUploadStatus.failed,
-        lastError: syncRes.lastError,
-      );
-      await db.upsertCycle(completedCycle);
+      unawaited(dav.syncPendingQueue(davConfig));
+    }
+
+    if (appSettings.recordingMode != RecordingModeOption.fullAndClips) {
+      final tempFile = File(recPath);
+      if (await tempFile.exists()) {
+        await tempFile.delete();
+      }
     }
 
     final msg =

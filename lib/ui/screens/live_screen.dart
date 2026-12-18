@@ -24,6 +24,7 @@ class LiveScreen extends ConsumerStatefulWidget {
 class _LiveScreenState extends ConsumerState<LiveScreen>
     with SingleTickerProviderStateMixin {
   final AudioPlayer _player = AudioPlayer();
+  StreamSubscription<PlayerState>? _playerSubscription;
   late final AnimationController _blinkController;
   String? _playingId;
 
@@ -58,12 +59,18 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
     _blinkController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 650),
-    )..repeat(reverse: true);
+    );
+    _playerSubscription = _player.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed && mounted) {
+        setState(() => _playingId = null);
+      }
+    });
   }
 
   @override
   void dispose() {
     _tooltipTimer?.cancel();
+    _playerSubscription?.cancel();
     _blinkController.dispose();
     _player.dispose();
     super.dispose();
@@ -100,11 +107,6 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
       setState(() => _playingId = id);
       await _player.setFilePath(clipPath);
       await _player.play();
-      _player.playerStateStream.listen((st) {
-        if (st.processingState == ProcessingState.completed && mounted) {
-          setState(() => _playingId = null);
-        }
-      });
     } catch (_) {
       if (mounted) setState(() => _playingId = null);
     }
@@ -112,7 +114,8 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final initAsync = ref.watch(birdNetInitProvider);
     final settings =
         ref.watch(appSettingsProvider).value ?? const AppSettings();
@@ -120,9 +123,16 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
     final weatherAsync = ref.watch(weatherSnapshotProvider);
     final weather = weatherAsync.value;
     final isWeatherLoading =
-        _refreshingWeather || weatherAsync.isLoading || weatherAsync.isRefreshing;
+        _refreshingWeather ||
+        weatherAsync.isLoading ||
+        weatherAsync.isRefreshing;
     final live = ref.watch(liveControllerProvider);
     final controller = ref.read(liveControllerProvider.notifier);
+    if (live.isListening && !_blinkController.isAnimating) {
+      _blinkController.repeat(reverse: true);
+    } else if (!live.isListening && _blinkController.isAnimating) {
+      _blinkController.stop();
+    }
 
     ref.listen<LiveListeningState>(liveControllerProvider, (prev, next) {
       final completed = next.completedSessionToShow;
@@ -132,13 +142,13 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
         controller.clearCompletedSessionNavigation();
         Navigator.of(context)
             .push(
-          MaterialPageRoute(
-            builder: (_) => SessionSummaryScreen(session: completed),
-          ),
-        )
+              MaterialPageRoute(
+                builder: (_) => SessionSummaryScreen(session: completed),
+              ),
+            )
             .then((_) {
-          if (mounted) controller.resetBoard();
-        });
+              if (mounted) controller.resetBoard();
+            });
       }
     });
 
@@ -148,13 +158,14 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
     final modelColor = initAsync.hasError
         ? Theme.of(context).colorScheme.error
         : initAsync.isLoading
-            ? tokens.mutedSoft.withValues(alpha: 0.55)
-            : (live.isListening
-                ? const Color(0xFF0D6EFD) // blue when running
-                : const Color(0xFF60A5FA)); // light blue when ready
+        ? tokens.mutedSoft.withValues(alpha: 0.55)
+        : (live.isListening
+              ? const Color(0xFF0D6EFD) // blue when running
+              : const Color(0xFF60A5FA)); // light blue when ready
 
     final gpsColor = hasCoords
-        ? tokens.accent // green when locked
+        ? tokens
+              .accent // green when locked
         : tokens.mutedSoft.withValues(alpha: 0.55); // grey when not locked
 
     return Scaffold(
@@ -165,10 +176,10 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
             onPressed: () {
               final msg = hasCoords
                   ? 'GPS Locked: ${settings.latitude!.toStringAsFixed(4)}, ${settings.longitude!.toStringAsFixed(4)}'
-                      '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
+                        '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
                   : (isAcquiringGps
-                      ? 'Acquiring GPS lock...'
-                      : 'No GPS lock yet');
+                        ? 'Acquiring GPS lock...'
+                        : 'No GPS lock yet');
               _showFloatingTooltip(
                 icon: Icons.public_rounded,
                 color: hasCoords ? tokens.accent : tokens.muted,
@@ -178,8 +189,10 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
             },
             icon: isAcquiringGps
                 ? FadeTransition(
-                    opacity: Tween<double>(begin: 0.25, end: 1.0)
-                        .animate(_blinkController),
+                    opacity: Tween<double>(
+                      begin: 0.25,
+                      end: 1.0,
+                    ).animate(_blinkController),
                     child: Icon(
                       Icons.public_rounded,
                       size: 21,
@@ -188,11 +201,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                           : const Color(0xFF2E9E5B),
                     ),
                   )
-                : Icon(
-                    Icons.public_rounded,
-                    size: 21,
-                    color: gpsColor,
-                  ),
+                : Icon(Icons.public_rounded, size: 21, color: gpsColor),
           ),
           IconButton(
             tooltip: 'BirdNET Model Status',
@@ -200,10 +209,10 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
               final msg = initAsync.hasError
                   ? 'BirdNET Model Error: ${initAsync.error}'
                   : initAsync.isLoading
-                      ? 'BirdNET+ V3.0.1 loading...'
-                      : (live.isListening
-                          ? 'BirdNET+ Global 12K V3.0.1 • Running'
-                          : 'BirdNET+ Global 12K V3.0.1 • Ready');
+                  ? 'BirdNET+ V3.0.1 loading...'
+                  : (live.isListening
+                        ? 'BirdNET+ Global 12K V3.0.1 • Running'
+                        : 'BirdNET+ Global 12K V3.0.1 • Ready');
               _showFloatingTooltip(
                 icon: Icons.memory_rounded,
                 color: modelColor,
@@ -212,19 +221,17 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
             },
             icon: live.isListening
                 ? FadeTransition(
-                    opacity: Tween<double>(begin: 0.25, end: 1.0)
-                        .animate(_blinkController),
+                    opacity: Tween<double>(
+                      begin: 0.25,
+                      end: 1.0,
+                    ).animate(_blinkController),
                     child: Icon(
                       Icons.memory_rounded,
                       size: 21,
                       color: modelColor,
                     ),
                   )
-                : Icon(
-                    Icons.memory_rounded,
-                    size: 21,
-                    color: modelColor,
-                  ),
+                : Icon(Icons.memory_rounded, size: 21, color: modelColor),
           ),
         ],
       ),
@@ -258,10 +265,10 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                             !settings.weatherEnabled
                                 ? 'Weather disabled'
                                 : weather != null
-                                    ? weather.formatSummary(
-                                        metric: settings.useMetricUnits,
-                                      )
-                                    : 'Weather unavailable (Offline)',
+                                ? weather.formatSummary(
+                                    metric: settings.useMetricUnits,
+                                  )
+                                : 'Weather unavailable (Offline)',
                             style: TextStyle(
                               fontSize: 12,
                               color: tokens.muted,
@@ -282,8 +289,10 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                                     .jumpTo(SettingsJumpTarget.weatherLookup);
                                 ref.read(activeTabProvider.notifier).setTab(3);
                                 // Support standalone LiveScreen routes without HomeShell.
-                                if (context.findAncestorWidgetOfExactType<
-                                        IndexedStack>() ==
+                                if (context
+                                        .findAncestorWidgetOfExactType<
+                                          IndexedStack
+                                        >() ==
                                     null) {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
@@ -382,7 +391,9 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
                               color: tokens.accentText,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ],
@@ -501,90 +512,91 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                 ),
               ),
 
-          // Round floating microphone / stop button: centered just above bottom bar when idle, bottom-right when listening
-          Positioned(
-            left: 18,
-            right: 18,
-            bottom: bottomInset + 68,
-            child: AnimatedAlign(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutCubic,
-              alignment: live.isListening
-                  ? Alignment.bottomRight
-                  : Alignment.bottomCenter,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: live.isStarting
-                      ? null
-                      : () {
-                          if (live.isListening) {
-                            controller.stopListening();
-                          } else {
-                            controller.startListening();
-                          }
-                        },
-                  onLongPress: () {
-                    _showFloatingTooltip(
-                      icon: Icons.mic_rounded,
-                      color: live.isListening
-                          ? const Color(0xFFDC2626)
-                          : tokens.accentSoft,
-                      message: live.isListening
-                          ? 'Microphone Active (${live.levelDb.toStringAsFixed(0)} dBFS) • 32 kHz Mono'
-                          : 'Microphone Standby • 32 kHz Mono (${settings.audioSource.name})',
-                    );
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: live.isListening
-                          ? Theme.of(context).colorScheme.error
-                          : tokens.accent,
-                      boxShadow: [
-                        BoxShadow(
-                          color: (live.isListening
-                                  ? Theme.of(context).colorScheme.error
-                                  : tokens.accent)
-                              .withValues(alpha: 0.34),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.45),
-                        width: 2,
-                      ),
-                    ),
-                    child: live.isStarting
-                        ? const Center(
-                            child: SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.8,
-                                color: Colors.white,
-                              ),
-                            ),
-                          )
-                        : Icon(
-                            live.isListening
-                                ? Icons.stop_rounded
-                                : Icons.mic_rounded,
-                            color: Colors.white,
-                            size: 28,
+            // Round floating microphone / stop button: centered just above bottom bar when idle, bottom-right when listening
+            Positioned(
+              left: 18,
+              right: 18,
+              bottom: bottomInset + 68,
+              child: AnimatedAlign(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                alignment: live.isListening
+                    ? Alignment.bottomRight
+                    : Alignment.bottomCenter,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: live.isStarting
+                        ? null
+                        : () {
+                            if (live.isListening) {
+                              controller.stopListening();
+                            } else {
+                              controller.startListening();
+                            }
+                          },
+                    onLongPress: () {
+                      _showFloatingTooltip(
+                        icon: Icons.mic_rounded,
+                        color: live.isListening
+                            ? const Color(0xFFDC2626)
+                            : tokens.accentSoft,
+                        message: live.isListening
+                            ? 'Microphone Active (${live.levelDb.toStringAsFixed(0)} dBFS) • 32 kHz Mono'
+                            : 'Microphone Standby • 32 kHz Mono (${settings.audioSource.name})',
+                      );
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: live.isListening
+                            ? Theme.of(context).colorScheme.error
+                            : tokens.accent,
+                        boxShadow: [
+                          BoxShadow(
+                            color:
+                                (live.isListening
+                                        ? Theme.of(context).colorScheme.error
+                                        : tokens.accent)
+                                    .withValues(alpha: 0.34),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6),
                           ),
+                        ],
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.45),
+                          width: 2,
+                        ),
+                      ),
+                      child: live.isStarting
+                          ? const Center(
+                              child: SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.8,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            )
+                          : Icon(
+                              live.isListening
+                                  ? Icons.stop_rounded
+                                  : Icons.mic_rounded,
+                              color: Colors.white,
+                              size: 28,
+                            ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }

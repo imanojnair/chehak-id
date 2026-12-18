@@ -88,11 +88,11 @@ class SettingsStorage {
 
   static Future<AppSettings> loadAppSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
 
     final themeStr = prefs.getString(_kThemeMode) ?? 'light';
-    final themeMode =
-        themeStr == ThemeMode.dark.name ? ThemeMode.dark : ThemeMode.light;
+    final themeMode = themeStr == ThemeMode.dark.name
+        ? ThemeMode.dark
+        : ThemeMode.light;
 
     final langStr = prefs.getString(_kAppLanguage) ?? 'system';
     final appLanguage = AppLanguageOption.values.firstWhere(
@@ -100,10 +100,10 @@ class SettingsStorage {
       orElse: () => AppLanguageOption.system,
     );
 
-    final audioSourceStr = prefs.getString(_kAudioSource) ?? 'unprocessed';
+    final audioSourceStr = prefs.getString(_kAudioSource) ?? 'mic';
     final audioSource = AudioSourceOption.values.firstWhere(
       (a) => a.name == audioSourceStr,
-      orElse: () => AudioSourceOption.unprocessed,
+      orElse: () => AudioSourceOption.mic,
     );
 
     final recModeStr = prefs.getString(_kRecordingMode) ?? 'fullAndClips';
@@ -158,14 +158,18 @@ class SettingsStorage {
     }
 
     return AppSettings(
-      selectedModelId: prefs.getString(_kModelId) ??
-          'birdnet_v3_0_1_global_12k_pruned_fp16',
-      windowDurationSeconds:
-          (prefs.getDouble(_kWindowDuration) ?? 3.0).clamp(1.0, 6.0),
+      selectedModelId:
+          prefs.getString(_kModelId) ?? 'birdnet_v3_0_1_global_12k_pruned_fp16',
+      windowDurationSeconds: (prefs.getDouble(_kWindowDuration) ?? 3.0).clamp(
+        1.0,
+        6.0,
+      ),
       confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.25,
       sensitivity: (prefs.getDouble(_kSensitivityBias) ?? 0.0).clamp(-2.0, 2.0),
-      inferenceRateHz:
-          (prefs.getDouble(_kInferenceRate) ?? 0.5).clamp(0.5, 4.0),
+      inferenceRateHz: (prefs.getDouble(_kInferenceRate) ?? 0.5).clamp(
+        0.5,
+        4.0,
+      ),
       locationFilterMode: locationFilterMode,
       geoWeight: prefs.getDouble(_kGeoWeight) ?? 0.70,
       excludedCategories: excludedCategories,
@@ -230,8 +234,7 @@ class SettingsStorage {
     } else {
       await prefs.remove(_kPreferredDeviceId);
     }
-    await prefs.setString(
-        _kPreferredDeviceLabel, s.preferredInputDeviceLabel);
+    await prefs.setString(_kPreferredDeviceLabel, s.preferredInputDeviceLabel);
     await prefs.setString(_kRecordingMode, s.recordingMode.name);
     await prefs.setString(_kRecordingFormat, s.recordingFormat.name);
     await prefs.setInt(_kClipDuration, s.clipDurationSeconds);
@@ -272,21 +275,10 @@ class SettingsStorage {
     await prefs.setBool(_kNotifyUploadFail, s.notifyUploadFailure);
     await prefs.setBool(_kNotifyStorage, s.notifyStorageWarning);
     await prefs.setBool(_kNotifyOverheat, s.notifyOverheating);
-
-    if (s.lastIdentificationAt != null) {
-      await prefs.setInt(
-        _kLastIdAt,
-        s.lastIdentificationAt!.millisecondsSinceEpoch,
-      );
-    }
-    if (s.lastIdentifiedSpecies != null) {
-      await prefs.setString(_kLastIdSpecies, s.lastIdentifiedSpecies!);
-    }
   }
 
   static Future<ScheduleConfig> loadScheduleConfig() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
     final lastRunMs = prefs.getInt(_kSchedLastRun);
     final fixedStartMs = prefs.getInt(_kSchedFixedStart);
     final fixedEndMs = prefs.getInt(_kSchedFixedEnd);
@@ -302,7 +294,8 @@ class SettingsStorage {
 
     return ScheduleConfig(
       sessionName: prefs.getString(_kSchedName) ?? 'Scheduled Monitoring',
-      observerName: prefs.getString(_kSchedObserver) ??
+      observerName:
+          prefs.getString(_kSchedObserver) ??
           prefs.getString(_kDefaultObserver) ??
           'Field Observer',
       scheduleType: schedType,
@@ -344,7 +337,10 @@ class SettingsStorage {
     await prefs.setString(_kSchedEndSolar, c.endSolarEvent.name);
     await prefs.setInt(_kSchedEndOffset, c.endOffsetMinutes);
     if (c.fixedStart != null) {
-      await prefs.setInt(_kSchedFixedStart, c.fixedStart!.millisecondsSinceEpoch);
+      await prefs.setInt(
+        _kSchedFixedStart,
+        c.fixedStart!.millisecondsSinceEpoch,
+      );
     } else {
       await prefs.remove(_kSchedFixedStart);
     }
@@ -364,7 +360,6 @@ class SettingsStorage {
 
   static Future<WebDavConfig> loadWebDavConfig() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
     final lastOkMs = prefs.getInt(_kDavLastSuccessAt);
     return WebDavConfig(
       enabled: prefs.getBool(_kDavEnabled) ?? false,
@@ -376,9 +371,13 @@ class SettingsStorage {
       wifiOnly: prefs.getBool(_kDavWifiOnly) ?? false,
       uploadAudio: prefs.getBool(_kDavUploadAudio) ?? true,
       uploadJson:
-          prefs.getBool(_kDavUploadJson) ?? prefs.getBool(_kDavUploadMeta) ?? true,
+          prefs.getBool(_kDavUploadJson) ??
+          prefs.getBool(_kDavUploadMeta) ??
+          true,
       uploadRavenSelections:
-          prefs.getBool(_kDavUploadRaven) ?? prefs.getBool(_kDavUploadMeta) ?? true,
+          prefs.getBool(_kDavUploadRaven) ??
+          prefs.getBool(_kDavUploadMeta) ??
+          true,
       packageAsChehakZip: prefs.getBool(_kDavZipBundle) ?? true,
       maxRetries: prefs.getInt(_kDavMaxRetries) ?? 3,
       retryDelaySeconds: prefs.getInt(_kDavRetryDelay) ?? 10,

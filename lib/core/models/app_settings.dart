@@ -122,7 +122,7 @@ class AppSettings {
     this.excludedCategories = defaultExcludedCategories,
     this.excludedSpecies = const [],
     this.analysisOverlapSeconds = 0.0,
-    this.audioSource = AudioSourceOption.unprocessed,
+    this.audioSource = AudioSourceOption.mic,
     this.preferredInputDeviceId,
     this.preferredInputDeviceLabel = 'Default Microphone',
     this.recordingMode = RecordingModeOption.fullAndClips,
@@ -247,8 +247,9 @@ class AppSettings {
           ? null
           : (gpsAccuracyMeters ?? this.gpsAccuracyMeters),
       useGpsLocation: useGpsLocation ?? this.useGpsLocation,
-      weekOverride:
-          clearWeekOverride ? null : (weekOverride ?? this.weekOverride),
+      weekOverride: clearWeekOverride
+          ? null
+          : (weekOverride ?? this.weekOverride),
       weatherEnabled: weatherEnabled ?? this.weatherEnabled,
       useMetricUnits: useMetricUnits ?? this.useMetricUnits,
       retentionDays: retentionDays ?? this.retentionDays,
