@@ -45,6 +45,7 @@ class WebDavSyncSummary {
 class WebDavService {
   static const _uuid = Uuid();
   final http.Client _client;
+  final Set<String> _ensuredDirectories = <String>{};
 
   WebDavService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -59,8 +60,10 @@ class WebDavService {
 
   Uri _resolveUri(WebDavConfig config, String remotePath) {
     final base = config.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    final cleanFolder =
-        config.remoteFolder.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final cleanFolder = config.remoteFolder.trim().replaceAll(
+      RegExp(r'^/+|/+$'),
+      '',
+    );
     final cleanPath = remotePath.trim().replaceAll(RegExp(r'^/+'), '');
 
     final segments = <String>[];
@@ -88,13 +91,10 @@ class WebDavService {
         config.serverUrl.trim().replaceAll(RegExp(r'/+$'), ''),
       );
       final req = http.Request('PROPFIND', baseUri);
-      req.headers.addAll({
-        ..._authHeaders(config),
-        'Depth': '0',
-      });
-      final streamed = await _client.send(req).timeout(
-        const Duration(seconds: 12),
-      );
+      req.headers.addAll({..._authHeaders(config), 'Depth': '0'});
+      final streamed = await _client
+          .send(req)
+          .timeout(const Duration(seconds: 12));
       final body = await streamed.stream.bytesToString();
 
       if (streamed.statusCode == 401 || streamed.statusCode == 403) {
@@ -120,13 +120,11 @@ class WebDavService {
       return WebDavTestResult(
         success: true,
         statusCode: streamed.statusCode,
-        message: 'Connected (HTTP ${streamed.statusCode}) & target folder ready.',
+        message:
+            'Connected (HTTP ${streamed.statusCode}) & target folder ready.',
       );
     } catch (e) {
-      return WebDavTestResult(
-        success: false,
-        message: 'Connection error: $e',
-      );
+      return WebDavTestResult(success: false, message: 'Connection error: $e');
     }
   }
 
@@ -134,9 +132,14 @@ class WebDavService {
     WebDavConfig config,
     String relativeDir,
   ) async {
+    final cacheKey =
+        '${config.serverUrl}|${config.remoteFolder}|${relativeDir.trim()}';
+    if (_ensuredDirectories.contains(cacheKey)) return;
     final base = config.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    final cleanFolder =
-        config.remoteFolder.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final cleanFolder = config.remoteFolder.trim().replaceAll(
+      RegExp(r'^/+|/+$'),
+      '',
+    );
     final cleanRel = relativeDir.trim().replaceAll(RegExp(r'^/+|/+$'), '');
 
     final parts = <String>[
@@ -149,14 +152,13 @@ class WebDavService {
       current = '$current/${Uri.encodeComponent(part)}';
       final req = http.Request('MKCOL', Uri.parse(current));
       req.headers.addAll(_authHeaders(config));
-      final resp = await _client.send(req).timeout(
-        const Duration(seconds: 10),
-      );
+      final resp = await _client.send(req).timeout(const Duration(seconds: 10));
       await resp.stream.drain<void>();
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         throw HttpException('WebDAV MKCOL unauthorized (${resp.statusCode})');
       }
     }
+    _ensuredDirectories.add(cacheKey);
   }
 
   Future<void> uploadFile(
@@ -173,16 +175,16 @@ class WebDavService {
     }
 
     final uri = _resolveUri(config, remotePath);
-    final bytes = await localFile.readAsBytes();
-    final req = http.Request('PUT', uri);
+    final length = await localFile.length();
+    final req = http.StreamedRequest('PUT', uri);
     req.headers.addAll({
       ..._authHeaders(config),
       'Content-Type': contentType,
-      'Content-Length': bytes.length.toString(),
+      'Content-Length': length.toString(),
     });
-    req.bodyBytes = bytes;
-
+    final sinkFuture = localFile.openRead().pipe(req.sink);
     final resp = await _client.send(req).timeout(const Duration(seconds: 60));
+    await sinkFuture;
     final body = await resp.stream.bytesToString();
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw HttpException(
@@ -209,11 +211,7 @@ class WebDavService {
     final baseName = 'Chehak_Scheduled_${stamp}_#${cycle.cycleNumber}';
     final dateFolder = DateFormat('yyyy-MM-dd').format(cycle.startedAt);
 
-    final jsonText = db.buildJsonExport(
-      session,
-      cycleDetections,
-      cycle: cycle,
-    );
+    final jsonText = db.buildJsonExport(session, cycleDetections, cycle: cycle);
     final tsvText = db.buildSelectionsTsv(session, cycleDetections);
 
     if (config.packageAsChehakZip) {
@@ -238,10 +236,7 @@ class WebDavService {
         if (cycle.audioPath != null && await File(cycle.audioPath!).exists()) {
           final audioExt = p.extension(cycle.audioPath!);
           final archiveExt = audioExt.isNotEmpty ? audioExt : '.wav';
-          await encoder.addFile(
-            File(cycle.audioPath!),
-            '$baseName$archiveExt',
-          );
+          await encoder.addFile(File(cycle.audioPath!), '$baseName$archiveExt');
         } else {
           final clipPaths = cycleDetections
               .map((d) => d.clipPath)
@@ -280,10 +275,7 @@ class WebDavService {
       );
     }
 
-    await db.updateSessionUploadStatus(
-      session.id,
-      SessionUploadStatus.pending,
-    );
+    await db.updateSessionUploadStatus(session.id, SessionUploadStatus.pending);
   }
 
   /// Packages a Live ID / File session (or final Scheduled ID session manifest)
@@ -307,11 +299,7 @@ class WebDavService {
         ? 'Chehak_Scheduled_${stamp}_${shortId}_manifest'
         : 'Chehak_${session.mode.name}_${stamp}_$shortId';
 
-    final jsonText = db.buildJsonExport(
-      session,
-      detections,
-      cycles: cycles,
-    );
+    final jsonText = db.buildJsonExport(session, detections, cycles: cycles);
     final tsvText = db.buildSelectionsTsv(session, detections);
 
     if (isFinalScheduledManifest) {
@@ -387,10 +375,7 @@ class WebDavService {
       );
     }
 
-    await db.updateSessionUploadStatus(
-      session.id,
-      SessionUploadStatus.pending,
-    );
+    await db.updateSessionUploadStatus(session.id, SessionUploadStatus.pending);
   }
 
   Future<void> _enqueueLooseFiles({
@@ -539,18 +524,22 @@ class WebDavService {
         );
         failed++;
         touchedSessions.add(item.sessionId);
+        await Future<void>.delayed(Duration(seconds: config.retryDelaySeconds));
       }
     }
 
     final allItems = await db.getUploadQueue();
     for (final sessionId in touchedSessions) {
-      final sessionItems =
-          allItems.where((i) => i.sessionId == sessionId).toList();
+      final sessionItems = allItems
+          .where((i) => i.sessionId == sessionId)
+          .toList();
       if (sessionItems.isEmpty) continue;
-      final uploadedCount =
-          sessionItems.where((i) => i.status == UploadStatus.uploaded).length;
-      final failedCount =
-          sessionItems.where((i) => i.status == UploadStatus.failed).length;
+      final uploadedCount = sessionItems
+          .where((i) => i.status == UploadStatus.uploaded)
+          .length;
+      final failedCount = sessionItems
+          .where((i) => i.status == UploadStatus.failed)
+          .length;
       if (uploadedCount == sessionItems.length) {
         await db.updateSessionUploadStatus(
           sessionId,
@@ -579,7 +568,8 @@ class WebDavService {
       await SettingsStorage.saveWebDavConfig(
         config.copyWith(
           lastSuccessAt: now,
-          lastSuccessMessage: 'Uploaded $uploaded item(s) at ${DateFormat('HH:mm').format(now)}',
+          lastSuccessMessage:
+              'Uploaded $uploaded item(s) at ${DateFormat('HH:mm').format(now)}',
         ),
       );
     }

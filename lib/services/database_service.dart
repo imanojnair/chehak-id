@@ -39,7 +39,7 @@ class DatabaseService {
     final dbPath = p.join(dir.path, 'chehak.db');
     _db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await _createSchemaV2(db);
       },
@@ -53,7 +53,102 @@ class DatabaseService {
         }
       },
     );
+    await _ensureMissingSchema(_db!);
     return _db!;
+  }
+
+  Future<void> _ensureMissingSchema(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        mode TEXT NOT NULL,
+        title TEXT NOT NULL,
+        observer_name TEXT NOT NULL DEFAULT 'Field Observer',
+        status TEXT NOT NULL DEFAULT 'completed',
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        total_elapsed_seconds INTEGER NOT NULL DEFAULT 0,
+        active_listening_seconds INTEGER NOT NULL DEFAULT 0,
+        completed_cycles INTEGER NOT NULL DEFAULT 0,
+        failed_cycles INTEGER NOT NULL DEFAULT 0,
+        latitude REAL,
+        longitude REAL,
+        gps_accuracy_meters REAL,
+        weather_json TEXT,
+        audio_path TEXT,
+        detection_count INTEGER NOT NULL DEFAULT 0,
+        unique_species_count INTEGER NOT NULL DEFAULT 0,
+        uploaded_to_webdav INTEGER NOT NULL DEFAULT 0,
+        webdav_upload_status TEXT NOT NULL DEFAULT 'notUploaded',
+        webdav_synced_at INTEGER,
+        schedule_summary TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS cycles (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        cycle_number INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        status TEXT NOT NULL,
+        audio_path TEXT,
+        detection_count INTEGER NOT NULL DEFAULT 0,
+        unique_species_count INTEGER NOT NULL DEFAULT 0,
+        upload_status TEXT NOT NULL DEFAULT 'pending',
+        last_error TEXT,
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS detections (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        cycle_id TEXT,
+        label_index INTEGER NOT NULL,
+        scientific_name TEXT NOT NULL,
+        common_name TEXT NOT NULL,
+        confidence REAL NOT NULL,
+        raw_confidence REAL NOT NULL,
+        geo_score REAL,
+        timestamp INTEGER NOT NULL,
+        offset_seconds REAL NOT NULL,
+        latitude REAL,
+        longitude REAL,
+        gps_accuracy_meters REAL,
+        clip_path TEXT,
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS upload_queue (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        local_path TEXT NOT NULL,
+        remote_path TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        uploaded_at INTEGER
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cycles_session ON cycles (session_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_detections_session ON detections (session_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_detections_session_species ON detections (session_id, scientific_name)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_upload_queue_status_created ON upload_queue (status, created_at)',
+    );
   }
 
   Future<void> _createSchemaV2(Database db) async {
@@ -100,9 +195,7 @@ class DatabaseService {
         FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
       )
     ''');
-    await db.execute(
-      'CREATE INDEX idx_cycles_session ON cycles (session_id)',
-    );
+    await db.execute('CREATE INDEX idx_cycles_session ON cycles (session_id)');
 
     await db.execute('''
       CREATE TABLE detections (
@@ -127,7 +220,12 @@ class DatabaseService {
     await db.execute(
       'CREATE INDEX idx_detections_session ON detections (session_id)',
     );
-
+    await db.execute(
+      'CREATE INDEX idx_detections_session_species ON detections (session_id, scientific_name)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_sessions_started ON sessions (started_at DESC)',
+    );
     await db.execute('''
       CREATE TABLE upload_queue (
         id TEXT PRIMARY KEY,
@@ -142,6 +240,9 @@ class DatabaseService {
         uploaded_at INTEGER
       )
     ''');
+    await db.execute(
+      'CREATE INDEX idx_upload_queue_status_created ON upload_queue (status, created_at)',
+    );
   }
 
   /// Marks any orphaned `inProgress` sessions / `running` cycles as `interrupted`
@@ -151,19 +252,13 @@ class DatabaseService {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final count = await db.update(
       'sessions',
-      {
-        'status': SessionStatus.interrupted.name,
-        'ended_at': nowMs,
-      },
+      {'status': SessionStatus.interrupted.name, 'ended_at': nowMs},
       where: 'status = ?',
       whereArgs: [SessionStatus.inProgress.name],
     );
     await db.update(
       'cycles',
-      {
-        'status': CycleStatus.interrupted.name,
-        'ended_at': nowMs,
-      },
+      {'status': CycleStatus.interrupted.name, 'ended_at': nowMs},
       where: 'status = ?',
       whereArgs: [CycleStatus.running.name],
     );
@@ -245,10 +340,7 @@ class DatabaseService {
 
   Future<List<RecordingSession>> getSessions() async {
     final db = await database;
-    final rows = await db.query(
-      'sessions',
-      orderBy: 'started_at DESC',
-    );
+    final rows = await db.query('sessions', orderBy: 'started_at DESC');
     return rows.map(RecordingSession.fromMap).toList();
   }
 
@@ -298,9 +390,17 @@ class DatabaseService {
       if (await f.exists()) await f.delete();
     }
 
-    await db.delete('detections', where: 'session_id = ?', whereArgs: [sessionId]);
+    await db.delete(
+      'detections',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+    );
     await db.delete('cycles', where: 'session_id = ?', whereArgs: [sessionId]);
-    await db.delete('upload_queue', where: 'session_id = ?', whereArgs: [sessionId]);
+    await db.delete(
+      'upload_queue',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+    );
     await db.delete('sessions', where: 'id = ?', whereArgs: [sessionId]);
   }
 
@@ -374,7 +474,8 @@ class DatabaseService {
       {
         'uploaded_to_webdav': status == SessionUploadStatus.uploaded ? 1 : 0,
         'webdav_upload_status': status.name,
-        if (syncedAt != null) 'webdav_synced_at': syncedAt.millisecondsSinceEpoch,
+        if (syncedAt != null)
+          'webdav_synced_at': syncedAt.millisecondsSinceEpoch,
       },
       where: 'id = ?',
       whereArgs: [sessionId],
@@ -392,10 +493,7 @@ class DatabaseService {
 
   Future<List<UploadQueueItem>> getUploadQueue() async {
     final db = await database;
-    final rows = await db.query(
-      'upload_queue',
-      orderBy: 'created_at DESC',
-    );
+    final rows = await db.query('upload_queue', orderBy: 'created_at DESC');
     return rows.map(UploadQueueItem.fromMap).toList();
   }
 
@@ -424,12 +522,7 @@ class DatabaseService {
       'last_error': lastError,
       'uploaded_at': ?uploadedAt?.millisecondsSinceEpoch,
     };
-    await db.update(
-      'upload_queue',
-      values,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.update('upload_queue', values, where: 'id = ?', whereArgs: [id]);
   }
 
   Future<void> clearCompletedUploads() async {
@@ -491,23 +584,25 @@ class DatabaseService {
       'session_id,session_type,session_name,observer,cycle_id,common_name,scientific_name,confidence,raw_confidence,geo_score,timestamp_utc,offset_seconds,latitude,longitude,gps_accuracy_m',
     );
     for (final d in detections) {
-      sb.writeln([
-        _csvEscape(session.id),
-        _csvEscape(session.modeDisplayLabel),
-        _csvEscape(session.title),
-        _csvEscape(session.observerName),
-        _csvEscape(d.cycleId ?? ''),
-        _csvEscape(d.commonName),
-        _csvEscape(d.scientificName),
-        d.confidence.toStringAsFixed(4),
-        d.rawConfidence.toStringAsFixed(4),
-        d.geoScore?.toStringAsFixed(4) ?? '',
-        d.timestamp.toUtc().toIso8601String(),
-        d.offsetSeconds.toStringAsFixed(2),
-        d.latitude?.toStringAsFixed(6) ?? '',
-        d.longitude?.toStringAsFixed(6) ?? '',
-        d.gpsAccuracyMeters?.toStringAsFixed(1) ?? '',
-      ].join(','));
+      sb.writeln(
+        [
+          _csvEscape(session.id),
+          _csvEscape(session.modeDisplayLabel),
+          _csvEscape(session.title),
+          _csvEscape(session.observerName),
+          _csvEscape(d.cycleId ?? ''),
+          _csvEscape(d.commonName),
+          _csvEscape(d.scientificName),
+          d.confidence.toStringAsFixed(4),
+          d.rawConfidence.toStringAsFixed(4),
+          d.geoScore?.toStringAsFixed(4) ?? '',
+          d.timestamp.toUtc().toIso8601String(),
+          d.offsetSeconds.toStringAsFixed(2),
+          d.latitude?.toStringAsFixed(6) ?? '',
+          d.longitude?.toStringAsFixed(6) ?? '',
+          d.gpsAccuracyMeters?.toStringAsFixed(1) ?? '',
+        ].join(','),
+      );
     }
     return sb.toString();
   }
@@ -527,21 +622,23 @@ class DatabaseService {
       final begin = d.offsetSeconds;
       final end = begin + 3.0;
       final clock = DateFormat('HH:mm:ss').format(d.timestamp);
-      sb.writeln([
-        '${i + 1}',
-        'Spectrogram 1',
-        '1',
-        begin.toStringAsFixed(1),
-        end.toStringAsFixed(1),
-        '150',
-        '15000',
-        d.commonName,
-        d.scientificName,
-        d.confidence.toStringAsFixed(4),
-        clock,
-        d.latitude?.toStringAsFixed(6) ?? '',
-        d.longitude?.toStringAsFixed(6) ?? '',
-      ].join('\t'));
+      sb.writeln(
+        [
+          '${i + 1}',
+          'Spectrogram 1',
+          '1',
+          begin.toStringAsFixed(1),
+          end.toStringAsFixed(1),
+          '150',
+          '15000',
+          d.commonName,
+          d.scientificName,
+          d.confidence.toStringAsFixed(4),
+          clock,
+          d.latitude?.toStringAsFixed(6) ?? '',
+          d.longitude?.toStringAsFixed(6) ?? '',
+        ].join('\t'),
+      );
     }
     return sb.toString();
   }
@@ -572,8 +669,10 @@ class DatabaseService {
         'gpsAccuracyMeters': session.gpsAccuracyMeters,
         'weather': session.weather?.toJson(),
         'detectionCount': detections.length,
-        'uniqueSpeciesCount':
-            detections.map((d) => d.scientificName).toSet().length,
+        'uniqueSpeciesCount': detections
+            .map((d) => d.scientificName)
+            .toSet()
+            .length,
         'scheduleSummary': session.scheduleSummary,
       },
       if (cycle != null)

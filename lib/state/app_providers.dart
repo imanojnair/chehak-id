@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -57,8 +58,9 @@ final birdNetInitProvider = FutureProvider<void>((ref) async {
   }
 });
 
-final gpsAcquiringProvider =
-    NotifierProvider<GpsAcquiringNotifier, bool>(GpsAcquiringNotifier.new);
+final gpsAcquiringProvider = NotifierProvider<GpsAcquiringNotifier, bool>(
+  GpsAcquiringNotifier.new,
+);
 
 class GpsAcquiringNotifier extends Notifier<bool> {
   @override
@@ -76,8 +78,9 @@ class SettingsJumpRequest {
   const SettingsJumpRequest({required this.seq, required this.target});
 }
 
-final activeTabProvider =
-    NotifierProvider<ActiveTabNotifier, int>(ActiveTabNotifier.new);
+final activeTabProvider = NotifierProvider<ActiveTabNotifier, int>(
+  ActiveTabNotifier.new,
+);
 
 class ActiveTabNotifier extends Notifier<int> {
   @override
@@ -88,8 +91,8 @@ class ActiveTabNotifier extends Notifier<int> {
 
 final settingsJumpProvider =
     NotifierProvider<SettingsJumpNotifier, SettingsJumpRequest?>(
-  SettingsJumpNotifier.new,
-);
+      SettingsJumpNotifier.new,
+    );
 
 class SettingsJumpNotifier extends Notifier<SettingsJumpRequest?> {
   int _seq = 0;
@@ -104,14 +107,42 @@ class SettingsJumpNotifier extends Notifier<SettingsJumpRequest?> {
 
 final appSettingsProvider =
     AsyncNotifierProvider<AppSettingsNotifier, AppSettings>(
-  AppSettingsNotifier.new,
-);
+      AppSettingsNotifier.new,
+    );
+
+class IdentificationStatus {
+  final DateTime? at;
+  final String? species;
+  const IdentificationStatus({this.at, this.species});
+}
+
+class IdentificationStatusNotifier extends Notifier<IdentificationStatus> {
+  @override
+  IdentificationStatus build() => const IdentificationStatus();
+
+  void record(String species) {
+    state = IdentificationStatus(at: DateTime.now(), species: species);
+  }
+}
+
+final identificationStatusProvider =
+    NotifierProvider<IdentificationStatusNotifier, IdentificationStatus>(
+      IdentificationStatusNotifier.new,
+    );
 
 class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   final _locationService = LocationService();
+  Timer? _saveTimer;
+  AppSettings? _pendingSave;
 
   @override
   Future<AppSettings> build() async {
+    ref.onDispose(() {
+      _saveTimer?.cancel();
+      if (_pendingSave != null) {
+        unawaited(SettingsStorage.saveAppSettings(_pendingSave!));
+      }
+    });
     final loaded = await SettingsStorage.loadAppSettings();
     if (loaded.useGpsLocation) {
       unawaited(_refreshGpsSilently(loaded));
@@ -143,7 +174,15 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     final current = state.value ?? const AppSettings();
     final updated = transform(current);
     state = AsyncData(updated);
-    await SettingsStorage.saveAppSettings(updated);
+    _pendingSave = updated;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 350), () {
+      final pending = _pendingSave;
+      _pendingSave = null;
+      if (pending != null) {
+        unawaited(SettingsStorage.saveAppSettings(pending));
+      }
+    });
   }
 
   Future<LocationResult?> refreshLocation() async {
@@ -169,33 +208,54 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
 
 final weatherSnapshotProvider = FutureProvider<WeatherSnapshot?>((ref) async {
   final settings = await ref.watch(appSettingsProvider.future);
+  final latitude = ref.watch(
+    appSettingsProvider.select((value) => value.value?.latitude),
+  );
+  final longitude = ref.watch(
+    appSettingsProvider.select((value) => value.value?.longitude),
+  );
+  final enabled = ref.watch(
+    appSettingsProvider.select((value) => value.value?.weatherEnabled),
+  );
   return WeatherService().fetchCurrentWeather(
-    latitude: settings.latitude,
-    longitude: settings.longitude,
-    enabled: settings.weatherEnabled,
+    latitude: latitude ?? settings.latitude,
+    longitude: longitude ?? settings.longitude,
+    enabled: enabled ?? settings.weatherEnabled,
   );
 });
 
 final geoScoresProvider = FutureProvider<Float32List?>((ref) async {
   await ref.watch(birdNetInitProvider.future);
   final settings = await ref.watch(appSettingsProvider.future);
-  if (!settings.geoFilterEnabled ||
-      settings.latitude == null ||
-      settings.longitude == null) {
+  final enabled = ref.watch(
+    appSettingsProvider.select((value) => value.value?.geoFilterEnabled),
+  );
+  final latitude = ref.watch(
+    appSettingsProvider.select((value) => value.value?.latitude),
+  );
+  final longitude = ref.watch(
+    appSettingsProvider.select((value) => value.value?.longitude),
+  );
+  final week = ref.watch(
+    appSettingsProvider.select((value) => value.value?.weekOverride),
+  );
+  if (!(enabled ?? settings.geoFilterEnabled) ||
+      latitude == null ||
+      longitude == null) {
     return null;
   }
   final birdNet = ref.read(birdNetServiceProvider);
   return birdNet.computeGeoScores(
-    latitude: settings.latitude!,
-    longitude: settings.longitude!,
-    week: settings.weekOverride,
+    latitude: latitude,
+    longitude: longitude,
+    week: week,
   );
 });
 
 final sessionsProvider =
     AsyncNotifierProvider<SessionsNotifier, List<RecordingSession>>(
-  SessionsNotifier.new,
-);
+      SessionsNotifier.new,
+    );
 
 class SessionsNotifier extends AsyncNotifier<List<RecordingSession>> {
   @override
@@ -221,12 +281,16 @@ class SessionsNotifier extends AsyncNotifier<List<RecordingSession>> {
   }
 
   Future<void> markInterruptedAsCompleted(RecordingSession session) async {
-    final detections =
-        await DatabaseService.instance.getDetectionsForSession(session.id);
-    final cycles =
-        await DatabaseService.instance.getCyclesForSession(session.id);
-    final uniqueSpecies =
-        detections.map((d) => d.scientificName).toSet().length;
+    final detections = await DatabaseService.instance.getDetectionsForSession(
+      session.id,
+    );
+    final cycles = await DatabaseService.instance.getCyclesForSession(
+      session.id,
+    );
+    final uniqueSpecies = detections
+        .map((d) => d.scientificName)
+        .toSet()
+        .length;
     final finalized = session.copyWith(
       status: SessionStatus.completed,
       endedAt: session.endedAt ?? DateTime.now(),
@@ -235,10 +299,12 @@ class SessionsNotifier extends AsyncNotifier<List<RecordingSession>> {
           .inSeconds,
       detectionCount: detections.length,
       uniqueSpeciesCount: uniqueSpecies,
-      completedCycles:
-          cycles.where((c) => c.status == CycleStatus.completed).length,
-      failedCycles:
-          cycles.where((c) => c.status != CycleStatus.completed).length,
+      completedCycles: cycles
+          .where((c) => c.status == CycleStatus.completed)
+          .length,
+      failedCycles: cycles
+          .where((c) => c.status != CycleStatus.completed)
+          .length,
     );
     await DatabaseService.instance.upsertSession(finalized);
     await refresh();
@@ -338,8 +404,9 @@ class LiveListeningState {
           latestWindowPredictions ?? this.latestWindowPredictions,
       statusMessage: clearStatus ? null : (statusMessage ?? this.statusMessage),
       inferenceStatus: inferenceStatus ?? this.inferenceStatus,
-      activeSessionId:
-          clearSessionId ? null : (activeSessionId ?? this.activeSessionId),
+      activeSessionId: clearSessionId
+          ? null
+          : (activeSessionId ?? this.activeSessionId),
       completedSessionToShow: clearCompletedSession
           ? null
           : (completedSessionToShow ?? this.completedSessionToShow),
@@ -367,8 +434,17 @@ class LiveController extends Notifier<LiveListeningState> {
   int _samplesFilled = 0;
   bool _inferencing = false;
   double _activeInferenceRateHz = 1.0;
+  DateTime? _silentInputSince;
+  DateTime? _lastAudioChunkAt;
+  DateTime? _lastAudioSamplesAt;
+  bool _fallbackAttempted = false;
+  bool _fallbackInProgress = false;
+  AudioSourceOption _activeAudioSource = AudioSourceOption.mic;
+  String? _audioDiagnostic;
 
-  BytesBuilder? _sessionPcm;
+  WavStreamWriter? _sessionWav;
+  String? _sessionWavPath;
+  Future<void> _sessionWavWrite = Future<void>.value();
   DateTime? _sessionStartTime;
   String? _sessionId;
   String _sessionTitle = 'Live ID';
@@ -420,6 +496,7 @@ class LiveController extends Notifier<LiveListeningState> {
     _startupDiscardSamples = (BirdNetService.sampleRate * 0.15).round();
     _ringWriteIndex = 0;
     _samplesFilled = 0;
+    _silentInputSince = null;
 
     state = state.copyWith(
       isStarting: true,
@@ -465,7 +542,23 @@ class LiveController extends Notifier<LiveListeningState> {
           ? await WeatherService().loadCachedWeather()
           : null;
 
-      _sessionPcm = BytesBuilder(copy: false);
+      if (settings.recordingMode == RecordingModeOption.fullAndClips) {
+        final docsDir = await getApplicationDocumentsDirectory();
+        final recordingsDir = Directory(p.join(docsDir.path, 'recordings'));
+        await recordingsDir.create(recursive: true);
+        _sessionWavPath = p.join(
+          recordingsDir.path,
+          'live_${now.millisecondsSinceEpoch}.wav',
+        );
+        _sessionWav = await WavUtils.openWavStream(
+          _sessionWavPath!,
+          sampleRate: BirdNetService.sampleRate,
+        );
+        _sessionWavWrite = Future<void>.value();
+      } else {
+        _sessionWav = null;
+        _sessionWavPath = null;
+      }
       _spectrogram.clear();
       _ringWriteIndex = 0;
       _samplesFilled = 0;
@@ -474,46 +567,48 @@ class LiveController extends Notifier<LiveListeningState> {
 
       if (settings.useGpsLocation) {
         unawaited(
-          ref.read(appSettingsProvider.notifier).refreshLocation().then(
-            (loc) async {
-              if (loc != null && _sessionId == sessionId) {
-                _sessionLat = loc.latitude;
-                _sessionLon = loc.longitude;
-                _sessionAcc = loc.accuracyMeters;
-                final cur = await DatabaseService.instance.getSession(sessionId);
-                if (cur != null) {
-                  await DatabaseService.instance.upsertSession(
-                    cur.copyWith(
-                      latitude: loc.latitude,
-                      longitude: loc.longitude,
-                      gpsAccuracyMeters: loc.accuracyMeters,
-                    ),
-                  );
-                }
+          ref.read(appSettingsProvider.notifier).refreshLocation().then((
+            loc,
+          ) async {
+            if (loc != null && _sessionId == sessionId) {
+              _sessionLat = loc.latitude;
+              _sessionLon = loc.longitude;
+              _sessionAcc = loc.accuracyMeters;
+              final cur = await DatabaseService.instance.getSession(sessionId);
+              if (cur != null) {
+                await DatabaseService.instance.upsertSession(
+                  cur.copyWith(
+                    latitude: loc.latitude,
+                    longitude: loc.longitude,
+                    gpsAccuracyMeters: loc.accuracyMeters,
+                  ),
+                );
               }
-            },
-          ),
+            }
+          }),
         );
       }
 
       unawaited(
         WeatherService()
             .fetchCurrentWeather(
-          latitude: _sessionLat,
-          longitude: _sessionLon,
-          enabled: settings.weatherEnabled,
-        )
+              latitude: _sessionLat,
+              longitude: _sessionLon,
+              enabled: settings.weatherEnabled,
+            )
             .then((w) async {
-          if (w != null && _sessionId == sessionId) {
-            _sessionWeather = w;
-            final cur = await DatabaseService.instance.getSession(sessionId);
-            if (cur != null) {
-              await DatabaseService.instance.upsertSession(
-                cur.copyWith(weather: w),
-              );
-            }
-          }
-        }),
+              if (w != null && _sessionId == sessionId) {
+                _sessionWeather = w;
+                final cur = await DatabaseService.instance.getSession(
+                  sessionId,
+                );
+                if (cur != null) {
+                  await DatabaseService.instance.upsertSession(
+                    cur.copyWith(weather: w),
+                  );
+                }
+              }
+            }),
       );
 
       await DatabaseService.instance.upsertSession(
@@ -532,23 +627,12 @@ class LiveController extends Notifier<LiveListeningState> {
       );
 
       _recorder = AudioRecorder();
-      final recordConfig = RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: _captureSampleRate,
-        numChannels: 1,
-        device: settings.preferredInputDeviceId != null
-            ? InputDevice(
-                id: settings.preferredInputDeviceId!,
-                label: settings.preferredInputDeviceLabel,
-              )
-            : null,
-        androidConfig: AndroidRecordConfig(
-          audioSource:
-              SchedulerService.toRecordAudioSource(settings.audioSource),
-        ),
+      _activeAudioSource = settings.audioSource;
+      _fallbackAttempted = false;
+      _audioDiagnostic = null;
+      final stream = await _recorder!.startStream(
+        _recordConfig(settings, _activeAudioSource),
       );
-
-      final stream = await _recorder!.startStream(recordConfig);
       await _startForegroundIndicator('Chehak ID Live', 'Listening at 32 kHz');
 
       state = LiveListeningState(
@@ -560,37 +644,38 @@ class LiveController extends Notifier<LiveListeningState> {
         statusMessage: 'Listening at 32 kHz mono...',
       );
 
-      _audioSub = stream.listen(
-        _onAudioChunk,
-        onError: (Object err) async {
-          state = state.copyWith(
-            statusMessage: 'Audio stream error: $err',
-            inferenceStatus: 'Stream error',
-          );
-          if (settings.notifyMonitoringFailure) {
-            await NotificationService.instance.showAlert(
-              id: 5003,
-              title: 'Live ID Microphone Error',
-              body: err.toString(),
-            );
-          }
-        },
-        onDone: () {
-          if (state.isListening && !state.isPaused) {
-            state = state.copyWith(
-              statusMessage: 'Microphone stream stopped unexpectedly',
-              inferenceStatus: 'Stream ended',
-            );
-          }
-        },
-      );
+      _lastAudioChunkAt = DateTime.now();
+      _lastAudioSamplesAt = _lastAudioChunkAt;
+      _listenToAudio(stream, settings);
 
       _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!state.isListening || state.isPaused || _sessionStartTime == null) {
           return;
         }
+        final now = DateTime.now();
+        final noSamples =
+            _lastAudioSamplesAt == null ||
+            now.difference(_lastAudioSamplesAt!) >= const Duration(seconds: 3);
+        final silentFor = _silentInputSince == null
+            ? Duration.zero
+            : now.difference(_silentInputSince!);
+        if (noSamples || silentFor >= const Duration(seconds: 3)) {
+          if (_activeAudioSource != AudioSourceOption.mic) {
+            unawaited(_switchToStandardMic(settings));
+          } else {
+            _audioDiagnostic = noSamples
+                ? 'Microphone stream is not delivering audio samples'
+                : 'Microphone signal is silent; check the input and permission';
+          }
+        } else if (_silentInputSince == null) {
+          _audioDiagnostic = null;
+        }
         state = state.copyWith(
-          elapsed: DateTime.now().difference(_sessionStartTime!),
+          elapsed: now.difference(_sessionStartTime!),
+          statusMessage: _audioDiagnostic ?? state.statusMessage,
+          inferenceStatus: _audioDiagnostic == null
+              ? state.inferenceStatus
+              : 'Microphone input issue',
         );
       });
 
@@ -616,6 +701,93 @@ class LiveController extends Notifier<LiveListeningState> {
     } catch (_) {}
   }
 
+  RecordConfig _recordConfig(AppSettings settings, AudioSourceOption source) {
+    return RecordConfig(
+      encoder: AudioEncoder.pcm16bits,
+      sampleRate: _captureSampleRate,
+      numChannels: 1,
+      device: settings.preferredInputDeviceId != null
+          ? InputDevice(
+              id: settings.preferredInputDeviceId!,
+              label: settings.preferredInputDeviceLabel,
+            )
+          : null,
+      androidConfig: AndroidRecordConfig(
+        audioSource: SchedulerService.toRecordAudioSource(source),
+      ),
+    );
+  }
+
+  void _listenToAudio(Stream<Uint8List> stream, AppSettings settings) {
+    _audioSub = stream.listen(
+      _onAudioChunk,
+      onError: (Object err) async {
+        _audioDiagnostic = 'Audio stream error: $err';
+        state = state.copyWith(
+          statusMessage: _audioDiagnostic,
+          inferenceStatus: 'Stream error',
+        );
+        if (settings.notifyMonitoringFailure) {
+          await NotificationService.instance.showAlert(
+            id: 5003,
+            title: 'Live ID Microphone Error',
+            body: err.toString(),
+          );
+        }
+      },
+      onDone: () {
+        if (state.isListening && !state.isPaused) {
+          _audioDiagnostic = 'Microphone stream stopped unexpectedly';
+          state = state.copyWith(
+            statusMessage: _audioDiagnostic,
+            inferenceStatus: 'Stream ended',
+          );
+        }
+      },
+    );
+  }
+
+  Future<void> _switchToStandardMic(AppSettings settings) async {
+    if (_fallbackAttempted ||
+        _fallbackInProgress ||
+        !state.isListening ||
+        _recorder == null) {
+      return;
+    }
+    _fallbackAttempted = true;
+    _fallbackInProgress = true;
+    _audioDiagnostic = 'Input is silent; switching to standard microphone';
+    state = state.copyWith(
+      statusMessage: _audioDiagnostic,
+      inferenceStatus: 'Changing microphone input',
+    );
+    try {
+      await _audioSub?.cancel();
+      await _recorder!.stop();
+      if (!state.isListening || _sessionId == null) return;
+      final stream = await _recorder!.startStream(
+        _recordConfig(settings, AudioSourceOption.mic),
+      );
+      if (!state.isListening || _sessionId == null) {
+        await _recorder!.stop();
+        return;
+      }
+      _activeAudioSource = AudioSourceOption.mic;
+      _lastAudioChunkAt = DateTime.now();
+      _lastAudioSamplesAt = _lastAudioChunkAt;
+      _silentInputSince = null;
+      _listenToAudio(stream, settings);
+    } catch (error) {
+      _audioDiagnostic = 'Could not start standard microphone: $error';
+      state = state.copyWith(
+        statusMessage: _audioDiagnostic,
+        inferenceStatus: 'Microphone error',
+      );
+    } finally {
+      _fallbackInProgress = false;
+    }
+  }
+
   void resetBoard() {
     if (state.isListening || state.isStarting) return;
     _spectrogram.clear();
@@ -624,9 +796,11 @@ class LiveController extends Notifier<LiveListeningState> {
 
   void _onAudioChunk(Uint8List pcmBytes) {
     if (!state.isListening || state.isPaused || _sessionId == null) return;
+    _lastAudioChunkAt = DateTime.now();
 
     final rawFloats = WavUtils.pcm16BytesToFloat32(pcmBytes);
     if (rawFloats.isEmpty) return;
+    _lastAudioSamplesAt = DateTime.now();
     final floats = _captureSampleRate == BirdNetService.sampleRate
         ? rawFloats
         : WavUtils.resampleLinear(
@@ -663,8 +837,11 @@ class LiveController extends Notifier<LiveListeningState> {
       cleanFloats[i] = activeFloats[i] - mean;
     }
 
-    if (_sessionPcm != null) {
-      _sessionPcm!.add(WavUtils.float32ToPcm16Bytes(cleanFloats));
+    if (_sessionWav != null) {
+      final pcm = WavUtils.float32ToPcm16Bytes(cleanFloats);
+      _sessionWavWrite = _sessionWavWrite.then(
+        (_) => _sessionWav!.writePcm16(pcm),
+      );
     }
 
     double sumSq = 0.0;
@@ -679,18 +856,34 @@ class LiveController extends Notifier<LiveListeningState> {
     }
 
     final rms = math.sqrt(sumSq / cleanFloats.length);
-    final db = (20.0 * math.log(math.max(rms, 1e-4)) / math.ln10)
-        .clamp(-80.0, 0.0);
+    final db = (20.0 * math.log(math.max(rms, 1e-4)) / math.ln10).clamp(
+      -80.0,
+      0.0,
+    );
+    final now = DateTime.now();
+    if (db <= -65.0) {
+      _silentInputSince ??= now;
+    } else {
+      _silentInputSince = null;
+      _audioDiagnostic = null;
+    }
 
     _spectrogram.addSamples(cleanFloats);
 
-    final now = DateTime.now();
     if (_lastUiSpectrogramEmit == null ||
         now.difference(_lastUiSpectrogramEmit!).inMilliseconds >= 50) {
       _lastUiSpectrogramEmit = now;
+      final silentFor = _silentInputSince == null
+          ? Duration.zero
+          : now.difference(_silentInputSince!);
       state = state.copyWith(
         levelDb: db,
         spectrogramColumns: _spectrogram.columns,
+        statusMessage:
+            _audioDiagnostic ??
+            (silentFor >= const Duration(seconds: 3)
+                ? 'Microphone signal is silent; check the input and permission'
+                : state.statusMessage),
       );
     }
   }
@@ -700,8 +893,7 @@ class LiveController extends Notifier<LiveListeningState> {
       return;
     }
 
-    final settings =
-        ref.read(appSettingsProvider).value ?? const AppSettings();
+    final settings = ref.read(appSettingsProvider).value ?? const AppSettings();
     final windowSamples =
         (settings.windowDurationSeconds.clamp(1.0, 6.0) *
                 BirdNetService.sampleRate)
@@ -755,12 +947,14 @@ class LiveController extends Notifier<LiveListeningState> {
           final clipSec = settings.clipDurationSeconds
               .clamp(3, 10)
               .clamp(3, _samplesFilled ~/ BirdNetService.sampleRate);
-          final clipSamplesLen =
-              math.min(_samplesFilled, clipSec * BirdNetService.sampleRate);
+          final clipSamplesLen = math.min(
+            _samplesFilled,
+            clipSec * BirdNetService.sampleRate,
+          );
           final clipBuf = Float32List(clipSamplesLen);
           final clipStartIdx =
               (_ringWriteIndex - clipSamplesLen + _ringCapacity) %
-                  _ringCapacity;
+              _ringCapacity;
           for (var i = 0; i < clipSamplesLen; i++) {
             clipBuf[i] = _ringBuffer[(clipStartIdx + i) % _ringCapacity];
           }
@@ -820,24 +1014,28 @@ class LiveController extends Notifier<LiveListeningState> {
       }
 
       if (newlySaved.isNotEmpty) {
-        await ref.read(appSettingsProvider.notifier).updateSettings(
-              (s) => s.copyWith(
-                lastIdentificationAt: now,
-                lastIdentifiedSpecies: newlySaved.first.commonName,
-              ),
-            );
+        ref
+            .read(identificationStatusProvider.notifier)
+            .record(newlySaved.first.commonName);
       }
 
       if (!state.isListening || _sessionId != activeSessionId) return;
 
       final updatedList = [...newlySaved, ...state.detections];
+      final silentFor = _silentInputSince == null
+          ? Duration.zero
+          : DateTime.now().difference(_silentInputSince!);
       state = state.copyWith(
         latestWindowPredictions: preds,
         detections: updatedList,
         inferenceStatus: 'Mic active • BirdNET running',
-        statusMessage: preds.isEmpty
-            ? 'Listening... (${updatedList.length} detections)'
-            : 'Detected: ${preds.first.label.commonName} (${(preds.first.confidence * 100).round()}%)',
+        statusMessage:
+            _audioDiagnostic ??
+            (silentFor >= const Duration(seconds: 3)
+                ? 'Microphone signal is silent; check the input and permission'
+                : preds.isEmpty
+                ? 'Listening... (${updatedList.length} detections)'
+                : 'Detected: ${preds.first.label.commonName} (${(preds.first.confidence * 100).round()}%)'),
       );
     } catch (e) {
       if (!state.isListening || _sessionId != activeSessionId) return;
@@ -852,9 +1050,15 @@ class LiveController extends Notifier<LiveListeningState> {
 
   void togglePause() {
     if (!state.isListening) return;
+    if (state.isPaused) {
+      _lastAudioChunkAt = DateTime.now();
+      _lastAudioSamplesAt = _lastAudioChunkAt;
+    }
     state = state.copyWith(
       isPaused: !state.isPaused,
-      inferenceStatus: state.isPaused ? 'Mic active • BirdNET running' : 'Paused',
+      inferenceStatus: state.isPaused
+          ? 'Mic active • BirdNET running'
+          : 'Paused',
       statusMessage: state.isPaused ? 'Resumed listening' : 'Paused',
     );
   }
@@ -897,32 +1101,45 @@ class LiveController extends Notifier<LiveListeningState> {
     } catch (_) {}
 
     final settings = ref.read(appSettingsProvider).value ?? const AppSettings();
-    final pcmBytes = _sessionPcm?.takeBytes();
-    _sessionPcm = null;
+    await _sessionWavWrite;
+    final wavStream = _sessionWav;
+    _sessionWav = null;
+    final wavPath = _sessionWavPath;
+    _sessionWavPath = null;
+    _sessionWavWrite = Future<void>.value();
 
     RecordingSession? finalSession;
     if (sessionId != null && startTime != null) {
       String? audioPath;
       if (settings.recordingMode == RecordingModeOption.fullAndClips &&
-          pcmBytes != null &&
-          pcmBytes.isNotEmpty) {
-        final docsDir = await getApplicationDocumentsDirectory();
-        audioPath = p.join(
-          docsDir.path,
-          'recordings',
-          'live_${startTime.millisecondsSinceEpoch}${settings.recordingFormat.fileExtension}',
-        );
-        await WavUtils.writePcm16Audio(
-          audioPath,
-          pcmBytes,
-          format: settings.recordingFormat,
-        );
+          wavStream != null &&
+          wavPath != null) {
+        await wavStream.close();
+        if (settings.recordingFormat == RecordingFormatOption.wav) {
+          audioPath = wavPath;
+        } else {
+          final wavBytes = await File(wavPath).readAsBytes();
+          final pcmBytes = Uint8List.sublistView(wavBytes, 44);
+          audioPath = p.join(
+            p.dirname(wavPath),
+            'live_${startTime.millisecondsSinceEpoch}.flac',
+          );
+          await WavUtils.writePcm16AsFlac(
+            audioPath,
+            pcmBytes,
+            sampleRate: BirdNetService.sampleRate,
+          );
+          await File(wavPath).delete();
+        }
       }
 
-      final detections =
-          await DatabaseService.instance.getDetectionsForSession(sessionId);
-      final uniqueSpecies =
-          detections.map((d) => d.scientificName).toSet().length;
+      final detections = await DatabaseService.instance.getDetectionsForSession(
+        sessionId,
+      );
+      final uniqueSpecies = detections
+          .map((d) => d.scientificName)
+          .toSet()
+          .length;
       final elapsedSeconds = endTime.difference(startTime).inSeconds;
 
       finalSession = RecordingSession(
@@ -954,9 +1171,7 @@ class LiveController extends Notifier<LiveListeningState> {
     _sessionId = null;
     _sessionStartTime = null;
 
-    state = LiveListeningState(
-      completedSessionToShow: finalSession,
-    );
+    state = LiveListeningState(completedSessionToShow: finalSession);
 
     await ref.read(sessionsProvider.notifier).refresh();
     return finalSession;
@@ -1021,8 +1236,9 @@ class ScheduledMonitorState {
   }) {
     return ScheduledMonitorState(
       phase: phase ?? this.phase,
-      activeSession:
-          clearActiveSession ? null : (activeSession ?? this.activeSession),
+      activeSession: clearActiveSession
+          ? null
+          : (activeSession ?? this.activeSession),
       cycles: cycles ?? this.cycles,
       phaseRemaining: phaseRemaining ?? this.phaseRemaining,
       totalElapsed: totalElapsed ?? this.totalElapsed,
@@ -1042,8 +1258,8 @@ class ScheduledMonitorState {
 
 final scheduledControllerProvider =
     NotifierProvider<ScheduledController, ScheduledMonitorState>(
-  ScheduledController.new,
-);
+      ScheduledController.new,
+    );
 
 class ScheduledController extends Notifier<ScheduledMonitorState> {
   bool _stopRequested = false;
@@ -1072,7 +1288,9 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
     if (settings.useGpsLocation) {
       final loc = await LocationService().getCurrentLocation();
       if (loc != null) {
-        await ref.read(appSettingsProvider.notifier).updateSettings(
+        await ref
+            .read(appSettingsProvider.notifier)
+            .updateSettings(
               (s) => s.copyWith(
                 latitude: loc.latitude,
                 longitude: loc.longitude,
@@ -1226,17 +1444,21 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
         activeSec += DateTime.now().difference(cycleStart).inSeconds;
         cycles.add(result.cycle);
 
-        final allDetections =
-            await DatabaseService.instance.getDetectionsForSession(session.id);
-        final uniqueSpecies =
-            allDetections.map((d) => d.scientificName).toSet().length;
+        final allDetections = await DatabaseService.instance
+            .getDetectionsForSession(session.id);
+        final uniqueSpecies = allDetections
+            .map((d) => d.scientificName)
+            .toSet()
+            .length;
 
         session = session.copyWith(
           activeListeningSeconds: activeSec,
-          completedCycles:
-              cycles.where((c) => c.status == CycleStatus.completed).length,
-          failedCycles:
-              cycles.where((c) => c.status != CycleStatus.completed).length,
+          completedCycles: cycles
+              .where((c) => c.status == CycleStatus.completed)
+              .length,
+          failedCycles: cycles
+              .where((c) => c.status != CycleStatus.completed)
+              .length,
           detectionCount: allDetections.length,
           uniqueSpeciesCount: uniqueSpecies,
         );
@@ -1264,8 +1486,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
               phase: ScheduledPhase.resting,
               phaseRemaining: Duration(seconds: r),
               totalElapsed: DateTime.now().difference(session.startedAt),
-              statusText:
-                  'Resting (mic & inference off) • next cycle in ${r}s',
+              statusText: 'Resting (mic & inference off) • next cycle in ${r}s',
             );
             await Future<void>.delayed(const Duration(seconds: 1));
           }
@@ -1278,22 +1499,27 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
       );
 
       final endTime = DateTime.now();
-      final allDetections =
-          await DatabaseService.instance.getDetectionsForSession(session.id);
-      final allCycles =
-          await DatabaseService.instance.getCyclesForSession(session.id);
-      final uniqueSpecies =
-          allDetections.map((d) => d.scientificName).toSet().length;
+      final allDetections = await DatabaseService.instance
+          .getDetectionsForSession(session.id);
+      final allCycles = await DatabaseService.instance.getCyclesForSession(
+        session.id,
+      );
+      final uniqueSpecies = allDetections
+          .map((d) => d.scientificName)
+          .toSet()
+          .length;
 
       session = session.copyWith(
         status: SessionStatus.completed,
         endedAt: endTime,
         totalElapsedSeconds: endTime.difference(session.startedAt).inSeconds,
         activeListeningSeconds: activeSec,
-        completedCycles:
-            allCycles.where((c) => c.status == CycleStatus.completed).length,
-        failedCycles:
-            allCycles.where((c) => c.status != CycleStatus.completed).length,
+        completedCycles: allCycles
+            .where((c) => c.status == CycleStatus.completed)
+            .length,
+        failedCycles: allCycles
+            .where((c) => c.status != CycleStatus.completed)
+            .length,
         detectionCount: allDetections.length,
         uniqueSpeciesCount: uniqueSpecies,
       );
@@ -1312,8 +1538,8 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
           isFinalScheduledManifest: true,
         );
         await dav.syncPendingQueue(davConfig);
-        session = (await DatabaseService.instance.getSession(session.id)) ??
-            session;
+        session =
+            (await DatabaseService.instance.getSession(session.id)) ?? session;
       }
 
       try {
@@ -1341,10 +1567,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
     }
   }
 
-  static String _describeSchedule(
-    ScheduleConfig c,
-    ResolvedScheduleWindow w,
-  ) {
+  static String _describeSchedule(ScheduleConfig c, ResolvedScheduleWindow w) {
     final cycleMin = (c.cycleDurationSeconds / 60).toStringAsFixed(1);
     final restMin = (c.restDurationSeconds / 60).toStringAsFixed(1);
     switch (c.scheduleType) {
@@ -1382,8 +1605,8 @@ class FileAnalysisState {
 
 final fileAnalysisProvider =
     NotifierProvider<FileAnalysisController, FileAnalysisState>(
-  FileAnalysisController.new,
-);
+      FileAnalysisController.new,
+    );
 
 class FileAnalysisController extends Notifier<FileAnalysisState> {
   final _decoder = AudioDecoderService();
@@ -1416,8 +1639,10 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
           (settings.analysisOverlapSeconds.clamp(0.0, 2.5) *
                   BirdNetService.sampleRate)
               .round();
-      final hopSamples =
-          math.max(BirdNetService.sampleRate ~/ 2, segLen - overlapSamples);
+      final hopSamples = math.max(
+        BirdNetService.sampleRate ~/ 2,
+        segLen - overlapSamples,
+      );
 
       final samples = decoded.samples;
       final totalSteps = samples.length <= segLen
@@ -1458,8 +1683,9 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
               confidence: pred.confidence,
               rawConfidence: pred.rawConfidence,
               geoScore: pred.geoScore,
-              timestamp:
-                  now.add(Duration(milliseconds: (offsetSec * 1000).round())),
+              timestamp: now.add(
+                Duration(milliseconds: (offsetSec * 1000).round()),
+              ),
               offsetSeconds: offsetSec,
               latitude: settings.latitude,
               longitude: settings.longitude,
@@ -1468,18 +1694,22 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
           );
         }
 
-        state = FileAnalysisState(
-          isAnalyzing: true,
-          progress: 0.1 + 0.9 * ((step + 1) / totalSteps),
-          fileName: fileName,
-          filePath: filePath,
-          durationSeconds: decoded.durationSeconds,
-          detections: List.unmodifiable(detections),
-        );
+        if (step % 10 == 0 || step + 1 == totalSteps) {
+          state = FileAnalysisState(
+            isAnalyzing: true,
+            progress: 0.1 + 0.9 * ((step + 1) / totalSteps),
+            fileName: fileName,
+            filePath: filePath,
+            durationSeconds: decoded.durationSeconds,
+            detections: List.unmodifiable(detections),
+          );
+        }
       }
 
-      final uniqueSpecies =
-          detections.map((d) => d.scientificName).toSet().length;
+      final uniqueSpecies = detections
+          .map((d) => d.scientificName)
+          .toSet()
+          .length;
       final session = RecordingSession(
         id: sessionId,
         mode: SessionMode.file,
@@ -1530,8 +1760,8 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
 
 final scheduleConfigProvider =
     AsyncNotifierProvider<ScheduleConfigNotifier, ScheduleConfig>(
-  ScheduleConfigNotifier.new,
-);
+      ScheduleConfigNotifier.new,
+    );
 
 class ScheduleConfigNotifier extends AsyncNotifier<ScheduleConfig> {
   @override
@@ -1553,14 +1783,16 @@ class ScheduleConfigNotifier extends AsyncNotifier<ScheduleConfig> {
 
 final webDavConfigProvider =
     AsyncNotifierProvider<WebDavConfigNotifier, WebDavConfig>(
-  WebDavConfigNotifier.new,
-);
+      WebDavConfigNotifier.new,
+    );
 
 class WebDavConfigNotifier extends AsyncNotifier<WebDavConfig> {
   @override
   Future<WebDavConfig> build() => SettingsStorage.loadWebDavConfig();
 
-  Future<void> updateConfig(WebDavConfig Function(WebDavConfig) transform) async {
+  Future<void> updateConfig(
+    WebDavConfig Function(WebDavConfig) transform,
+  ) async {
     final current = state.value ?? const WebDavConfig();
     final updated = transform(current);
     state = AsyncData(updated);
@@ -1575,8 +1807,8 @@ class WebDavConfigNotifier extends AsyncNotifier<WebDavConfig> {
 
 final uploadQueueProvider =
     AsyncNotifierProvider<UploadQueueNotifier, List<UploadQueueItem>>(
-  UploadQueueNotifier.new,
-);
+      UploadQueueNotifier.new,
+    );
 
 class UploadQueueNotifier extends AsyncNotifier<List<UploadQueueItem>> {
   @override

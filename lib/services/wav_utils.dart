@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -18,6 +19,21 @@ class DecodedAudio {
 
 abstract final class WavUtils {
   static const int targetSampleRate = 32000;
+
+  /// Opens a streaming mono PCM16 WAV sink. The 44-byte header is patched
+  /// when [close] is called, so captures do not retain an entire session in RAM.
+  static Future<WavStreamWriter> openWavStream(
+    String path, {
+    int sampleRate = targetSampleRate,
+  }) async {
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    final raf = await file.open(mode: FileMode.write);
+    await raf.writeFrom(
+      buildPcm16WavHeader(dataLength: 0, sampleRate: sampleRate),
+    );
+    return WavStreamWriter(file, raf, sampleRate);
+  }
 
   /// Writes a mono 16-bit PCM WAV file from normalized float samples in [-1, 1].
   static Future<File> writeFloat32AsWav(
@@ -81,9 +97,14 @@ abstract final class WavUtils {
   }) async {
     final file = File(path);
     await file.parent.create(recursive: true);
-    final flacBytes = encodePcm16AsFlac(pcmBytes, sampleRate: sampleRate);
-    await file.writeAsBytes(flacBytes, flush: true);
-    return file;
+    return Isolate.run(() async {
+      final flacBytes = WavUtils.encodePcm16AsFlac(
+        pcmBytes,
+        sampleRate: sampleRate,
+      );
+      await file.writeAsBytes(flacBytes, flush: true);
+      return file;
+    });
   }
 
   /// Encodes mono little-endian 16-bit PCM bytes into an RFC 9639 lossless FLAC stream.
@@ -110,7 +131,8 @@ abstract final class WavUtils {
     // Bytes 4..9 = 0 (minFrameSize/maxFrameSize unknown).
     streamInfo[10] = (sampleRate >> 12) & 0xFF;
     streamInfo[11] = (sampleRate >> 4) & 0xFF;
-    streamInfo[12] = ((sampleRate & 0xF) << 4) |
+    streamInfo[12] =
+        ((sampleRate & 0xF) << 4) |
         (((channels - 1) & 0x7) << 1) |
         (((bitsPerSample - 1) >> 4) & 0x1);
     streamInfo[13] =
@@ -122,13 +144,17 @@ abstract final class WavUtils {
     // Bytes 18..33 remain zero (uncomputed MD5 per RFC 9639).
     out.add(streamInfo);
 
-    final sampleRateCode =
-        sampleRate == 32000 ? 0x07 : (sampleRate == 48000 ? 0x0A : 0x00);
+    final sampleRateCode = sampleRate == 32000
+        ? 0x07
+        : (sampleRate == 48000 ? 0x0A : 0x00);
     var sampleOffset = 0;
     var frameIndex = 0;
 
     while (sampleOffset < totalSamples) {
-      final blockSamples = math.min(fixedBlockSize, totalSamples - sampleOffset);
+      final blockSamples = math.min(
+        fixedBlockSize,
+        totalSamples - sampleOffset,
+      );
       final frame = BytesBuilder(copy: false);
 
       // Frame sync (14 bits) + reserved (0) + fixed blocking strategy (0).
@@ -233,7 +259,9 @@ abstract final class WavUtils {
     for (final b in bytes) {
       crc ^= b;
       for (var bit = 0; bit < 8; bit++) {
-        crc = ((crc & 0x80) != 0) ? ((crc << 1) ^ 0x07) & 0xFF : (crc << 1) & 0xFF;
+        crc = ((crc & 0x80) != 0)
+            ? ((crc << 1) ^ 0x07) & 0xFF
+            : (crc << 1) & 0xFF;
       }
     }
     return crc;
@@ -261,18 +289,19 @@ abstract final class WavUtils {
   }) async {
     final file = File(path);
     await file.parent.create(recursive: true);
-    final header = buildWavHeader(
-      dataLength: pcmBytes.length,
-      sampleRate: sampleRate,
-      channels: channels,
-      bitsPerSample: 16,
-    );
-    final sink = file.openWrite();
-    sink.add(header);
-    sink.add(pcmBytes);
-    await sink.flush();
-    await sink.close();
-    return file;
+    return Isolate.run(() async {
+      final header = WavUtils.buildWavHeader(
+        dataLength: pcmBytes.length,
+        sampleRate: sampleRate,
+        channels: channels,
+        bitsPerSample: 16,
+      );
+      final out = Uint8List(header.length + pcmBytes.length);
+      out.setRange(0, header.length, header);
+      out.setRange(header.length, out.length, pcmBytes);
+      await file.writeAsBytes(out, flush: true);
+      return file;
+    });
   }
 
   static Uint8List buildWavHeader({
@@ -316,13 +345,22 @@ abstract final class WavUtils {
     return header.buffer.asUint8List();
   }
 
+  static Uint8List buildPcm16WavHeader({
+    required int dataLength,
+    required int sampleRate,
+  }) => buildWavHeader(
+    dataLength: dataLength,
+    sampleRate: sampleRate,
+    channels: 1,
+    bitsPerSample: 16,
+  );
+
   static Uint8List float32ToPcm16Bytes(Float32List samples) {
     final bytes = Uint8List(samples.length * 2);
-    final bd = ByteData.sublistView(bytes);
+    final pcm = bytes.buffer.asInt16List(bytes.offsetInBytes, samples.length);
     for (var i = 0; i < samples.length; i++) {
       final clamped = samples[i].clamp(-1.0, 1.0);
-      final pcm = (clamped * 32767.0).round().clamp(-32768, 32767);
-      bd.setInt16(i * 2, pcm, Endian.little);
+      pcm[i] = (clamped * 32767.0).round().clamp(-32768, 32767);
     }
     return bytes;
   }
@@ -330,9 +368,13 @@ abstract final class WavUtils {
   static Float32List pcm16BytesToFloat32(Uint8List bytes) {
     final count = bytes.length ~/ 2;
     final out = Float32List(count);
-    final bd = ByteData.sublistView(bytes);
     for (var i = 0; i < count; i++) {
-      out[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      final offset = i * 2;
+      final unsignedSample = bytes[offset] | (bytes[offset + 1] << 8);
+      final signedSample = unsignedSample >= 0x8000
+          ? unsignedSample - 0x10000
+          : unsignedSample;
+      out[i] = signedSample / 32768.0;
     }
     return out;
   }
@@ -465,5 +507,43 @@ abstract final class WavUtils {
       out[i] = input[i0] * (1.0 - frac) + input[i1] * frac;
     }
     return out;
+  }
+}
+
+class WavStreamWriter {
+  final File file;
+  final RandomAccessFile raf;
+  final int sampleRate;
+  int _dataLength = 0;
+  bool _closed = false;
+
+  WavStreamWriter(this.file, this.raf, this.sampleRate);
+
+  Future<void> writePcm16(Uint8List pcmBytes) async {
+    if (_closed || pcmBytes.isEmpty) return;
+    await raf.writeFrom(pcmBytes);
+    _dataLength += pcmBytes.length;
+  }
+
+  Future<File> close() async {
+    if (!_closed) {
+      await raf.setPosition(0);
+      await raf.writeFrom(
+        WavUtils.buildPcm16WavHeader(
+          dataLength: _dataLength,
+          sampleRate: sampleRate,
+        ),
+      );
+      await raf.flush();
+      await raf.close();
+      _closed = true;
+    }
+    return file;
+  }
+
+  Future<void> abort() async {
+    if (_closed) return;
+    await raf.close();
+    _closed = true;
   }
 }

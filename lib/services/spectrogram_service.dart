@@ -16,13 +16,18 @@ class SpectrogramProcessor {
 
   final FFT _fft = FFT(fftSize);
   final Float64List _window = Window.hanning(fftSize);
-  final List<double> _pending = <double>[];
-  final ListQueue<Float32List> _columns = ListQueue<Float32List>(maxHistoryColumns);
+  final Float32List _pending = Float32List(fftSize);
+  int _pendingCount = 0;
+  int _pendingReadIndex = 0;
+  final ListQueue<Float32List> _columns = ListQueue<Float32List>(
+    maxHistoryColumns,
+  );
 
   List<Float32List> get columns => _columns.toList(growable: false);
 
   void clear() {
-    _pending.clear();
+    _pendingCount = 0;
+    _pendingReadIndex = 0;
     _columns.clear();
   }
 
@@ -30,37 +35,44 @@ class SpectrogramProcessor {
   /// columns (each containing [displayBins] values normalized to [0.0, 1.0]).
   void addSamples(Float32List samples) {
     for (var i = 0; i < samples.length; i++) {
-      _pending.add(samples[i]);
+      final writeIndex = (_pendingReadIndex + _pendingCount) % _pending.length;
+      _pending[writeIndex] = samples[i];
+      _pendingCount++;
+      if (_pendingCount == fftSize) {
+        _processFrame();
+      }
+    }
+  }
+
+  void _processFrame() {
+    final frame = Float64List(fftSize);
+    for (var i = 0; i < fftSize; i++) {
+      frame[i] =
+          _pending[(_pendingReadIndex + i) % _pending.length] * _window[i];
+    }
+    _pendingReadIndex = (_pendingReadIndex + hopSize) % _pending.length;
+    _pendingCount -= hopSize;
+
+    final freq = _fft.realFft(frame);
+    final mags = freq.discardConjugates().magnitudes();
+
+    // Map 512 FFT bins (0..16 kHz) into 128 display bins (4 bins per group)
+    final column = Float32List(displayBins);
+    for (var b = 0; b < displayBins; b++) {
+      final idx0 = b * 4;
+      var peakMag = mags[idx0];
+      if (mags[idx0 + 1] > peakMag) peakMag = mags[idx0 + 1];
+      if (mags[idx0 + 2] > peakMag) peakMag = mags[idx0 + 2];
+      if (mags[idx0 + 3] > peakMag) peakMag = mags[idx0 + 3];
+      final peak = peakMag / (fftSize * 0.5);
+      final db = 20.0 * math.log(math.max(peak, 1e-6)) / math.ln10;
+      // Normalize -80 dB .. -12 dB -> 0.0 .. 1.0
+      column[b] = ((db + 80.0) / 68.0).clamp(0.0, 1.0);
     }
 
-    while (_pending.length >= fftSize) {
-      final frame = Float64List(fftSize);
-      for (var i = 0; i < fftSize; i++) {
-        frame[i] = _pending[i] * _window[i];
-      }
-      _pending.removeRange(0, hopSize);
-
-      final freq = _fft.realFft(frame);
-      final mags = freq.discardConjugates().magnitudes();
-
-      // Map 512 FFT bins (0..16 kHz) into 128 display bins (4 bins per group)
-      final column = Float32List(displayBins);
-      for (var b = 0; b < displayBins; b++) {
-        final idx0 = b * 4;
-        var peakMag = mags[idx0];
-        if (mags[idx0 + 1] > peakMag) peakMag = mags[idx0 + 1];
-        if (mags[idx0 + 2] > peakMag) peakMag = mags[idx0 + 2];
-        if (mags[idx0 + 3] > peakMag) peakMag = mags[idx0 + 3];
-        final peak = peakMag / (fftSize * 0.5);
-        final db = 20.0 * math.log(math.max(peak, 1e-6)) / math.ln10;
-        // Normalize -80 dB .. -12 dB -> 0.0 .. 1.0
-        column[b] = ((db + 80.0) / 68.0).clamp(0.0, 1.0);
-      }
-
-      if (_columns.length >= maxHistoryColumns) {
-        _columns.removeFirst();
-      }
-      _columns.addLast(column);
+    if (_columns.length >= maxHistoryColumns) {
+      _columns.removeFirst();
     }
+    _columns.addLast(column);
   }
 }
