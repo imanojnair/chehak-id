@@ -221,14 +221,18 @@ class WebDavService {
       final encoder = ZipFileEncoder();
       encoder.create(zipPath);
 
-      final jsonBytes = utf8.encode(jsonText);
-      encoder.addArchiveFile(
-        ArchiveFile('$baseName.json', jsonBytes.length, jsonBytes),
-      );
-      final tsvBytes = utf8.encode(tsvText);
-      encoder.addArchiveFile(
-        ArchiveFile('$baseName.selections.txt', tsvBytes.length, tsvBytes),
-      );
+      if (config.uploadJson) {
+        final jsonBytes = utf8.encode(jsonText);
+        encoder.addArchiveFile(
+          ArchiveFile('$baseName.json', jsonBytes.length, jsonBytes),
+        );
+      }
+      if (config.uploadRavenSelections) {
+        final tsvBytes = utf8.encode(tsvText);
+        encoder.addArchiveFile(
+          ArchiveFile('$baseName.selections.txt', tsvBytes.length, tsvBytes),
+        );
+      }
 
       if (config.uploadAudio) {
         if (cycle.audioPath != null && await File(cycle.audioPath!).exists()) {
@@ -335,18 +339,22 @@ class WebDavService {
       final encoder = ZipFileEncoder();
       encoder.create(zipPath);
 
-      final jsonBytes = utf8.encode(jsonText);
-      encoder.addArchiveFile(
-        ArchiveFile('$prefix.json', jsonBytes.length, jsonBytes),
-      );
-      final tsvBytes = utf8.encode(tsvText);
-      encoder.addArchiveFile(
-        ArchiveFile('$prefix.selections.txt', tsvBytes.length, tsvBytes),
-      );
-      final csvBytes = utf8.encode(db.buildCsvExport(session, detections));
-      encoder.addArchiveFile(
-        ArchiveFile('$prefix.csv', csvBytes.length, csvBytes),
-      );
+      if (config.uploadJson) {
+        final jsonBytes = utf8.encode(jsonText);
+        encoder.addArchiveFile(
+          ArchiveFile('$prefix.json', jsonBytes.length, jsonBytes),
+        );
+        final csvBytes = utf8.encode(db.buildCsvExport(session, detections));
+        encoder.addArchiveFile(
+          ArchiveFile('$prefix.csv', csvBytes.length, csvBytes),
+        );
+      }
+      if (config.uploadRavenSelections) {
+        final tsvBytes = utf8.encode(tsvText);
+        encoder.addArchiveFile(
+          ArchiveFile('$prefix.selections.txt', tsvBytes.length, tsvBytes),
+        );
+      }
 
       if (config.uploadAudio &&
           session.audioPath != null &&
@@ -400,7 +408,7 @@ class WebDavService {
     final exportDir = Directory(p.join(docsDir.path, 'exports'));
     await exportDir.create(recursive: true);
 
-    if (config.uploadMetadata) {
+    if (config.uploadJson) {
       final jsonFile = File(p.join(exportDir.path, '$prefix.json'));
       await jsonFile.writeAsString(jsonText);
       await db.enqueueUpload(
@@ -423,6 +431,21 @@ class WebDavService {
           localPath: csvFile.path,
           remotePath: '$dateFolder/$prefix.csv',
           mimeType: 'text/csv',
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+
+    if (config.uploadRavenSelections) {
+      final tsvFile = File(p.join(exportDir.path, '$prefix.selections.txt'));
+      await tsvFile.writeAsString(tsvText);
+      await db.enqueueUpload(
+        UploadQueueItem(
+          id: _uuid.v4(),
+          sessionId: session.id,
+          localPath: tsvFile.path,
+          remotePath: '$dateFolder/$prefix.selections.txt',
+          mimeType: 'text/plain',
           createdAt: DateTime.now(),
         ),
       );

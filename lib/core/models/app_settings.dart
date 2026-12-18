@@ -32,8 +32,8 @@ enum AppLanguageOption {
 enum LocalDeletionPolicy { keepAll, deleteAfterUpload, autoPruneExpired }
 
 enum LocationFilterMode {
-  adaptive('Adaptive location filter'),
   off('Off'),
+  adaptive('Adaptive location filter'),
   locationFilter('Location filter'),
   locationWeighting('Location weighting');
 

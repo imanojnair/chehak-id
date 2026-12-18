@@ -339,10 +339,11 @@ void main() {
       const cfg = WebDavConfig(
         enabled: true,
         serverUrl: 'https://dav.example.com/files',
-        remoteFolder: '/Chehak/incoming',
+        remoteFolder: WebDavConfig.defaultRemoteFolder,
         username: 'birder',
         password: 'secret',
       );
+      expect(const WebDavConfig().remoteFolder, '/chehak/exports');
       final res = await service.testConnection(cfg);
       expect(res.success, isTrue);
       expect(methods, ['PROPFIND', 'MKCOL', 'MKCOL']);

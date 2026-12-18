@@ -24,9 +24,20 @@ class SettingsScreen extends ConsumerStatefulWidget {
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+enum _DavButtonState { initial, testing, arrowSuccess, saved }
+
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  final _generalSectionKey = GlobalKey<_CollapsibleSectionState>();
+  final _sectionKeys = <String, GlobalKey>{
+    'general': GlobalKey(),
+    'detection': GlobalKey(),
+    'audio': GlobalKey(),
+    'webdav': GlobalKey(),
+    'storage': GlobalKey(),
+    'health': GlobalKey(),
+    'tools': GlobalKey(),
+  };
   final _weatherSettingKey = GlobalKey();
+  String? _expandedSectionId;
   int _lastHandledJumpSeq = 0;
 
   final _davUrlController = TextEditingController();
@@ -36,7 +47,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   bool _seededDav = false;
   bool _obscurePassword = true;
-  bool _testingDav = false;
+  _DavButtonState _davButtonState = _DavButtonState.initial;
   bool _syncingQueue = false;
   String? _davTestStatus;
   String _appVersion = '1.0.0';
@@ -85,33 +96,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return base.copyWith(
       serverUrl: _davUrlController.text.trim(),
       remoteFolder: _davFolderController.text.trim().isEmpty
-          ? '/Chehak/incoming'
+          ? WebDavConfig.defaultRemoteFolder
           : _davFolderController.text.trim(),
       username: _davUserController.text.trim(),
       password: _davPassController.text,
     );
   }
 
-  Future<void> _testDav(WebDavConfig base) async {
+  Future<void> _testAndSaveDav(WebDavConfig base) async {
+    final candidate = _buildDavFromForm(base);
     setState(() {
-      _testingDav = true;
+      _davButtonState = _DavButtonState.testing;
       _davTestStatus = null;
     });
-    final res = await WebDavService().testConnection(_buildDavFromForm(base));
+    final res = await WebDavService().testConnection(candidate);
+    if (!mounted) return;
+    if (!res.success) {
+      setState(() {
+        _davButtonState = _DavButtonState.initial;
+        _davTestStatus = res.message;
+      });
+      return;
+    }
+
+    await ref.read(webDavConfigProvider.notifier).updateConfig((_) => candidate);
     if (!mounted) return;
     setState(() {
-      _testingDav = false;
+      _davButtonState = _DavButtonState.arrowSuccess;
       _davTestStatus = res.message;
     });
+
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted || _davButtonState != _DavButtonState.arrowSuccess) return;
+    setState(() => _davButtonState = _DavButtonState.saved);
   }
 
-  Future<void> _saveDav(WebDavConfig base) async {
-    final updated = _buildDavFromForm(base);
-    await ref.read(webDavConfigProvider.notifier).updateConfig((_) => updated);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('WebDAV server settings saved.')),
-    );
+  void _resetDavButtonIfNeeded() {
+    if (_davButtonState != _DavButtonState.initial &&
+        _davButtonState != _DavButtonState.testing) {
+      setState(() => _davButtonState = _DavButtonState.initial);
+    }
   }
 
   Future<void> _syncQueue(WebDavConfig base) async {
@@ -135,11 +159,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  void _toggleSection(String id) {
+    final willExpand = _expandedSectionId != id;
+    setState(() => _expandedSectionId = willExpand ? id : null);
+    if (willExpand) {
+      Future<void>.delayed(const Duration(milliseconds: 200), () {
+        final ctx = _sectionKeys[id]?.currentContext;
+        if (mounted && ctx != null && ctx.mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: 0.05,
+          );
+        }
+      });
+    }
+  }
+
   void _handleJumpRequest(SettingsJumpRequest? req) {
     if (req == null || req.seq <= _lastHandledJumpSeq) return;
     _lastHandledJumpSeq = req.seq;
     if (req.target == SettingsJumpTarget.weatherLookup) {
-      _generalSectionKey.currentState?.expand();
+      setState(() => _expandedSectionId = 'general');
       Future<void>.delayed(const Duration(milliseconds: 220), () {
         final ctx = _weatherSettingKey.currentContext;
         if (mounted && ctx != null && ctx.mounted) {
@@ -154,15 +196,168 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  static String _exclusionsSummary(AppSettings s) {
-    final labels = [
-      for (final c in ExclusionCategory.values)
-        if (s.excludedCategories.contains(c)) c.label,
+  static String _uploadConfigSummary(WebDavConfig dav) {
+    final included = <String>[
+      if (dav.uploadAudio) 'Audio',
+      if (dav.uploadJson) 'JSON',
+      if (dav.uploadRavenSelections) 'Raven',
     ];
-    return labels.isEmpty ? 'None excluded' : labels.join(', ');
+    final parts = <String>[
+      if (dav.packageAsChehakZip) 'ZIP',
+      if (included.isNotEmpty) included.join(', '),
+      if (dav.wifiOnly) 'Wi-Fi only',
+      '${dav.maxRetries}x / ${dav.retryDelaySeconds}s',
+    ];
+    return parts.join(' • ');
   }
 
-  Future<void> _showExclusionsDialog(
+  Future<void> _showUploadConfigDialog(
+    BuildContext context,
+    ChehakTokens tokens,
+  ) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: GlassContainer(
+            blur: 24,
+            borderRadius: BorderRadius.circular(22),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+            child: Consumer(
+              builder: (context, ref, _) {
+                final cur =
+                    ref.watch(webDavConfigProvider).value ?? const WebDavConfig();
+                final davNotifier = ref.read(webDavConfigProvider.notifier);
+                return SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Upload Config',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.text,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            icon: Icon(Icons.close_rounded, color: tokens.muted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      _TooltipSwitchTile(
+                        title: 'Package as zip',
+                        tooltip: 'Bundle selected exports into a .zip archive.',
+                        value: cur.packageAsChehakZip,
+                        onChanged: (v) => davNotifier.updateConfig(
+                          (c) => c.copyWith(packageAsChehakZip: v),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Include',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.text,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          FilterChip(
+                            label: const Text('Audio'),
+                            selected: cur.uploadAudio,
+                            onSelected: (v) => davNotifier.updateConfig(
+                              (c) => c.copyWith(uploadAudio: v),
+                            ),
+                          ),
+                          FilterChip(
+                            label: const Text('JSON'),
+                            selected: cur.uploadJson,
+                            onSelected: (v) => davNotifier.updateConfig(
+                              (c) => c.copyWith(uploadJson: v),
+                            ),
+                          ),
+                          FilterChip(
+                            label: const Text('Raven Selections'),
+                            selected: cur.uploadRavenSelections,
+                            onSelected: (v) => davNotifier.updateConfig(
+                              (c) => c.copyWith(uploadRavenSelections: v),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Upload on Wi-Fi only'),
+                        value: cur.wifiOnly,
+                        onChanged: (v) => davNotifier.updateConfig(
+                          (c) => c.copyWith(wifiOnly: v),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Max Retries: ${cur.maxRetries}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Slider(
+                        min: 1,
+                        max: 10,
+                        divisions: 9,
+                        value: cur.maxRetries.clamp(1, 10).toDouble(),
+                        onChanged: (v) => davNotifier.updateConfig(
+                          (c) => c.copyWith(maxRetries: v.round()),
+                        ),
+                      ),
+                      Text(
+                        'Delay Between Retries: ${cur.retryDelaySeconds}s',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Slider(
+                        min: 5,
+                        max: 60,
+                        divisions: 11,
+                        value: cur.retryDelaySeconds.clamp(5, 60).toDouble(),
+                        onChanged: (v) => davNotifier.updateConfig(
+                          (c) => c.copyWith(retryDelaySeconds: v.round()),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _detectedCategoriesSummary(AppSettings s) {
+    final labels = [
+      for (final c in ExclusionCategory.values)
+        if (!s.excludedCategories.contains(c)) c.label,
+    ];
+    return labels.isEmpty ? 'None selected' : labels.join(', ');
+  }
+
+  Future<void> _showSoundCategoriesDialog(
     BuildContext context,
     ChehakTokens tokens,
   ) {
@@ -192,7 +387,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         children: [
                           Expanded(
                             child: Text(
-                              'Exclusions',
+                              'Sound Categories to Detect',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -217,14 +412,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   'Also report sounds such as engines, sirens, chain saws & music',
                                 )
                               : null,
-                          value: s.excludedCategories.contains(category),
-                          onChanged: (exclude) {
+                          value: !s.excludedCategories.contains(category),
+                          onChanged: (detect) {
                             notifier.updateSettings((cur) {
                               final next = {...cur.excludedCategories};
-                              if (exclude) {
-                                next.add(category);
-                              } else {
+                              if (detect) {
                                 next.remove(category);
+                              } else {
+                                next.add(category);
                               }
                               return cur.copyWith(excludedCategories: next);
                             });
@@ -396,9 +591,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   static String _deletionPolicyLabel(LocalDeletionPolicy policy) {
     return switch (policy) {
-      LocalDeletionPolicy.keepAll => 'Keep All Local Audio & Records',
+      LocalDeletionPolicy.keepAll => 'Keep All Sessions',
       LocalDeletionPolicy.deleteAfterUpload =>
-        'Delete Local Audio After WebDAV Upload',
+        'Delete Sessions After Upload',
       LocalDeletionPolicy.autoPruneExpired =>
         'Auto-Prune Sessions Past Retention',
     };
@@ -461,8 +656,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // General
           _CollapsibleSection(
-            key: _generalSectionKey,
+            key: _sectionKeys['general'],
             title: 'General',
+            expanded: _expandedSectionId == 'general',
+            onToggle: () => _toggleSection('general'),
             tokens: tokens,
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -599,7 +796,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // Detection
           _CollapsibleSection(
+            key: _sectionKeys['detection'],
             title: 'Detection',
+            expanded: _expandedSectionId == 'detection',
+            onToggle: () => _toggleSection('detection'),
             tokens: tokens,
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -621,6 +821,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       (s) => s.copyWith(windowDurationSeconds: v),
                     ),
                   ),
+                  _SliderScaleRow(
+                    leftLabel: '1.0s (Fast)',
+                    rightLabel: '6.0s (Steady)',
+                    tokens: tokens,
+                  ),
+                  const SizedBox(height: 10),
                   _SettingTooltipHeader(
                     label:
                         'Confidence Threshold: ${(settings.confidenceThreshold * 100).round()}%',
@@ -636,6 +842,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       (s) => s.copyWith(confidenceThreshold: v),
                     ),
                   ),
+                  _SliderScaleRow(
+                    leftLabel: '10% (More)',
+                    rightLabel: '90% (Strict)',
+                    tokens: tokens,
+                  ),
+                  const SizedBox(height: 10),
                   _SettingTooltipHeader(
                     label:
                         'Sensitivity: ${settings.sensitivity >= 0 ? '+' : ''}${settings.sensitivity.toStringAsFixed(2)}',
@@ -651,6 +863,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       (s) => s.copyWith(sensitivity: v),
                     ),
                   ),
+                  _SliderScaleRow(
+                    leftLabel: '-2.0 (Stricter)',
+                    rightLabel: '+2.0 (Fainter calls)',
+                    tokens: tokens,
+                  ),
+                  const SizedBox(height: 10),
                   _SettingTooltipHeader(
                     label:
                         'Inference Rate: ${settings.inferenceRateHz.toStringAsFixed(1)}/s',
@@ -666,6 +884,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       (s) => s.copyWith(inferenceRateHz: v),
                     ),
                   ),
+                  _SliderScaleRow(
+                    leftLabel: '0.5/s (Battery)',
+                    rightLabel: '4.0/s (Fast)',
+                    tokens: tokens,
+                  ),
+                  const SizedBox(height: 12),
                   _SettingTooltipHeader(
                     label: 'Location & Species Filter',
                     tooltip:
@@ -713,15 +937,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ],
                   const SizedBox(height: 6),
                   _SettingTooltipHeader(
-                    label: 'Exclusions',
+                    label: 'Sound Categories to Detect',
                     tooltip:
-                        'Exclude sound categories from detections. Selected categories are filtered out.',
+                        'Choose which sound categories BirdNET reports in detections.',
                   ),
                   const SizedBox(height: 8),
                   _GlassSelectButton(
-                    valueLabel: _exclusionsSummary(settings),
+                    valueLabel: _detectedCategoriesSummary(settings),
                     tokens: tokens,
-                    onTap: () => _showExclusionsDialog(context, tokens),
+                    onTap: () => _showSoundCategoriesDialog(context, tokens),
                   ),
                 ],
               ),
@@ -731,7 +955,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // Audio & Recording
           _CollapsibleSection(
+            key: _sectionKeys['audio'],
             title: 'Audio & Recording',
+            expanded: _expandedSectionId == 'audio',
+            onToggle: () => _toggleSection('audio'),
             tokens: tokens,
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -932,17 +1159,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // WebDAV Server Config
           _CollapsibleSection(
+            key: _sectionKeys['webdav'],
             title: 'WebDAV Server Config',
+            expanded: _expandedSectionId == 'webdav',
+            onToggle: () => _toggleSection('webdav'),
             tokens: tokens,
-            trailingBadge: Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: (dav.enabled && dav.isConfigured)
-                    ? tokens.accent
-                    : tokens.mutedSoft.withValues(alpha: 0.4),
-              ),
+            trailingBadge: _StatusPill(
+              label: !dav.enabled
+                  ? 'Offline'
+                  : (dav.isConfigured ? 'Connected' : 'Setup'),
+              dotColor: !dav.enabled
+                  ? tokens.mutedSoft
+                  : (dav.isConfigured ? tokens.accent : const Color(0xFFB37B00)),
+              backgroundColor: !dav.enabled
+                  ? tokens.surfaceTint.withValues(alpha: 0.7)
+                  : (dav.isConfigured
+                      ? tokens.accentSoft
+                      : const Color(0xFFFFF4DC)),
+              textColor: !dav.enabled
+                  ? tokens.muted
+                  : (dav.isConfigured
+                      ? tokens.accentText
+                      : const Color(0xFF8A5D00)),
             ),
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -959,186 +1197,267 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           (c) => _buildDavFromForm(c).copyWith(enabled: v),
                         ),
                   ),
-                  TextField(
-                    controller: _davUrlController,
-                    keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      labelText: 'Server URL',
-                      hintText: 'https://cloud.example.com/remote.php/dav/files/user',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _davFolderController,
-                    decoration: const InputDecoration(
-                      labelText: 'Remote Directory',
-                      hintText: '/Chehak/incoming',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _davUserController,
-                          decoration: const InputDecoration(
-                            labelText: 'Username',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _davPassController,
-                          obscureText: _obscurePassword,
-                          decoration: InputDecoration(
-                            labelText: 'Password',
-                            border: const OutlineInputBorder(),
-                            isDense: true,
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                              ),
-                              onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword,
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: !dav.enabled
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Enable WebDAV uploads to configure server credentials and sync.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: tokens.mutedSoft,
                               ),
                             ),
+                          )
+                        : AnimatedOpacity(
+                            duration: const Duration(milliseconds: 180),
+                            opacity: dav.enabled ? 1.0 : 0.4,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: 6),
+                                TextField(
+                                  controller: _davUrlController,
+                                  keyboardType: TextInputType.url,
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  textCapitalization: TextCapitalization.none,
+                                  onChanged: (_) {
+                                    _resetDavButtonIfNeeded();
+                                    setState(() {});
+                                  },
+                                  decoration: const InputDecoration(
+                                    labelText: 'Server URL',
+                                    hintText:
+                                        'https://cloud.example.com/remote.php/dav/files/user',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                                if (_davUrlController.text
+                                    .trim()
+                                    .toLowerCase()
+                                    .startsWith('http://'))
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.warning_amber_rounded,
+                                          size: 16,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            'Plain http:// sends credentials unencrypted. Use https:// if supported.',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .error,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _davFolderController,
+                                  keyboardType: TextInputType.url,
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  textCapitalization: TextCapitalization.none,
+                                  onChanged: (_) => _resetDavButtonIfNeeded(),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Remote Directory',
+                                    hintText: WebDavConfig.defaultRemoteFolder,
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _davUserController,
+                                        keyboardType: TextInputType.url,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        textCapitalization:
+                                            TextCapitalization.none,
+                                        onChanged: (_) =>
+                                            _resetDavButtonIfNeeded(),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Username',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _davPassController,
+                                        obscureText: _obscurePassword,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        onChanged: (_) =>
+                                            _resetDavButtonIfNeeded(),
+                                        decoration: InputDecoration(
+                                          labelText: 'Password',
+                                          border: const OutlineInputBorder(),
+                                          isDense: true,
+                                          suffixIcon: IconButton(
+                                            icon: Icon(
+                                              _obscurePassword
+                                                  ? Icons
+                                                      .visibility_off_outlined
+                                                  : Icons.visibility_outlined,
+                                            ),
+                                            onPressed: () => setState(
+                                              () => _obscurePassword =
+                                                  !_obscurePassword,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                _GlassSelectButton(
+                                  label: 'Upload Config',
+                                  valueLabel: _uploadConfigSummary(dav),
+                                  tokens: tokens,
+                                  onTap: () =>
+                                      _showUploadConfigDialog(context, tokens),
+                                ),
+                                const SizedBox(height: 12),
+                                if (dav.lastSuccessAt != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(
+                                      'Last upload: ${DateFormat('MMM d, HH:mm').format(dav.lastSuccessAt!)} • ${dav.lastSuccessMessage ?? "OK"}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: tokens.accentText,
+                                      ),
+                                    ),
+                                  ),
+                                if (_davTestStatus != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(
+                                      _davTestStatus!,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: tokens.muted,
+                                      ),
+                                    ),
+                                  ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: FilledButton(
+                                        onPressed: _davButtonState ==
+                                                _DavButtonState.testing
+                                            ? null
+                                            : () => _testAndSaveDav(dav),
+                                        child: AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 200,
+                                          ),
+                                          child: switch (_davButtonState) {
+                                            _DavButtonState.initial =>
+                                              const Text(
+                                                'Test Connection',
+                                                key: ValueKey('dav_initial'),
+                                                overflow:
+                                                    TextOverflow.ellipsis,
+                                              ),
+                                            _DavButtonState.testing =>
+                                              const Row(
+                                                key: ValueKey('dav_testing'),
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  SizedBox(
+                                                    width: 14,
+                                                    height: 14,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                  SizedBox(width: 8),
+                                                  Text('Testing...'),
+                                                ],
+                                              ),
+                                            _DavButtonState.arrowSuccess =>
+                                              const Icon(
+                                                Icons.arrow_forward_rounded,
+                                                key: ValueKey('dav_arrow'),
+                                                size: 20,
+                                              ),
+                                            _DavButtonState.saved => const Row(
+                                                key: ValueKey('dav_saved'),
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.check_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  SizedBox(width: 6),
+                                                  Text('Saved'),
+                                                ],
+                                              ),
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: FilledButton.tonalIcon(
+                                        onPressed: _syncingQueue
+                                            ? null
+                                            : () => _syncQueue(dav),
+                                        icon: const Icon(
+                                          Icons.sync_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          _syncingQueue
+                                              ? 'Syncing...'
+                                              : () {
+                                                  final pending = queue
+                                                      .where(
+                                                        (q) =>
+                                                            q.status !=
+                                                            UploadStatus
+                                                                .uploaded,
+                                                      )
+                                                      .length;
+                                                  return pending > 0
+                                                      ? 'Sync Uploads ($pending)'
+                                                      : 'Sync Uploads';
+                                                }(),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  _TooltipSwitchTile(
-                    title: 'Package Exports as Zip Files',
-                    tooltip: 'Includes JSON + Raven selections + audio.',
-                    value: dav.packageAsChehakZip,
-                    onChanged: (v) => ref
-                        .read(webDavConfigProvider.notifier)
-                        .updateConfig((c) => c.copyWith(packageAsChehakZip: v)),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Include Audio in Exports'),
-                    value: dav.uploadAudio,
-                    onChanged: (v) => ref
-                        .read(webDavConfigProvider.notifier)
-                        .updateConfig((c) => c.copyWith(uploadAudio: v)),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Wi-Fi Only Background Sync'),
-                    value: dav.wifiOnly,
-                    onChanged: (v) => ref
-                        .read(webDavConfigProvider.notifier)
-                        .updateConfig((c) => c.copyWith(wifiOnly: v)),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: dav.maxRetries,
-                          decoration: const InputDecoration(
-                            labelText: 'Max Retries',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: 1, child: Text('1 retry')),
-                            DropdownMenuItem(value: 3, child: Text('3 retries')),
-                            DropdownMenuItem(value: 5, child: Text('5 retries')),
-                            DropdownMenuItem(value: 10, child: Text('10 retries')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) {
-                              ref
-                                  .read(webDavConfigProvider.notifier)
-                                  .updateConfig((c) => c.copyWith(maxRetries: v));
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: dav.retryDelaySeconds,
-                          decoration: const InputDecoration(
-                            labelText: 'Retry Delay',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: 5, child: Text('5 sec')),
-                            DropdownMenuItem(value: 10, child: Text('10 sec')),
-                            DropdownMenuItem(value: 30, child: Text('30 sec')),
-                            DropdownMenuItem(value: 60, child: Text('60 sec')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) {
-                              ref
-                                  .read(webDavConfigProvider.notifier)
-                                  .updateConfig(
-                                    (c) => c.copyWith(retryDelaySeconds: v),
-                                  );
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (dav.lastSuccessAt != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        'Last upload: ${DateFormat('MMM d, HH:mm').format(dav.lastSuccessAt!)} • ${dav.lastSuccessMessage ?? "OK"}',
-                        style: TextStyle(fontSize: 12, color: tokens.accentText),
-                      ),
-                    ),
-                  if (_davTestStatus != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        _davTestStatus!,
-                        style: TextStyle(fontSize: 12.5, color: tokens.muted),
-                      ),
-                    ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _testingDav ? null : () => _testDav(dav),
-                          child: Text(
-                            _testingDav ? 'Testing...' : 'Test Connection',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: () => _saveDav(dav),
-                          child: const Text('Save WebDAV'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton.tonalIcon(
-                    onPressed: _syncingQueue ? null : () => _syncQueue(dav),
-                    icon: const Icon(Icons.sync_rounded),
-                    label: Text(
-                      _syncingQueue
-                          ? 'Syncing...'
-                          : 'Sync Upload Queue (${queue.where((q) => q.status != UploadStatus.uploaded).length} pending)',
-                    ),
                   ),
                 ],
               ),
@@ -1148,7 +1467,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // Storage & Data Retention
           _CollapsibleSection(
+            key: _sectionKeys['storage'],
             title: 'Storage & Data Retention',
+            expanded: _expandedSectionId == 'storage',
+            onToggle: () => _toggleSection('storage'),
             tokens: tokens,
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -1168,24 +1490,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         : 'Calculating...',
                   ),
                   const SizedBox(height: 10),
-                  _GlassSelectField<int>(
-                    label: 'Data Retention Period',
-                    dialogTitle: 'Data Retention Period',
-                    value: settings.retentionDays,
-                    valueLabel: _retentionLabel(settings.retentionDays),
-                    tokens: tokens,
-                    options: [
-                      for (final d in const [7, 30, 90, 365, 0])
-                        _GlassPickerOption(
-                          value: d,
-                          title: _retentionLabel(d),
-                        ),
-                    ],
-                    onSelected: (v) => notifier.updateSettings(
-                      (s) => s.copyWith(retentionDays: v),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
                   _GlassSelectField<LocalDeletionPolicy>(
                     label: 'Local Deletion Policy',
                     dialogTitle: 'Local Deletion Policy',
@@ -1203,6 +1507,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       (s) => s.copyWith(deletionPolicy: v),
                     ),
                   ),
+                  if (settings.deletionPolicy ==
+                      LocalDeletionPolicy.autoPruneExpired) ...[
+                    const SizedBox(height: 10),
+                    _GlassSelectField<int>(
+                      label: 'Data Retention Period',
+                      dialogTitle: 'Data Retention Period',
+                      value: settings.retentionDays,
+                      valueLabel: _retentionLabel(settings.retentionDays),
+                      tokens: tokens,
+                      options: [
+                        for (final d in const [7, 30, 90, 365, 0])
+                          _GlassPickerOption(
+                            value: d,
+                            title: _retentionLabel(d),
+                          ),
+                      ],
+                      onSelected: (v) => notifier.updateSettings(
+                        (s) => s.copyWith(retentionDays: v),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
                     onPressed: () async {
@@ -1235,10 +1560,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // Device & System Health
           _CollapsibleSection(
+            key: _sectionKeys['health'],
             title: 'Device & System Health',
+            expanded: _expandedSectionId == 'health',
+            onToggle: () => _toggleSection('health'),
             tokens: tokens,
             trailingBadge: _StatusPill(
               label: isOverheating ? 'Warm' : 'Healthy',
+              dotColor: isOverheating
+                  ? Theme.of(context).colorScheme.error
+                  : tokens.accent,
               backgroundColor: isOverheating
                   ? Theme.of(context).colorScheme.errorContainer
                   : tokens.accentSoft,
@@ -1299,7 +1630,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           // Tools
           _CollapsibleSection(
+            key: _sectionKeys['tools'],
             title: 'Tools',
+            expanded: _expandedSectionId == 'tools',
+            onToggle: () => _toggleSection('tools'),
             tokens: tokens,
             child: Column(
               children: [
@@ -1359,9 +1693,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-class _CollapsibleSection extends StatefulWidget {
+class _CollapsibleSection extends StatelessWidget {
   final String title;
   final ChehakTokens tokens;
+  final bool expanded;
+  final VoidCallback onToggle;
   final Widget? trailingBadge;
   final Widget child;
 
@@ -1369,26 +1705,15 @@ class _CollapsibleSection extends StatefulWidget {
     super.key,
     required this.title,
     required this.tokens,
+    required this.expanded,
+    required this.onToggle,
     this.trailingBadge,
     required this.child,
   });
 
   @override
-  State<_CollapsibleSection> createState() => _CollapsibleSectionState();
-}
-
-class _CollapsibleSectionState extends State<_CollapsibleSection> {
-  bool _expanded = false;
-
-  void expand() {
-    if (!_expanded) {
-      setState(() => _expanded = true);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final headerBg = widget.tokens.surfaceTint.withValues(alpha: 0.42);
+    final headerBg = tokens.surfaceTint.withValues(alpha: 0.42);
 
     return GlassContainer(
       blur: 14,
@@ -1399,34 +1724,34 @@ class _CollapsibleSectionState extends State<_CollapsibleSection> {
           Material(
             color: headerBg,
             child: InkWell(
-              onTap: () => setState(() => _expanded = !_expanded),
+              onTap: onToggle,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 14, 10),
                 child: Row(
                   children: [
                     Expanded(
                       child: Text(
-                        widget.title.toUpperCase(),
+                        title.toUpperCase(),
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.9,
-                          color: widget.tokens.muted,
+                          color: tokens.muted,
                         ),
                       ),
                     ),
-                    if (widget.trailingBadge != null) ...[
+                    if (trailingBadge != null) ...[
                       const SizedBox(width: 8),
-                      widget.trailingBadge!,
+                      trailingBadge!,
                       const SizedBox(width: 6),
                     ],
                     AnimatedRotation(
-                      turns: _expanded ? 0.5 : 0.0,
+                      turns: expanded ? 0.5 : 0.0,
                       duration: const Duration(milliseconds: 180),
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
                         size: 20,
-                        color: widget.tokens.muted,
+                        color: tokens.muted,
                       ),
                     ),
                   ],
@@ -1438,12 +1763,12 @@ class _CollapsibleSectionState extends State<_CollapsibleSection> {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
-            child: _expanded
+            child: expanded
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Divider(height: 1),
-                      widget.child,
+                      child,
                     ],
                   )
                 : const SizedBox(width: double.infinity, height: 0),
@@ -1454,13 +1779,46 @@ class _CollapsibleSectionState extends State<_CollapsibleSection> {
   }
 }
 
+class _SliderScaleRow extends StatelessWidget {
+  final String leftLabel;
+  final String rightLabel;
+  final ChehakTokens tokens;
+
+  const _SliderScaleRow({
+    required this.leftLabel,
+    required this.rightLabel,
+    required this.tokens,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontSize: 11,
+      color: tokens.mutedSoft,
+      fontWeight: FontWeight.w500,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(leftLabel, style: style),
+          Text(rightLabel, style: style),
+        ],
+      ),
+    );
+  }
+}
+
 class _StatusPill extends StatelessWidget {
   final String label;
+  final Color dotColor;
   final Color backgroundColor;
   final Color textColor;
 
   const _StatusPill({
     required this.label,
+    required this.dotColor,
     required this.backgroundColor,
     required this.textColor,
   });
@@ -1468,18 +1826,32 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: backgroundColor,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          color: textColor,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dotColor,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
+          ),
+        ],
       ),
     );
   }

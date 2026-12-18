@@ -1,4 +1,6 @@
 class WebDavConfig {
+  static const String defaultRemoteFolder = '/chehak/exports';
+
   final bool enabled;
   final String serverUrl;
   final String remoteFolder;
@@ -6,7 +8,8 @@ class WebDavConfig {
   final String password;
   final bool wifiOnly;
   final bool uploadAudio;
-  final bool uploadMetadata;
+  final bool uploadJson;
+  final bool uploadRavenSelections;
   final bool packageAsChehakZip;
   final int maxRetries;
   final int retryDelaySeconds;
@@ -16,18 +19,21 @@ class WebDavConfig {
   const WebDavConfig({
     this.enabled = false,
     this.serverUrl = '',
-    this.remoteFolder = '/Chehak/incoming',
+    this.remoteFolder = defaultRemoteFolder,
     this.username = '',
     this.password = '',
     this.wifiOnly = false,
     this.uploadAudio = true,
-    this.uploadMetadata = true,
+    this.uploadJson = true,
+    this.uploadRavenSelections = true,
     this.packageAsChehakZip = true,
     this.maxRetries = 3,
     this.retryDelaySeconds = 10,
     this.lastSuccessAt,
     this.lastSuccessMessage,
   });
+
+  bool get uploadMetadata => uploadJson || uploadRavenSelections;
 
   bool get isConfigured =>
       serverUrl.trim().isNotEmpty &&
@@ -41,7 +47,8 @@ class WebDavConfig {
     String? password,
     bool? wifiOnly,
     bool? uploadAudio,
-    bool? uploadMetadata,
+    bool? uploadJson,
+    bool? uploadRavenSelections,
     bool? packageAsChehakZip,
     int? maxRetries,
     int? retryDelaySeconds,
@@ -56,7 +63,9 @@ class WebDavConfig {
       password: password ?? this.password,
       wifiOnly: wifiOnly ?? this.wifiOnly,
       uploadAudio: uploadAudio ?? this.uploadAudio,
-      uploadMetadata: uploadMetadata ?? this.uploadMetadata,
+      uploadJson: uploadJson ?? this.uploadJson,
+      uploadRavenSelections:
+          uploadRavenSelections ?? this.uploadRavenSelections,
       packageAsChehakZip: packageAsChehakZip ?? this.packageAsChehakZip,
       maxRetries: maxRetries ?? this.maxRetries,
       retryDelaySeconds: retryDelaySeconds ?? this.retryDelaySeconds,

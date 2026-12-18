@@ -80,6 +80,11 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Status: '), findsNothing);
       expect(find.text('RECOGNITION & SYNC'), findsNothing);
+      expect(find.text('Light • Metric'), findsNothing);
+      expect(find.text('25% • Adaptive'), findsNothing);
+      expect(find.text('WAV • Full + Clips'), findsNothing);
+      expect(find.text('Offline'), findsOneWidget);
+      expect(find.text('Healthy'), findsOneWidget);
 
       const sectionTitles = [
         'GENERAL',
@@ -335,6 +340,10 @@ void main() {
       expect(find.text('On-Device Model'), findsNothing);
       expect(find.text('Verify Model'), findsNothing);
       expect(find.textContaining('Window Duration:'), findsOneWidget);
+      expect(find.text('1.0s (Fast)'), findsOneWidget);
+      expect(find.text('6.0s (Steady)'), findsOneWidget);
+      expect(find.text('-2.0 (Stricter)'), findsOneWidget);
+      expect(find.text('+2.0 (Fainter calls)'), findsOneWidget);
       expect(find.textContaining('File Analysis Overlap:'), findsNothing);
       expect(find.text('Species Geo-Filter (Location & Season)'), findsNothing);
       expect(find.textContaining('Geo-Filter Weight:'), findsNothing);
@@ -353,12 +362,16 @@ void main() {
       );
       expect(find.text('Adaptive location filter'), findsOneWidget);
 
-      // Click through opens a compact Dialog (not covering entire screen).
+      // Click through opens a compact Dialog with Off at the top.
       await tester.ensureVisible(find.text('Adaptive location filter'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Adaptive location filter'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Off')).dy,
+        lessThan(tester.getTopLeft(find.text('Adaptive location filter').last).dy),
+      );
       await tester.tap(find.text('Off'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
@@ -379,7 +392,8 @@ void main() {
       expect(find.text('Location weighting'), findsOneWidget);
       expect(find.text('Location Weight: 70%'), findsOneWidget);
 
-      // Verify Exclusions is a click-through picker with Non-animal sounds explanation.
+      // Verify Sound Categories to Detect (positive framing: Birds ON, others OFF).
+      expect(find.text('Exclusions'), findsNothing);
       expect(find.text('Exclude Non-Avian Classes'), findsNothing);
       expect(
         find.widgetWithText(TextField, 'Exclude species (common/scientific)'),
@@ -387,15 +401,13 @@ void main() {
       );
       expect(find.text('Add'), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('Exclusions'),
+        find.text('Sound Categories to Detect'),
         150,
         scrollable: find.byType(Scrollable).first,
       );
-      const defaultExcludedSummary =
-          'Mammals, Amphibians, Insects, Non-animal sounds';
-      await tester.ensureVisible(find.text(defaultExcludedSummary));
+      await tester.ensureVisible(find.text('Birds'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(defaultExcludedSummary));
+      await tester.tap(find.text('Birds'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsOneWidget);
 
@@ -406,7 +418,7 @@ void main() {
         'Insects',
         'Non-animal sounds',
       ]) {
-        expect(find.text(label), findsOneWidget);
+        expect(find.text(label), findsWidgets);
       }
       expect(
         find.text(
@@ -421,7 +433,7 @@ void main() {
               find.widgetWithText(SwitchListTile, 'Birds'),
             )
             .value,
-        isFalse,
+        isTrue,
       );
       expect(
         tester
@@ -429,7 +441,7 @@ void main() {
               find.widgetWithText(SwitchListTile, 'Mammals'),
             )
             .value,
-        isTrue,
+        isFalse,
       );
 
       await tester.tap(find.text('Mammals'));
@@ -440,15 +452,12 @@ void main() {
               find.widgetWithText(SwitchListTile, 'Mammals'),
             )
             .value,
-        isFalse,
+        isTrue,
       );
       await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
-      expect(
-        find.text('Amphibians, Insects, Non-animal sounds'),
-        findsOneWidget,
-      );
+      expect(find.text('Birds, Mammals'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('DETECTION'),
@@ -460,7 +469,7 @@ void main() {
       await tester.tap(find.text('DETECTION'));
       await tester.pumpAndSettle();
 
-      // Expand WEBDAV SERVER CONFIG and verify renamed toggles.
+      // Expand WEBDAV SERVER CONFIG: collapsed fields when disabled, then enable & check HTTP warning.
       await tester.scrollUntilVisible(
         find.text('WEBDAV SERVER CONFIG'),
         200,
@@ -470,25 +479,50 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('WEBDAV SERVER CONFIG'));
       await tester.pumpAndSettle();
+      // Auto-collapsed DETECTION when WEBDAV opened.
+      expect(find.text('Sound Categories to Detect'), findsNothing);
       expect(find.text('Enable WebDav Uploads'), findsOneWidget);
-      expect(find.text('Package Exports as Zip Files'), findsOneWidget);
-      expect(
-        find.text('Includes JSON + Raven selections + audio'),
-        findsNothing,
+      expect(find.text('Server URL'), findsNothing);
+      await tester.tap(find.text('Enable WebDav Uploads'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server URL'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Server URL'),
+        'http://dav.example.com',
       );
+      await tester.pumpAndSettle();
       expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Tooltip &&
-              (w.message ?? '').contains('Includes JSON + Raven selections'),
-        ),
+        find.textContaining('Plain http:// sends credentials unencrypted'),
         findsOneWidget,
       );
-      expect(find.text('Include Audio in Exports'), findsOneWidget);
+      expect(find.text('Upload Config'), findsOneWidget);
+      expect(find.text('Package as zip'), findsNothing);
+      await tester.ensureVisible(find.text('ZIP • Audio, JSON, Raven • 3x / 10s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ZIP • Audio, JSON, Raven • 3x / 10s'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.text('Package as zip'), findsOneWidget);
+      expect(find.text('Include'), findsOneWidget);
+      expect(find.widgetWithText(FilterChip, 'Audio'), findsOneWidget);
+      expect(find.widgetWithText(FilterChip, 'JSON'), findsOneWidget);
+      expect(find.widgetWithText(FilterChip, 'Raven Selections'), findsOneWidget);
+      expect(find.text('Upload on Wi-Fi only'), findsOneWidget);
+      expect(find.text('Max Retries: 3'), findsOneWidget);
+      expect(find.text('Delay Between Retries: 10s'), findsOneWidget);
+      expect(find.byType(Slider), findsNWidgets(2));
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Test Connection'), findsOneWidget);
+      expect(find.text('Sync Uploads'), findsOneWidget);
+      expect(find.text('Save WebDAV'), findsNothing);
+      await tester.ensureVisible(find.text('WEBDAV SERVER CONFIG'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('WEBDAV SERVER CONFIG'));
       await tester.pumpAndSettle();
 
-      // Expand STORAGE & DATA RETENTION and verify Upload Queue Size is removed.
+      // Expand STORAGE & DATA RETENTION: Data Retention Period appears only for Auto-Prune.
       await tester.scrollUntilVisible(
         find.text('STORAGE & DATA RETENTION'),
         200,
@@ -500,6 +534,26 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Available Device Storage'), findsOneWidget);
       expect(find.text('Upload Queue Size'), findsNothing);
+      expect(find.text('Data Retention Period'), findsNothing);
+      await tester.ensureVisible(find.text('Keep All Sessions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep All Sessions'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      await tester.tap(find.text('Delete Sessions After Upload'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete Sessions After Upload'), findsOneWidget);
+      expect(find.text('Data Retention Period'), findsNothing);
+
+      await tester.tap(find.text('Delete Sessions After Upload'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Auto-Prune Sessions Past Retention'));
+      await tester.pumpAndSettle();
+      expect(find.text('Data Retention Period'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Local Deletion Policy')).dy,
+        lessThan(tester.getTopLeft(find.text('Data Retention Period')).dy),
+      );
       await tester.ensureVisible(find.text('90 days'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('90 days'));
@@ -508,12 +562,6 @@ void main() {
       await tester.tap(find.text('30 days'));
       await tester.pumpAndSettle();
       expect(find.text('30 days'), findsOneWidget);
-      await tester.tap(find.text('Keep All Local Audio & Records'));
-      await tester.pumpAndSettle();
-      expect(find.byType(Dialog), findsOneWidget);
-      await tester.tap(find.text('Delete Local Audio After WebDAV Upload'));
-      await tester.pumpAndSettle();
-      expect(find.text('Delete Local Audio After WebDAV Upload'), findsOneWidget);
       await tester.ensureVisible(find.text('STORAGE & DATA RETENTION'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('STORAGE & DATA RETENTION'));

@@ -78,6 +78,8 @@ class SettingsStorage {
   static const _kDavWifiOnly = 'dav_wifi_only';
   static const _kDavUploadAudio = 'dav_upload_audio';
   static const _kDavUploadMeta = 'dav_upload_meta';
+  static const _kDavUploadJson = 'dav_upload_json';
+  static const _kDavUploadRaven = 'dav_upload_raven';
   static const _kDavZipBundle = 'dav_zip_bundle';
   static const _kDavMaxRetries = 'dav_max_retries';
   static const _kDavRetryDelay = 'dav_retry_delay_sec';
@@ -367,12 +369,16 @@ class SettingsStorage {
     return WebDavConfig(
       enabled: prefs.getBool(_kDavEnabled) ?? false,
       serverUrl: prefs.getString(_kDavUrl) ?? '',
-      remoteFolder: prefs.getString(_kDavFolder) ?? '/Chehak/incoming',
+      remoteFolder:
+          prefs.getString(_kDavFolder) ?? WebDavConfig.defaultRemoteFolder,
       username: prefs.getString(_kDavUser) ?? '',
       password: prefs.getString(_kDavPass) ?? '',
       wifiOnly: prefs.getBool(_kDavWifiOnly) ?? false,
       uploadAudio: prefs.getBool(_kDavUploadAudio) ?? true,
-      uploadMetadata: prefs.getBool(_kDavUploadMeta) ?? true,
+      uploadJson:
+          prefs.getBool(_kDavUploadJson) ?? prefs.getBool(_kDavUploadMeta) ?? true,
+      uploadRavenSelections:
+          prefs.getBool(_kDavUploadRaven) ?? prefs.getBool(_kDavUploadMeta) ?? true,
       packageAsChehakZip: prefs.getBool(_kDavZipBundle) ?? true,
       maxRetries: prefs.getInt(_kDavMaxRetries) ?? 3,
       retryDelaySeconds: prefs.getInt(_kDavRetryDelay) ?? 10,
@@ -392,6 +398,8 @@ class SettingsStorage {
     await prefs.setString(_kDavPass, c.password);
     await prefs.setBool(_kDavWifiOnly, c.wifiOnly);
     await prefs.setBool(_kDavUploadAudio, c.uploadAudio);
+    await prefs.setBool(_kDavUploadJson, c.uploadJson);
+    await prefs.setBool(_kDavUploadRaven, c.uploadRavenSelections);
     await prefs.setBool(_kDavUploadMeta, c.uploadMetadata);
     await prefs.setBool(_kDavZipBundle, c.packageAsChehakZip);
     await prefs.setInt(_kDavMaxRetries, c.maxRetries);
