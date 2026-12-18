@@ -114,9 +114,9 @@ class AppSettings {
   const AppSettings({
     this.selectedModelId = 'birdnet_v2_4_global_6k_fp16',
     this.windowDurationSeconds = 3.0,
-    this.confidenceThreshold = 0.25,
+    this.confidenceThreshold = 0.55,
     this.sensitivity = 0.0,
-    this.inferenceRateHz = 1.0,
+    this.inferenceRateHz = 0.5,
     this.locationFilterMode = LocationFilterMode.adaptive,
     this.geoWeight = 0.70,
     this.excludedCategories = defaultExcludedCategories,
@@ -127,7 +127,7 @@ class AppSettings {
     this.preferredInputDeviceLabel = 'Default Microphone',
     this.recordingMode = RecordingModeOption.fullAndClips,
     this.recordingFormat = RecordingFormatOption.wav,
-    this.clipDurationSeconds = 3,
+    this.clipDurationSeconds = 5,
     this.preDetectionBufferSeconds = 1,
     this.postDetectionBufferSeconds = 1,
     this.showSpectrogram = true,
@@ -152,6 +152,8 @@ class AppSettings {
     this.lastIdentificationAt,
     this.lastIdentifiedSpecies,
   });
+
+  int get clipContextSeconds => preDetectionBufferSeconds.clamp(0, 5);
 
   bool get geoFilterEnabled => locationFilterMode != LocationFilterMode.off;
 

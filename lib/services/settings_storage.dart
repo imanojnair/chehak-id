@@ -162,10 +162,10 @@ class SettingsStorage {
           prefs.getString(_kModelId) ?? 'birdnet_v2_4_global_6k_fp16',
       windowDurationSeconds:
           (prefs.getDouble(_kWindowDuration) ?? 3.0).clamp(1.0, 6.0),
-      confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.25,
+      confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.55,
       sensitivity: (prefs.getDouble(_kSensitivityBias) ?? 0.0).clamp(-2.0, 2.0),
       inferenceRateHz:
-          (prefs.getDouble(_kInferenceRate) ?? 1.0).clamp(0.5, 4.0),
+          (prefs.getDouble(_kInferenceRate) ?? 0.5).clamp(0.5, 4.0),
       locationFilterMode: locationFilterMode,
       geoWeight: prefs.getDouble(_kGeoWeight) ?? 0.70,
       excludedCategories: excludedCategories,

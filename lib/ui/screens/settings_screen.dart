@@ -811,6 +811,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         'Window Duration: ${settings.windowDurationSeconds.toStringAsFixed(1)}s',
                     tooltip:
                         'How many seconds of audio BirdNET analyzes at once. Shorter windows react faster and give finer time resolution; longer windows average more context per pass for steadier scores at the cost of slower reaction time.',
+                    isDefault: settings.windowDurationSeconds == 3.0,
+                    onReset: () => notifier.updateSettings(
+                      (s) => s.copyWith(windowDurationSeconds: 3.0),
+                    ),
                   ),
                   Slider(
                     min: 1.0,
@@ -832,6 +836,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         'Confidence Threshold: ${(settings.confidenceThreshold * 100).round()}%',
                     tooltip:
                         'Detections below this score are hidden. Lower values surface more uncertain detections; higher values reduce false positives but may miss faint or distant calls.',
+                    isDefault:
+                        (settings.confidenceThreshold - 0.55).abs() < 0.001,
+                    onReset: () => notifier.updateSettings(
+                      (s) => s.copyWith(confidenceThreshold: 0.55),
+                    ),
                   ),
                   Slider(
                     min: 0.10,
@@ -853,6 +862,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         'Sensitivity: ${settings.sensitivity >= 0 ? '+' : ''}${settings.sensitivity.toStringAsFixed(2)}',
                     tooltip:
                         'X-axis offset applied to raw model probabilities before filtering. The app converts probabilities back to logit space, adds the sensitivity bias, then converts them back. Higher values catch fainter calls but can increase false positives.',
+                    isDefault: settings.sensitivity == 0.0,
+                    onReset: () => notifier.updateSettings(
+                      (s) => s.copyWith(sensitivity: 0.0),
+                    ),
                   ),
                   Slider(
                     min: -2.0,
@@ -874,6 +887,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         'Inference Rate: ${settings.inferenceRateHz.toStringAsFixed(1)}/s',
                     tooltip:
                         'How often BirdNET runs inference per second. Higher rates catch brief calls but use more battery and CPU. Lower rates are gentler on device but may miss short vocalizations.',
+                    isDefault: settings.inferenceRateHz == 0.5,
+                    onReset: () => notifier.updateSettings(
+                      (s) => s.copyWith(inferenceRateHz: 0.5),
+                    ),
                   ),
                   Slider(
                     min: 0.5,
@@ -897,6 +914,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         '"Location filter" hides species above the threshold. '
                         '"Adaptive location filter" asks for more confidence the less common a species is here — abundant species are never filtered, uncommon ones need a score. '
                         '"Location weighting" multiplies detection scores by the location prior.',
+                    isDefault:
+                        settings.locationFilterMode ==
+                            LocationFilterMode.adaptive &&
+                        settings.geoWeight == 0.70,
+                    onReset: () => notifier.updateSettings(
+                      (s) => s.copyWith(
+                        locationFilterMode: LocationFilterMode.adaptive,
+                        geoWeight: 0.70,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   _GlassSelectField<LocationFilterMode>(
@@ -940,6 +967,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     label: 'Sound Categories to Detect',
                     tooltip:
                         'Choose which sound categories BirdNET reports in detections.',
+                    isDefault:
+                        settings.excludedCategories.length ==
+                            defaultExcludedCategories.length &&
+                        settings.excludedCategories.containsAll(
+                          defaultExcludedCategories,
+                        ),
+                    onReset: () => notifier.updateSettings(
+                      (s) => s.copyWith(
+                        excludedCategories: defaultExcludedCategories,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   _GlassSelectButton(
@@ -1076,81 +1114,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       (s) => s.copyWith(recordingMode: v),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: settings.clipDurationSeconds,
-                          decoration: const InputDecoration(
-                            labelText: 'Clip Length',
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                  if (settings.saveAudioClips) ...[
+                    const SizedBox(height: 12),
+                    _SettingTooltipHeader(
+                      label: 'Clip Context: ±${settings.clipContextSeconds}s',
+                      tooltip:
+                          'Seconds of audio before and after each detection.',
+                    ),
+                    Slider(
+                      min: 0,
+                      max: 5,
+                      divisions: 5,
+                      value: settings.clipContextSeconds.toDouble(),
+                      onChanged: (v) {
+                        final sec = v.round();
+                        notifier.updateSettings(
+                          (s) => s.copyWith(
+                            preDetectionBufferSeconds: sec,
+                            postDetectionBufferSeconds: sec,
+                            clipDurationSeconds:
+                                (s.windowDurationSeconds.round() + sec * 2)
+                                    .clamp(3, 16),
                           ),
-                          items: const [
-                            DropdownMenuItem(value: 3, child: Text('3 sec')),
-                            DropdownMenuItem(value: 5, child: Text('5 sec')),
-                            DropdownMenuItem(value: 10, child: Text('10 sec')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) {
-                              notifier.updateSettings(
-                                (s) => s.copyWith(clipDurationSeconds: v),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: settings.preDetectionBufferSeconds,
-                          decoration: const InputDecoration(
-                            labelText: 'Pre-Buffer',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: 0, child: Text('0s')),
-                            DropdownMenuItem(value: 1, child: Text('1s')),
-                            DropdownMenuItem(value: 2, child: Text('2s')),
-                            DropdownMenuItem(value: 3, child: Text('3s')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) {
-                              notifier.updateSettings(
-                                (s) => s.copyWith(preDetectionBufferSeconds: v),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: settings.postDetectionBufferSeconds,
-                          decoration: const InputDecoration(
-                            labelText: 'Post-Buffer',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: 0, child: Text('0s')),
-                            DropdownMenuItem(value: 1, child: Text('1s')),
-                            DropdownMenuItem(value: 2, child: Text('2s')),
-                            DropdownMenuItem(value: 3, child: Text('3s')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) {
-                              notifier.updateSettings(
-                                (s) => s.copyWith(postDetectionBufferSeconds: v),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
+                        );
+                      },
+                    ),
+                    _SliderScaleRow(
+                      leftLabel: '±0s',
+                      rightLabel: '±5s',
+                      tokens: tokens,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1961,14 +1955,19 @@ class _TooltipSwitchTile extends StatelessWidget {
 class _SettingTooltipHeader extends StatelessWidget {
   final String label;
   final String tooltip;
+  final bool isDefault;
+  final VoidCallback? onReset;
 
   const _SettingTooltipHeader({
     required this.label,
     required this.tooltip,
+    this.isDefault = true,
+    this.onReset,
   });
 
   @override
   Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -1978,6 +1977,24 @@ class _SettingTooltipHeader extends StatelessWidget {
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
+        if (onReset != null)
+          Tooltip(
+            message: 'Reset to default',
+            child: InkWell(
+              onTap: isDefault ? null : onReset,
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Icon(
+                  Icons.restart_alt_rounded,
+                  size: 18,
+                  color: isDefault
+                      ? tokens.mutedSoft.withValues(alpha: 0.35)
+                      : tokens.accent,
+                ),
+              ),
+            ),
+          ),
         _InfoTooltipIcon(tooltip: tooltip),
       ],
     );

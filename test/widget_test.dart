@@ -80,6 +80,11 @@ void main() {
       expect(defaults.appLanguage.locale, isNull);
       expect(defaults.recordingFormat, RecordingFormatOption.wav);
       expect(defaults.locationFilterMode, LocationFilterMode.adaptive);
+      expect(defaults.windowDurationSeconds, 3.0);
+      expect(defaults.confidenceThreshold, 0.55);
+      expect(defaults.sensitivity, 0.0);
+      expect(defaults.inferenceRateHz, 0.5);
+      expect(defaults.excludedCategories, defaultExcludedCategories);
     });
 
     test('evaluateLocationFilter applies adaptive, off, filter, and weighting modes', () {

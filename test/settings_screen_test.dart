@@ -328,18 +328,41 @@ void main() {
       );
       expect(find.text('Appearance'), findsNothing);
       expect(find.text('Real Time Spectrogram'), findsNothing);
+      expect(find.text('Clip Length'), findsNothing);
+      expect(find.text('Pre-Buffer'), findsNothing);
+      expect(find.text('Post-Buffer'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Clip Context: ±1s'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Clip Context: ±1s'), findsOneWidget);
+      expect(find.text('±0s'), findsOneWidget);
+      expect(find.text('±5s'), findsOneWidget);
+      await tester.ensureVisible(find.text('Detection Audio Clips Only'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Detection Audio Clips Only'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Detections Metadata Only (No Audio Saved)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clip Context: ±1s'), findsNothing);
+      await tester.ensureVisible(find.text('AUDIO & RECORDING'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('AUDIO & RECORDING'));
       await tester.pumpAndSettle();
 
-      // Expand DETECTION and verify model dropdown and verify button are gone,
-      // and geo-filter toggle + weight are combined into one slider.
+      // Expand DETECTION and verify defaults, scale labels, and reset icons.
       await tester.ensureVisible(find.text('DETECTION'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('DETECTION'));
       await tester.pumpAndSettle();
       expect(find.text('On-Device Model'), findsNothing);
       expect(find.text('Verify Model'), findsNothing);
-      expect(find.textContaining('Window Duration:'), findsOneWidget);
+      expect(find.text('Window Duration: 3.0s'), findsOneWidget);
+      expect(find.text('Confidence Threshold: 55%'), findsOneWidget);
+      expect(find.text('Sensitivity: +0.00'), findsOneWidget);
+      expect(find.text('Inference Rate: 0.5/s'), findsOneWidget);
+      expect(find.byTooltip('Reset to default'), findsNWidgets(6));
       expect(find.text('1.0s (Fast)'), findsOneWidget);
       expect(find.text('6.0s (Steady)'), findsOneWidget);
       expect(find.text('-2.0 (Stricter)'), findsOneWidget);
@@ -377,7 +400,19 @@ void main() {
       expect(find.byType(Dialog), findsNothing);
       expect(find.text('Off'), findsOneWidget);
 
-      await tester.tap(find.text('Off'));
+      // Reset Location & Species Filter back to Adaptive using its reset icon.
+      await tester.scrollUntilVisible(
+        find.text('Location & Species Filter'),
+        -150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byTooltip('Reset to default').at(4));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Reset to default').at(4));
+      await tester.pumpAndSettle();
+      expect(find.text('Adaptive location filter'), findsOneWidget);
+
+      await tester.tap(find.text('Adaptive location filter'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsOneWidget);
       await tester.tap(find.text('Location filter'));
