@@ -161,7 +161,7 @@ class MainActivity : FlutterActivity() {
         val mime = format.getString(MediaFormat.KEY_MIME)!!
         var sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
             format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        } else 48000
+        } else 32000
         var channelCount = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
             format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         } else 1

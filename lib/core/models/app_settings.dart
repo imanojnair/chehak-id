@@ -112,9 +112,9 @@ class AppSettings {
   final String? lastIdentifiedSpecies;
 
   const AppSettings({
-    this.selectedModelId = 'birdnet_v2_4_global_6k_fp16',
+    this.selectedModelId = 'birdnet_v3_0_1_global_12k_pruned_fp16',
     this.windowDurationSeconds = 3.0,
-    this.confidenceThreshold = 0.55,
+    this.confidenceThreshold = 0.25,
     this.sensitivity = 0.0,
     this.inferenceRateHz = 0.5,
     this.locationFilterMode = LocationFilterMode.adaptive,

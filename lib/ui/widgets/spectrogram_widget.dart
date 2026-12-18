@@ -62,10 +62,10 @@ class ScrollingSpectrogram extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _FreqLabel('20 kHz', tokens),
-                _FreqLabel('15 kHz', tokens),
-                _FreqLabel('10 kHz', tokens),
-                _FreqLabel('5 kHz', tokens),
+                _FreqLabel('16 kHz', tokens),
+                _FreqLabel('12 kHz', tokens),
+                _FreqLabel('8 kHz', tokens),
+                _FreqLabel('4 kHz', tokens),
                 _FreqLabel('0 kHz', tokens),
               ],
             ),
@@ -103,7 +103,7 @@ class ScrollingSpectrogram extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '0–20 kHz Spectrogram',
+                    '0–16 kHz Spectrogram',
                     style: TextStyle(
                       color: tokens.mutedSoft,
                       fontSize: 12,
@@ -146,6 +146,22 @@ class _FreqLabel extends StatelessWidget {
 }
 
 class _SpectrogramPainter extends CustomPainter {
+  static const int _colorBuckets = 32;
+  static final List<Paint> _lightPaints = List<Paint>.generate(
+    _colorBuckets,
+    (i) => Paint()
+      ..style = PaintingStyle.fill
+      ..color = _lightHeatColor(0.05 + (i / (_colorBuckets - 1)) * 0.95),
+    growable: false,
+  );
+  static final List<Paint> _darkPaints = List<Paint>.generate(
+    _colorBuckets,
+    (i) => Paint()
+      ..style = PaintingStyle.fill
+      ..color = _darkHeatColor(0.05 + (i / (_colorBuckets - 1)) * 0.95),
+    growable: false,
+  );
+
   final List<Float32List> columns;
   final bool isDark;
   final Color gridColor;
@@ -161,7 +177,7 @@ class _SpectrogramPainter extends CustomPainter {
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1;
-    // Grid lines at 5, 10, and 15 kHz
+    // Grid lines at 4, 8, and 12 kHz
     for (var i = 1; i <= 3; i++) {
       final y = size.height * (i / 4.0);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
@@ -172,7 +188,7 @@ class _SpectrogramPainter extends CustomPainter {
     const maxCols = 240;
     final colWidth = size.width / maxCols;
     final startCol = maxCols - columns.length;
-    final cellPaint = Paint()..style = PaintingStyle.fill;
+    final bucketPaths = List<Path?>.filled(_colorBuckets, null);
 
     for (var c = 0; c < columns.length; c++) {
       final col = columns[c];
@@ -185,12 +201,22 @@ class _SpectrogramPainter extends CustomPainter {
             ? (col[b] > col[b + 1] ? col[b] : col[b + 1])
             : col[b];
         if (v <= 0.05) continue;
-        cellPaint.color = isDark ? _darkHeatColor(v) : _lightHeatColor(v);
+        final bucket = (((v - 0.05) / 0.95) * (_colorBuckets - 1))
+            .round()
+            .clamp(0, _colorBuckets - 1);
+        final path = bucketPaths[bucket] ??= Path();
         final top = size.height - ((b + 2) * binHeight);
-        canvas.drawRect(
+        path.addRect(
           Rect.fromLTWH(x, top, colWidth + 0.6, binHeight * 2.1),
-          cellPaint,
         );
+      }
+    }
+
+    final paints = isDark ? _darkPaints : _lightPaints;
+    for (var i = 0; i < _colorBuckets; i++) {
+      final path = bucketPaths[i];
+      if (path != null) {
+        canvas.drawPath(path, paints[i]);
       }
     }
   }
@@ -254,5 +280,8 @@ class _SpectrogramPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SpectrogramPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _SpectrogramPainter oldDelegate) =>
+      !identical(oldDelegate.columns, columns) ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.gridColor != gridColor;
 }

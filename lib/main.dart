@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,9 +26,12 @@ Future<void> main() async {
     ),
   );
 
+  runApp(const ProviderScope(child: ChehakApp()));
+  unawaited(_initBackgroundServices());
+}
+
+Future<void> _initBackgroundServices() async {
   await NotificationService.instance.initialize();
   await SchedulerService.initialize();
   await SchedulerService.applyBackgroundSyncSchedule();
-
-  runApp(const ProviderScope(child: ChehakApp()));
 }

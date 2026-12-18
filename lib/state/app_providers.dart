@@ -43,6 +43,8 @@ final birdNetServiceProvider = Provider<BirdNetService>((ref) {
 });
 
 final birdNetInitProvider = FutureProvider<void>((ref) async {
+  // Let the initial Flutter frame paint before loading TFLite assets and DB.
+  await Future<void>.delayed(const Duration(milliseconds: 150));
   final service = ref.watch(birdNetServiceProvider);
   await service.initializeWorker();
   await DatabaseService.instance.recoverInterruptedSessions();
@@ -356,7 +358,10 @@ class LiveController extends Notifier<LiveListeningState> {
 
   final SpectrogramProcessor _spectrogram = SpectrogramProcessor();
   // Hold up to 10s in ring buffer so pre/post buffers & custom clip durations work cleanly.
+  static const int _captureSampleRate = 48000;
   static const int _ringCapacity = BirdNetService.sampleRate * 10;
+  DateTime? _lastUiSpectrogramEmit;
+  int _startupDiscardSamples = 0;
   final Float32List _ringBuffer = Float32List(_ringCapacity);
   int _ringWriteIndex = 0;
   int _samplesFilled = 0;
@@ -410,9 +415,20 @@ class LiveController extends Notifier<LiveListeningState> {
   }) async {
     if (state.isListening || state.isStarting) return;
 
+    _spectrogram.clear();
+    _lastUiSpectrogramEmit = null;
+    _startupDiscardSamples = (BirdNetService.sampleRate * 0.15).round();
+    _ringWriteIndex = 0;
+    _samplesFilled = 0;
+
     state = state.copyWith(
       isStarting: true,
       inferenceStatus: 'Initialising BirdNET model...',
+      spectrogramColumns: const [],
+      detections: const [],
+      latestWindowPredictions: const [],
+      levelDb: -60.0,
+      elapsed: Duration.zero,
       clearCompletedSession: true,
     );
 
@@ -518,7 +534,7 @@ class LiveController extends Notifier<LiveListeningState> {
       _recorder = AudioRecorder();
       final recordConfig = RecordConfig(
         encoder: AudioEncoder.pcm16bits,
-        sampleRate: BirdNetService.sampleRate,
+        sampleRate: _captureSampleRate,
         numChannels: 1,
         device: settings.preferredInputDeviceId != null
             ? InputDevice(
@@ -533,15 +549,15 @@ class LiveController extends Notifier<LiveListeningState> {
       );
 
       final stream = await _recorder!.startStream(recordConfig);
-      await _startForegroundIndicator('Chehak ID Live', 'Listening at 48 kHz');
+      await _startForegroundIndicator('Chehak ID Live', 'Listening at 32 kHz');
 
       state = LiveListeningState(
         isListening: true,
         isStarting: false,
         isPaused: false,
         activeSessionId: sessionId,
-        inferenceStatus: 'Mic active • BirdNET running',
-        statusMessage: 'Listening at 48 kHz mono...',
+        inferenceStatus: 'Mic active • BirdNET+ V3.0.1 running',
+        statusMessage: 'Listening at 32 kHz mono...',
       );
 
       _audioSub = stream.listen(
@@ -556,6 +572,14 @@ class LiveController extends Notifier<LiveListeningState> {
               id: 5003,
               title: 'Live ID Microphone Error',
               body: err.toString(),
+            );
+          }
+        },
+        onDone: () {
+          if (state.isListening && !state.isPaused) {
+            state = state.copyWith(
+              statusMessage: 'Microphone stream stopped unexpectedly',
+              inferenceStatus: 'Stream ended',
             );
           }
         },
@@ -600,14 +624,52 @@ class LiveController extends Notifier<LiveListeningState> {
 
   void _onAudioChunk(Uint8List pcmBytes) {
     if (!state.isListening || state.isPaused || _sessionId == null) return;
-    _sessionPcm?.add(pcmBytes);
 
-    final floats = WavUtils.pcm16BytesToFloat32(pcmBytes);
+    final rawFloats = WavUtils.pcm16BytesToFloat32(pcmBytes);
+    if (rawFloats.isEmpty) return;
+    final floats = _captureSampleRate == BirdNetService.sampleRate
+        ? rawFloats
+        : WavUtils.resampleLinear(
+            rawFloats,
+            _captureSampleRate,
+            BirdNetService.sampleRate,
+          );
     if (floats.isEmpty) return;
 
+    // Discard initial ~150 ms mic power-on transient / DC pop.
+    var startOffset = 0;
+    if (_startupDiscardSamples > 0) {
+      if (floats.length <= _startupDiscardSamples) {
+        _startupDiscardSamples -= floats.length;
+        return;
+      }
+      startOffset = _startupDiscardSamples;
+      _startupDiscardSamples = 0;
+    }
+
+    final activeFloats = startOffset == 0
+        ? floats
+        : Float32List.sublistView(floats, startOffset);
+    if (activeFloats.isEmpty) return;
+
+    // Remove per-chunk DC offset so hardware bias never paints fake low-freq bars.
+    double mean = 0.0;
+    for (var i = 0; i < activeFloats.length; i++) {
+      mean += activeFloats[i];
+    }
+    mean /= activeFloats.length;
+    final cleanFloats = Float32List(activeFloats.length);
+    for (var i = 0; i < activeFloats.length; i++) {
+      cleanFloats[i] = activeFloats[i] - mean;
+    }
+
+    if (_sessionPcm != null) {
+      _sessionPcm!.add(WavUtils.float32ToPcm16Bytes(cleanFloats));
+    }
+
     double sumSq = 0.0;
-    for (var i = 0; i < floats.length; i++) {
-      final s = floats[i];
+    for (var i = 0; i < cleanFloats.length; i++) {
+      final s = cleanFloats[i];
       sumSq += s * s;
       _ringBuffer[_ringWriteIndex] = s;
       _ringWriteIndex = (_ringWriteIndex + 1) % _ringCapacity;
@@ -616,16 +678,21 @@ class LiveController extends Notifier<LiveListeningState> {
       }
     }
 
-    final rms = math.sqrt(sumSq / floats.length);
+    final rms = math.sqrt(sumSq / cleanFloats.length);
     final db = (20.0 * math.log(math.max(rms, 1e-4)) / math.ln10)
         .clamp(-80.0, 0.0);
 
-    _spectrogram.addSamples(floats);
+    _spectrogram.addSamples(cleanFloats);
 
-    state = state.copyWith(
-      levelDb: db,
-      spectrogramColumns: _spectrogram.columns,
-    );
+    final now = DateTime.now();
+    if (_lastUiSpectrogramEmit == null ||
+        now.difference(_lastUiSpectrogramEmit!).inMilliseconds >= 50) {
+      _lastUiSpectrogramEmit = now;
+      state = state.copyWith(
+        levelDb: db,
+        spectrogramColumns: _spectrogram.columns,
+      );
+    }
   }
 
   Future<void> _runWindowInference() async {
@@ -1335,7 +1402,7 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
 
     try {
       await ref.read(birdNetInitProvider.future);
-      final decoded = await _decoder.decodeTo48kMono(filePath);
+      final decoded = await _decoder.decodeTo32kMono(filePath);
       final settings =
           ref.read(appSettingsProvider).value ?? const AppSettings();
       final geoScores = ref.read(geoScoresProvider).value;

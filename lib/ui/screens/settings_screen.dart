@@ -837,9 +837,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     tooltip:
                         'Detections below this score are hidden. Lower values surface more uncertain detections; higher values reduce false positives but may miss faint or distant calls.',
                     isDefault:
-                        (settings.confidenceThreshold - 0.55).abs() < 0.001,
+                        (settings.confidenceThreshold - 0.25).abs() < 0.001,
                     onReset: () => notifier.updateSettings(
-                      (s) => s.copyWith(confidenceThreshold: 0.55),
+                      (s) => s.copyWith(confidenceThreshold: 0.25),
                     ),
                   ),
                   Slider(
@@ -1073,8 +1073,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _InfoTooltipIcon(
                         tooltip: settings.recordingFormat ==
                                 RecordingFormatOption.flac
-                            ? 'Active format: FLAC 16-bit Lossless • 48,000 Hz Mono. Switch between FLAC compressed lossless and uncompressed WAV PCM.'
-                            : 'Active format: WAV PCM 16-bit • 48,000 Hz Mono. Switch between FLAC compressed lossless and uncompressed WAV PCM.',
+                            ? 'Active format: FLAC 16-bit Lossless • 32,000 Hz Mono. Switch between FLAC compressed lossless and uncompressed WAV PCM.'
+                            : 'Active format: WAV PCM 16-bit • 32,000 Hz Mono. Switch between FLAC compressed lossless and uncompressed WAV PCM.',
                       ),
                       const Spacer(),
                       _SegmentedPillToggle<RecordingFormatOption>(
@@ -1605,7 +1605,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         : 'Unavailable',
                   ),
                   _TelemetryLine('App Version', _appVersion),
-                  _TelemetryLine('BirdNET Model', 'Global 6K V2.4 FP16 (6,522 sp.)'),
+                  _TelemetryLine(
+                    'BirdNET Model',
+                    'Global 12K V3.0.1 Pruned FP16 (11,725 cl.)',
+                  ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     onPressed: () {

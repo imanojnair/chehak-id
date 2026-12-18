@@ -80,9 +80,10 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/models/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite
-    - assets/models/BirdNET_GLOBAL_6K_V2.4_MData_Model_FP16.tflite
-    - assets/models/labels_en.txt
+    - assets/models/BirdNET+_V3.0_Global_12K_FP16_pruned.tflite
+    - assets/models/BirdNET+_V3.0_Global_12K_Labels.csv
+    - assets/models/BirdNET+_Geomodel_V4.0_Global_17K_FP16.tflite
+    - assets/models/BirdNET+_Geomodel_V4.0_Global_17K_Labels.txt
     - assets/images/chehak_logo.png
     - assets/images/chehak_icon.png
 

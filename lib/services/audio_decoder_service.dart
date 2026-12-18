@@ -11,8 +11,8 @@ class AudioDecoderService {
   static const _channel = MethodChannel('com.chehak.chehak_app/audio_decoder');
 
   /// Decodes a local `.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, or `.flac` file
-  /// into 48 kHz mono normalized float32 samples for BirdNET inference.
-  Future<DecodedAudio> decodeTo48kMono(String filePath) async {
+  /// into 32 kHz mono normalized float32 samples for BirdNET+ V3.0.1 inference.
+  Future<DecodedAudio> decodeTo32kMono(String filePath) async {
     final ext = p.extension(filePath).toLowerCase();
     if (ext == '.wav') {
       final bytes = await File(filePath).readAsBytes();

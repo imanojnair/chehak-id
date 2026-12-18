@@ -200,10 +200,10 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
               final msg = initAsync.hasError
                   ? 'BirdNET Model Error: ${initAsync.error}'
                   : initAsync.isLoading
-                      ? 'BirdNET V2.4 loading...'
+                      ? 'BirdNET+ V3.0.1 loading...'
                       : (live.isListening
-                          ? 'BirdNET Global 6K V2.4 • Running'
-                          : 'BirdNET Global 6K V2.4 • Ready');
+                          ? 'BirdNET+ Global 12K V3.0.1 • Running'
+                          : 'BirdNET+ Global 12K V3.0.1 • Ready');
               _showFloatingTooltip(
                 icon: Icons.memory_rounded,
                 color: modelColor,
@@ -336,12 +336,14 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                   ),
                 ),
                 const SizedBox(height: 10),
-                // Edge-to-edge 0-20 kHz spectrogram
+                // Edge-to-edge 0-13.3 kHz spectrogram
                 if (settings.showSpectrogram) ...[
-                  ScrollingSpectrogram(
-                    columns: live.spectrogramColumns,
-                    levelDb: live.levelDb,
-                    isListening: live.isListening,
+                  RepaintBoundary(
+                    child: ScrollingSpectrogram(
+                      columns: live.spectrogramColumns,
+                      levelDb: live.levelDb,
+                      isListening: live.isListening,
+                    ),
                   ),
                   const SizedBox(height: 10),
                 ],
@@ -530,8 +532,8 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                           ? const Color(0xFFDC2626)
                           : tokens.accentSoft,
                       message: live.isListening
-                          ? 'Microphone Active (${live.levelDb.toStringAsFixed(0)} dBFS) • 48 kHz Mono'
-                          : 'Microphone Standby • 48 kHz Mono (${settings.audioSource.name})',
+                          ? 'Microphone Active (${live.levelDb.toStringAsFixed(0)} dBFS) • 32 kHz Mono'
+                          : 'Microphone Standby • 32 kHz Mono (${settings.audioSource.name})',
                     );
                   },
                   child: AnimatedContainer(

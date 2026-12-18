@@ -33,26 +33,50 @@ class ChehakApp extends ConsumerWidget {
   }
 }
 
-class HomeShell extends ConsumerWidget {
+class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
-  static const _screens = <Widget>[
-    LiveScreen(),
-    ScheduledScreen(),
-    HistoryScreen(),
-    SettingsScreen(),
-  ];
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> {
+  final Set<int> _visitedTabs = {0};
+
+  Widget _buildTab(int idx) {
+    switch (idx) {
+      case 0:
+        return const LiveScreen();
+      case 1:
+        return const ScheduledScreen();
+      case 2:
+        return const HistoryScreen();
+      case 3:
+        return const SettingsScreen();
+      default:
+        return const SizedBox.shrink();
+    }
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final index = ref.watch(activeTabProvider);
+    _visitedTabs.add(index);
     void selectTab(int tab) => ref.read(activeTabProvider.notifier).setTab(tab);
 
     return Scaffold(
       extendBody: true,
       body: ChehakGlassBackdrop(
-        child: IndexedStack(index: index, children: _screens),
+        child: IndexedStack(
+          index: index,
+          children: List<Widget>.generate(
+            4,
+            (i) => _visitedTabs.contains(i)
+                ? _buildTab(i)
+                : const SizedBox.shrink(),
+          ),
+        ),
       ),
       bottomNavigationBar: SafeArea(
         top: false,

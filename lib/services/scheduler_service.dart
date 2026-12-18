@@ -158,10 +158,11 @@ class SchedulerService {
     final pcmBuffer = BytesBuilder(copy: false);
     StreamSubscription<Uint8List>? sub;
 
+    const captureSampleRate = 48000;
     try {
       final recConfig = RecordConfig(
         encoder: AudioEncoder.pcm16bits,
-        sampleRate: BirdNetService.sampleRate,
+        sampleRate: captureSampleRate,
         numChannels: 1,
         device: appSettings.preferredInputDeviceId != null
             ? InputDevice(
@@ -213,7 +214,19 @@ class SchedulerService {
         (appSettings.windowDurationSeconds.clamp(1.0, 6.0) *
                 BirdNetService.sampleRate)
             .round();
-    final pcmBytes = pcmBuffer.takeBytes();
+    final rawPcmBytes = pcmBuffer.takeBytes();
+    final rawFloats = WavUtils.pcm16BytesToFloat32(rawPcmBytes);
+    final floatSamples = captureSampleRate == BirdNetService.sampleRate
+        ? rawFloats
+        : WavUtils.resampleLinear(
+            rawFloats,
+            captureSampleRate,
+            BirdNetService.sampleRate,
+          );
+    final pcmBytes = captureSampleRate == BirdNetService.sampleRate
+        ? rawPcmBytes
+        : WavUtils.float32ToPcm16Bytes(floatSamples);
+
     if (pcmBytes.length < segLen * 2) {
       final status =
           isStopRequested() ? CycleStatus.interrupted : CycleStatus.failed;
@@ -243,7 +256,6 @@ class SchedulerService {
       savedAudioPath = recPath;
     }
 
-    final floatSamples = WavUtils.pcm16BytesToFloat32(pcmBytes);
     final detections = <BirdDetection>[];
     final clipSeconds = appSettings.clipDurationSeconds.clamp(3, 10);
     final preSamples =

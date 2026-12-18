@@ -39,13 +39,13 @@ void main() {
       final wavBytes = Uint8List.fromList([...header, ...pcm]);
 
       final decoded = WavUtils.decodeWavBytes(wavBytes);
-      expect(decoded.sampleRate, 48000);
-      expect(decoded.samples.length, 4800);
+      expect(decoded.sampleRate, 32000);
+      expect(decoded.samples.length, 3200);
       expect(decoded.durationSeconds, closeTo(0.1, 0.001));
     });
 
     test('encodes mono 16-bit PCM into valid RFC 9639 FLAC stream', () {
-      const sampleRate = 48000;
+      const sampleRate = 32000;
       const totalSamples = 5000; // 1 full 4096-sample block + 1 trailing 904 block
       final pcm = Uint8List(totalSamples * 2);
       final bd = ByteData.sublistView(pcm);
@@ -81,7 +81,7 @@ void main() {
       expect(defaults.recordingFormat, RecordingFormatOption.wav);
       expect(defaults.locationFilterMode, LocationFilterMode.adaptive);
       expect(defaults.windowDurationSeconds, 3.0);
-      expect(defaults.confidenceThreshold, 0.55);
+      expect(defaults.confidenceThreshold, 0.25);
       expect(defaults.sensitivity, 0.0);
       expect(defaults.inferenceRateHz, 0.5);
       expect(defaults.excludedCategories, defaultExcludedCategories);
@@ -162,11 +162,11 @@ void main() {
   });
 
   group('SpectrogramProcessor', () {
-    test('computes bounded normalized columns from 48kHz audio', () {
+    test('computes bounded normalized columns from 32kHz audio', () {
       final processor = SpectrogramProcessor();
-      final samples = Float32List(4800);
+      final samples = Float32List(3200);
       for (var i = 0; i < samples.length; i++) {
-        samples[i] = math.sin(2 * math.pi * 3000 * i / 48000) * 0.5;
+        samples[i] = math.sin(2 * math.pi * 3000 * i / 32000) * 0.5;
       }
       processor.addSamples(samples);
       expect(processor.columns, isNotEmpty);
@@ -196,6 +196,33 @@ void main() {
         final f = BirdNetService.weekToCosFeature(w);
         expect(f, inInclusiveRange(0.0, 2.0));
       }
+    });
+
+    test('parses BirdNET+ V3.0.1 CSV labels and maps Geomodel V4.0 IDs', () {
+      const csv = 'ix,birdnet_id,scientific_name,common_name,taxon_group,inat_id\n'
+          '0,pasdom,Passer domesticus,"Sparrow, House",Aves,13858\n'
+          '1,hylreg,Hyla regilla,Pacific Treefrog,Amphibia,23805\n'
+          '2,siren1,Siren,Siren,Anthropogenic,\n';
+      final labels = BirdNetService.parseCsvLabels(csv);
+      expect(labels.length, 3);
+      expect(labels[0].birdnetId, 'pasdom');
+      expect(labels[0].commonName, 'Sparrow, House');
+      expect(BirdNetService.classifyLabelCategory(labels[0]), ExclusionCategory.birds);
+      expect(BirdNetService.classifyLabelCategory(labels[1]), ExclusionCategory.amphibians);
+      expect(BirdNetService.classifyLabelCategory(labels[2]), ExclusionCategory.nonAnimal);
+
+      const geoTxt = 'hylreg\tHyla regilla\tPacific Treefrog\npasdom\tPasser domesticus\tHouse Sparrow\n';
+      final geoIds = BirdNetService.parseGeoLabels(geoTxt);
+      final mapping = BirdNetService.buildAcousticToGeoIndex(labels, geoIds);
+      expect(mapping, [1, 0, -1]);
+
+      final mapped = BirdNetService.mapGeoScoresToAcoustic(
+        Float32List.fromList([0.15, 0.85]),
+        mapping,
+      );
+      expect(mapped[0], closeTo(0.85, 1e-6));
+      expect(mapped[1], closeTo(0.15, 1e-6));
+      expect(mapped[2], closeTo(1.0, 1e-6));
     });
 
     test('classifyLabelCategory maps Birds, Mammals, Amphibians, Insects, and Non-animal sounds', () {

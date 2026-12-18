@@ -311,7 +311,7 @@ void main() {
         find.byWidgetPredicate(
           (w) =>
               w is Tooltip &&
-              (w.message ?? '').contains('WAV PCM 16-bit • 48,000 Hz Mono'),
+              (w.message ?? '').contains('WAV PCM 16-bit • 32,000 Hz Mono'),
         ),
         findsOneWidget,
       );
@@ -322,7 +322,7 @@ void main() {
           (w) =>
               w is Tooltip &&
               (w.message ?? '')
-                  .contains('FLAC 16-bit Lossless • 48,000 Hz Mono'),
+                  .contains('FLAC 16-bit Lossless • 32,000 Hz Mono'),
         ),
         findsOneWidget,
       );
@@ -359,7 +359,7 @@ void main() {
       expect(find.text('On-Device Model'), findsNothing);
       expect(find.text('Verify Model'), findsNothing);
       expect(find.text('Window Duration: 3.0s'), findsOneWidget);
-      expect(find.text('Confidence Threshold: 55%'), findsOneWidget);
+      expect(find.text('Confidence Threshold: 25%'), findsOneWidget);
       expect(find.text('Sensitivity: +0.00'), findsOneWidget);
       expect(find.text('Inference Rate: 0.5/s'), findsOneWidget);
       expect(find.byTooltip('Reset to default'), findsNWidgets(6));

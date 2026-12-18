@@ -171,7 +171,7 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
                               const SizedBox(height: 2),
                               Text(
                                 state.durationSeconds > 0
-                                    ? 'Duration: ${state.durationSeconds.toStringAsFixed(1)}s • 48 kHz BirdNET V2.4'
+                                    ? 'Duration: ${state.durationSeconds.toStringAsFixed(1)}s • 32 kHz BirdNET+ V3.0.1'
                                     : 'Supports .wav, .mp3, .m4a, .aac, .ogg, .flac',
                                 style: TextStyle(
                                   fontSize: 12.5,

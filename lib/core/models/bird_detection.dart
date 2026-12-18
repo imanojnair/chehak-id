@@ -3,12 +3,16 @@ class BirdSpeciesLabel {
   final String raw;
   final String scientificName;
   final String commonName;
+  final String? birdnetId;
+  final String? taxonGroup;
 
   const BirdSpeciesLabel({
     required this.index,
     required this.raw,
     required this.scientificName,
     required this.commonName,
+    this.birdnetId,
+    this.taxonGroup,
   });
 
   factory BirdSpeciesLabel.parse(int index, String line) {
@@ -29,6 +33,25 @@ class BirdSpeciesLabel {
       raw: trimmed,
       scientificName: sci,
       commonName: common.isEmpty ? sci : common,
+    );
+  }
+
+  /// Constructs a label from parsed BirdNET+ V3.0.1 CSV columns:
+  /// `[ix, birdnet_id, scientific_name, common_name, taxon_group, ...]`.
+  factory BirdSpeciesLabel.fromCsvColumns(int index, List<String> cols) {
+    final birdnetId = cols.length > 1 ? cols[1].trim() : '';
+    final sci = cols.length > 2 ? cols[2].trim() : '';
+    final common = cols.length > 3 ? cols[3].trim() : '';
+    final taxon = cols.length > 4 ? cols[4].trim() : '';
+    final resolvedSci = sci.isNotEmpty ? sci : birdnetId;
+    final resolvedCommon = common.isNotEmpty ? common : resolvedSci;
+    return BirdSpeciesLabel(
+      index: index,
+      raw: '${resolvedSci}_$resolvedCommon',
+      scientificName: resolvedSci,
+      commonName: resolvedCommon,
+      birdnetId: birdnetId.isEmpty ? null : birdnetId,
+      taxonGroup: taxon.isEmpty ? null : taxon,
     );
   }
 }

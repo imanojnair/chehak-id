@@ -17,7 +17,7 @@ class DecodedAudio {
 }
 
 abstract final class WavUtils {
-  static const int targetSampleRate = 48000;
+  static const int targetSampleRate = 32000;
 
   /// Writes a mono 16-bit PCM WAV file from normalized float samples in [-1, 1].
   static Future<File> writeFloat32AsWav(
@@ -122,7 +122,8 @@ abstract final class WavUtils {
     // Bytes 18..33 remain zero (uncomputed MD5 per RFC 9639).
     out.add(streamInfo);
 
-    final sampleRateCode = sampleRate == 48000 ? 0x0A : 0x00;
+    final sampleRateCode =
+        sampleRate == 32000 ? 0x07 : (sampleRate == 48000 ? 0x0A : 0x00);
     var sampleOffset = 0;
     var frameIndex = 0;
 
@@ -355,7 +356,7 @@ abstract final class WavUtils {
     int offset = 12;
     int audioFormat = 1;
     int numChannels = 1;
-    int sampleRate = 48000;
+    int sampleRate = 32000;
     int bitsPerSample = 16;
     int? dataOffset;
     int dataLength = 0;

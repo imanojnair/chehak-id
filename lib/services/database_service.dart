@@ -554,7 +554,7 @@ class DatabaseService {
   }) {
     final payload = <String, dynamic>{
       'source': 'Chehak ID',
-      'model': 'BirdNET_GLOBAL_6K_V2.4',
+      'model': 'BirdNET+_V3.0_Global_12K',
       'session': {
         'id': session.id,
         'type': session.modeDisplayLabel,
