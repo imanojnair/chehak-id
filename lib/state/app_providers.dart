@@ -44,8 +44,6 @@ final birdNetServiceProvider = Provider<BirdNetService>((ref) {
 });
 
 final birdNetInitProvider = FutureProvider<void>((ref) async {
-  // Let the initial Flutter frame paint before loading TFLite assets and DB.
-  await Future<void>.delayed(const Duration(milliseconds: 150));
   final service = ref.watch(birdNetServiceProvider);
   await service.initializeWorker();
   await DatabaseService.instance.recoverInterruptedSessions();
@@ -144,28 +142,7 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
       }
     });
     final loaded = await SettingsStorage.loadAppSettings();
-    if (loaded.useGpsLocation) {
-      unawaited(_refreshGpsSilently(loaded));
-    }
     return loaded;
-  }
-
-  Future<void> _refreshGpsSilently(AppSettings current) async {
-    ref.read(gpsAcquiringProvider.notifier).setAcquiring(true);
-    try {
-      final loc = await _locationService.getCurrentLocation();
-      if (loc != null) {
-        final updated = current.copyWith(
-          latitude: loc.latitude,
-          longitude: loc.longitude,
-          gpsAccuracyMeters: loc.accuracyMeters,
-        );
-        await SettingsStorage.saveAppSettings(updated);
-        state = AsyncData(updated);
-      }
-    } finally {
-      ref.read(gpsAcquiringProvider.notifier).setAcquiring(false);
-    }
   }
 
   Future<void> updateSettings(

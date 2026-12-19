@@ -2,6 +2,7 @@ import 'package:chehak_app/core/models/app_settings.dart';
 import 'package:chehak_app/core/models/upload_queue_item.dart';
 import 'package:chehak_app/core/models/webdav_config.dart';
 import 'package:chehak_app/core/theme/app_theme.dart';
+import 'package:chehak_app/services/birdnet_service.dart';
 import 'package:chehak_app/services/database_service.dart';
 import 'package:chehak_app/state/app_providers.dart';
 import 'package:chehak_app/ui/screens/file_analysis_screen.dart';
@@ -160,6 +161,11 @@ void main() {
 
       await tester.tap(find.text('GENERAL'));
       await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('GENERAL')).dy, closeTo(generalY, 1));
+      expect(
+        tester.getTopLeft(find.text('DETECTION')).dy,
+        greaterThan(detectionY),
+      );
 
       expect(find.text('Appearance'), findsOneWidget);
       expect(find.text('Chehak'), findsOneWidget);
@@ -619,6 +625,8 @@ void main() {
       await tester.tap(find.text('DEVICE & SYSTEM HEALTH'));
       await tester.pumpAndSettle();
       expect(find.text('App Version'), findsOneWidget);
+      expect(find.text('Geo Model'), findsOneWidget);
+      expect(find.text(BirdNetService.geoModelDisplayName), findsOneWidget);
       expect(find.text('Last Identification'), findsNothing);
     },
   );

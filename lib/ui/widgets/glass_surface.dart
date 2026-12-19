@@ -4,6 +4,26 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 
+class GlassEffectsScope extends InheritedWidget {
+  final bool blurEnabled;
+
+  const GlassEffectsScope({
+    super.key,
+    required this.blurEnabled,
+    required super.child,
+  });
+
+  static bool blurEnabledOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<GlassEffectsScope>()
+          ?.blurEnabled ??
+      true;
+
+  @override
+  bool updateShouldNotify(GlassEffectsScope oldWidget) =>
+      blurEnabled != oldWidget.blurEnabled;
+}
+
 /// Soft organic glassmorphism backdrop placed behind screen content so
 /// translucent frosted cards, headers, and navigation chrome visibly refract
 /// subtle botanical color gradients.
@@ -130,10 +150,30 @@ class GlassContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final blurEnabled = GlassEffectsScope.blurEnabledOf(context);
     final baseFill = tintColor ?? tokens.glassFill;
     final topColor = Color.alphaBlend(
       tokens.glassHighlight.withValues(alpha: 0.25),
       baseFill,
+    );
+    final surface = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            topColor,
+            baseFill,
+          ],
+        ),
+        border: Border.all(
+          color: borderColor ?? tokens.glassBorder,
+          width: borderWidth,
+        ),
+      ),
+      child: child,
     );
 
     return Container(
@@ -150,28 +190,12 @@ class GlassContainer extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  topColor,
-                  baseFill,
-                ],
-              ),
-              border: Border.all(
-                color: borderColor ?? tokens.glassBorder,
-                width: borderWidth,
-              ),
-            ),
-            child: child,
-          ),
-        ),
+        child: blurEnabled
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: surface,
+              )
+            : surface,
       ),
     );
   }

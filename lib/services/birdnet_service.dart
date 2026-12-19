@@ -43,6 +43,8 @@ class BirdNetService {
       'assets/models/BirdNET+_V3.0_Global_12K_FP16_pruned.tflite';
   static const String geoModelAsset =
       'assets/models/BirdNET+_Geomodel_V4.0_Global_17K_FP16.tflite';
+  static String get geoModelDisplayName =>
+      p.basenameWithoutExtension(geoModelAsset).replaceAll('_', ' ');
   static const String labelsAsset =
       'assets/models/BirdNET+_V3.0_Global_12K_Labels.csv';
   static const String geoLabelsAsset =

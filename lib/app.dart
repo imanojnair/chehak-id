@@ -46,6 +46,8 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   final Set<int> _visitedTabs = {0};
+  bool _glassBlurEnabled = false;
+  bool _glassBlurEnableScheduled = false;
 
   Widget _buildTab(int idx) {
     switch (idx) {
@@ -68,80 +70,91 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final index = ref.watch(activeTabProvider);
     _visitedTabs.add(index);
+    if (!_glassBlurEnabled &&
+        !_glassBlurEnableScheduled &&
+        MediaQuery.sizeOf(context).width > 0) {
+      _glassBlurEnableScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _glassBlurEnabled = true);
+      });
+    }
     void selectTab(int tab) => ref.read(activeTabProvider.notifier).setTab(tab);
 
-    return Scaffold(
-      extendBody: true,
-      body: ChehakGlassBackdrop(
-        child: IndexedStack(
-          index: index,
-          children: List<Widget>.generate(
-            4,
-            (i) => _visitedTabs.contains(i)
-                ? _buildTab(i)
-                : const SizedBox.shrink(),
+    return GlassEffectsScope(
+      blurEnabled: _glassBlurEnabled,
+      child: Scaffold(
+        extendBody: true,
+        body: ChehakGlassBackdrop(
+          child: IndexedStack(
+            index: index,
+            children: List<Widget>.generate(
+              4,
+              (i) => _visitedTabs.contains(i)
+                  ? _buildTab(i)
+                  : const SizedBox.shrink(),
+            ),
           ),
         ),
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: GlassContainer(
-            blur: 28,
-            borderRadius: BorderRadius.circular(999),
-            tintColor: tokens.glassNavFill,
-            borderColor: tokens.glassBorder,
-            borderWidth: 1.25,
-            padding: const EdgeInsets.all(5),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.10),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-              BoxShadow(
-                color: tokens.accent.withValues(alpha: 0.06),
-                blurRadius: 16,
-                offset: const Offset(0, 2),
-              ),
-            ],
-            child: SizedBox(
-              height: 54,
-              child: Row(
-                children: [
-                  _NavItem(
-                    label: 'Live ID',
-                    selected: index == 0,
-                    tokens: tokens,
-                    onTap: () => selectTab(0),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: GlassContainer(
+              blur: 28,
+              borderRadius: BorderRadius.circular(999),
+              tintColor: tokens.glassNavFill,
+              borderColor: tokens.glassBorder,
+              borderWidth: 1.25,
+              padding: const EdgeInsets.all(5),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.10),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+                BoxShadow(
+                  color: tokens.accent.withValues(alpha: 0.06),
+                  blurRadius: 16,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+              child: SizedBox(
+                height: 54,
+                child: Row(
+                  children: [
+                    _NavItem(
+                      label: 'Live ID',
+                      selected: index == 0,
+                      tokens: tokens,
+                      onTap: () => selectTab(0),
                     iconBuilder: (color) => _LiveWaveformMicIcon(color: color),
-                  ),
-                  _NavItem(
-                    label: 'Auto ID',
-                    selected: index == 1,
-                    tokens: tokens,
-                    onTap: () => selectTab(1),
+                    ),
+                    _NavItem(
+                      label: 'Auto ID',
+                      selected: index == 1,
+                      tokens: tokens,
+                      onTap: () => selectTab(1),
                     iconBuilder: (color) =>
                         Icon(Icons.access_time_rounded, size: 23, color: color),
-                  ),
-                  _NavItem(
-                    label: 'History',
-                    selected: index == 2,
-                    tokens: tokens,
-                    onTap: () => selectTab(2),
-                    iconBuilder: (color) =>
-                        Icon(Icons.article_outlined, size: 23, color: color),
-                  ),
-                  _NavItem(
-                    label: 'Settings',
-                    selected: index == 3,
-                    tokens: tokens,
-                    onTap: () => selectTab(3),
-                    iconBuilder: (color) =>
-                        Icon(Icons.settings_outlined, size: 23, color: color),
-                  ),
-                ],
+                    ),
+                    _NavItem(
+                      label: 'History',
+                      selected: index == 2,
+                      tokens: tokens,
+                      onTap: () => selectTab(2),
+                      iconBuilder: (color) =>
+                          Icon(Icons.article_outlined, size: 23, color: color),
+                    ),
+                    _NavItem(
+                      label: 'Settings',
+                      selected: index == 3,
+                      tokens: tokens,
+                      onTap: () => selectTab(3),
+                      iconBuilder: (color) =>
+                          Icon(Icons.settings_outlined, size: 23, color: color),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

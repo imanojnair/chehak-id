@@ -23,7 +23,7 @@ class LiveScreen extends ConsumerStatefulWidget {
 
 class _LiveScreenState extends ConsumerState<LiveScreen>
     with SingleTickerProviderStateMixin {
-  final AudioPlayer _player = AudioPlayer();
+  AudioPlayer? _player;
   StreamSubscription<PlayerState>? _playerSubscription;
   late final AnimationController _blinkController;
   String? _playingId;
@@ -60,11 +60,6 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
       vsync: this,
       duration: const Duration(milliseconds: 650),
     );
-    _playerSubscription = _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed && mounted) {
-        setState(() => _playingId = null);
-      }
-    });
   }
 
   @override
@@ -72,7 +67,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
     _tooltipTimer?.cancel();
     _playerSubscription?.cancel();
     _blinkController.dispose();
-    _player.dispose();
+    _player?.dispose();
     super.dispose();
   }
 
@@ -98,15 +93,22 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
 
   Future<void> _togglePlayClip(String id, String? clipPath) async {
     if (clipPath == null) return;
-    if (_playingId == id) {
-      await _player.stop();
+    final existingPlayer = _player;
+    if (_playingId == id && existingPlayer != null) {
+      await existingPlayer.stop();
       setState(() => _playingId = null);
       return;
     }
     try {
+      final player = _player ??= AudioPlayer();
+      _playerSubscription ??= player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed && mounted) {
+          setState(() => _playingId = null);
+        }
+      });
       setState(() => _playingId = id);
-      await _player.setFilePath(clipPath);
-      await _player.play();
+      await player.setFilePath(clipPath);
+      await player.play();
     } catch (_) {
       if (mounted) setState(() => _playingId = null);
     }
@@ -116,7 +118,6 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final initAsync = ref.watch(birdNetInitProvider);
     final settings =
         ref.watch(appSettingsProvider).value ?? const AppSettings();
     final isAcquiringGps = ref.watch(gpsAcquiringProvider);
@@ -128,6 +129,12 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
         weatherAsync.isRefreshing;
     final live = ref.watch(liveControllerProvider);
     final controller = ref.read(liveControllerProvider.notifier);
+    final audioInputProblem =
+        live.inferenceStatus == 'Microphone input issue' ||
+        live.inferenceStatus == 'Changing microphone input' ||
+        live.inferenceStatus == 'Stream error' ||
+        live.inferenceStatus == 'Stream ended' ||
+        live.inferenceStatus == 'Microphone error';
     if (live.isListening && !_blinkController.isAnimating) {
       _blinkController.repeat(reverse: true);
     } else if (!live.isListening && _blinkController.isAnimating) {
@@ -155,13 +162,11 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
     final hasCoords = settings.latitude != null && settings.longitude != null;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    final modelColor = initAsync.hasError
+    final modelColor = live.inferenceStatus == 'Error'
         ? Theme.of(context).colorScheme.error
-        : initAsync.isLoading
+        : live.isStarting
         ? tokens.mutedSoft.withValues(alpha: 0.55)
-        : (live.isListening
-              ? const Color(0xFF0D6EFD) // blue when running
-              : const Color(0xFF60A5FA)); // light blue when ready
+        : (live.isListening ? const Color(0xFF0D6EFD) : tokens.mutedSoft);
 
     final gpsColor = hasCoords
         ? tokens
@@ -206,13 +211,13 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
           IconButton(
             tooltip: 'BirdNET Model Status',
             onPressed: () {
-              final msg = initAsync.hasError
-                  ? 'BirdNET Model Error: ${initAsync.error}'
-                  : initAsync.isLoading
+              final msg = live.inferenceStatus == 'Error'
+                  ? 'BirdNET Model Error: ${live.statusMessage ?? "Initialization failed"}'
+                  : live.isStarting
                   ? 'BirdNET+ V3.0.1 loading...'
                   : (live.isListening
                         ? 'BirdNET+ Global 12K V3.0.1 • Running'
-                        : 'BirdNET+ Global 12K V3.0.1 • Ready');
+                        : 'BirdNET+ Global 12K V3.0.1 • Loads when Live ID starts');
               _showFloatingTooltip(
                 icon: Icons.memory_rounded,
                 color: modelColor,
@@ -369,20 +374,30 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                       ),
                       child: Row(
                         children: [
-                          const Icon(
-                            Icons.radio_button_checked_rounded,
+                          Icon(
+                            audioInputProblem
+                                ? Icons.warning_amber_rounded
+                                : Icons.radio_button_checked_rounded,
                             size: 17,
-                            color: Color(0xFFDC2626),
+                            color: audioInputProblem
+                                ? Theme.of(context).colorScheme.error
+                                : const Color(0xFFDC2626),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Listening... • ${live.detections.length} '
-                              '${live.detections.length == 1 ? "detection" : "detections"}',
+                              audioInputProblem
+                                  ? live.statusMessage ??
+                                        'Microphone input issue'
+                                  : 'Listening... • ${live.detections.length} '
+                                        '${live.detections.length == 1 ? "detection" : "detections"}',
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                color: tokens.text,
+                                color: audioInputProblem
+                                    ? Theme.of(context).colorScheme.error
+                                    : tokens.text,
                               ),
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),

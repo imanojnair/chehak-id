@@ -64,11 +64,32 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, healthChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "getDeviceHealth" -> result.success(readDeviceHealth())
-                    "getAudioInputs" -> result.success(readAudioInputs())
+                    "getDeviceHealth" -> executeOnIo(result, "HEALTH_ERROR") {
+                        readDeviceHealth()
+                    }
+                    "getAudioInputs" -> executeOnIo(result, "AUDIO_INPUTS_ERROR") {
+                        readAudioInputs()
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun <T> executeOnIo(
+        result: MethodChannel.Result,
+        errorCode: String,
+        action: () -> T,
+    ) {
+        executor.execute {
+            try {
+                val value = action()
+                mainHandler.post { result.success(value) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error(errorCode, e.message ?: "Device query failed", null)
+                }
+            }
+        }
     }
 
     private fun readDeviceHealth(): Map<String, Any> {

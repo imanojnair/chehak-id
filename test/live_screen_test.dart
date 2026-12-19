@@ -34,21 +34,63 @@ class _FakeUploadQueueNotifier extends UploadQueueNotifier {
 }
 
 class _FakeLiveController extends LiveController {
+  final LiveListeningState initial;
+
+  _FakeLiveController([this.initial = const LiveListeningState()]);
+
   @override
-  LiveListeningState build() => const LiveListeningState();
+  LiveListeningState build() => initial;
 }
 
 void main() {
+  testWidgets('LiveScreen shows microphone input diagnostics while recording', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appSettingsProvider.overrideWith(_FakeAppSettingsNotifier.new),
+          gpsAcquiringProvider.overrideWith(GpsAcquiringNotifier.new),
+          liveControllerProvider.overrideWith(
+            () => _FakeLiveController(
+              const LiveListeningState(
+                isListening: true,
+                levelDb: -80,
+                statusMessage: 'Microphone signal is silent; check the input and permission',
+                inferenceStatus: 'Microphone input issue',
+              ),
+            ),
+          ),
+          weatherSnapshotProvider.overrideWith((ref) async => null),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const LiveScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.text('Microphone signal is silent; check the input and permission'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Listening... •'), findsNothing);
+  });
+
   testWidgets(
     'LiveScreen shows refresh icon next to Weather unavailable (Offline) and refreshes weather on tap',
     (tester) async {
       WeatherSnapshot? currentWeather;
       var fetchCount = 0;
+      var modelInitCount = 0;
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            birdNetInitProvider.overrideWith((ref) async {}),
+            birdNetInitProvider.overrideWith((ref) async {
+              modelInitCount++;
+            }),
             appSettingsProvider.overrideWith(_FakeAppSettingsNotifier.new),
             gpsAcquiringProvider.overrideWith(GpsAcquiringNotifier.new),
             liveControllerProvider.overrideWith(_FakeLiveController.new),
@@ -66,6 +108,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
+      expect(modelInitCount, 0);
       expect(find.text('Weather unavailable (Offline)'), findsOneWidget);
       expect(find.byTooltip('Refresh weather'), findsOneWidget);
       expect(fetchCount, 1);
@@ -118,10 +161,7 @@ void main() {
             liveControllerProvider.overrideWith(_FakeLiveController.new),
             weatherSnapshotProvider.overrideWith((ref) async => null),
           ],
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: const LiveScreen(),
-          ),
+          child: MaterialApp(theme: AppTheme.light(), home: const LiveScreen()),
         ),
       );
       await tester.pump();
