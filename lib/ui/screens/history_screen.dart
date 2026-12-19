@@ -286,7 +286,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                         ),
                         const SizedBox(width: 8),
                         _filterChip(
-                          label: 'LiveID',
+                          label: 'Live ID',
                           selected: _typeFilter == _HistoryTypeFilter.live,
                           tokens: tokens,
                           onTap: () => setState(
@@ -392,7 +392,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                       padding: const EdgeInsets.all(24),
                       child: Text(
                         sessions.isEmpty
-                            ? 'No sessions recorded yet.\nStart LiveID or AutoID to build your field log.'
+                            ? 'No sessions recorded yet.\nStart Live ID or AutoID to build your field log.'
                             : 'No sessions match the selected filters.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: tokens.mutedSoft),

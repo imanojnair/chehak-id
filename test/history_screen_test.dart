@@ -101,7 +101,7 @@ void main() {
       expect(find.text('History'), findsOneWidget);
       expect(find.byTooltip('Refresh'), findsNothing);
       expect(find.text('All'), findsOneWidget);
-      expect(find.text('LiveID'), findsNWidgets(2)); // filter chip + session s1 pill
+      expect(find.text('Live ID'), findsNWidgets(2)); // filter chip + session s1 pill
       expect(find.text('Auto ID'), findsOneWidget);
 
       // Line 2: Date & time format + calendar icon (2 cards + 1 filter button)
@@ -159,7 +159,7 @@ void main() {
         matching: find.byType(Container),
       );
       expect(
-        find.descendant(of: statusContainer.first, matching: find.text('LiveID')),
+        find.descendant(of: statusContainer.first, matching: find.text('Live ID')),
         findsNothing,
       );
 

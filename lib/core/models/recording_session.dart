@@ -68,7 +68,7 @@ class RecordingSession {
   String get modeDisplayLabel {
     switch (mode) {
       case SessionMode.live:
-        return 'LiveID';
+        return 'Live ID';
       case SessionMode.scheduled:
         return 'AutoID';
       case SessionMode.file:
