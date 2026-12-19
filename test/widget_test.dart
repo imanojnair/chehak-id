@@ -148,7 +148,7 @@ void main() {
         closeTo(0.92, 1e-6),
       );
 
-      // Location weighting: multiplies score by location prior
+      // Location weighting: the geo prior changes the final confidence.
       final weighted = BirdNetService.evaluateLocationFilter(
         rawProb: 0.80,
         threshold: 0.25,
@@ -156,8 +156,16 @@ void main() {
         geoScore: 0.002,
         geoWeight: 0.70,
       );
-      expect(weighted, isNotNull);
-      expect(weighted!, lessThan(0.80));
+      final commonLocation = BirdNetService.evaluateLocationFilter(
+        rawProb: 0.80,
+        threshold: 0.25,
+        mode: LocationFilterMode.locationWeighting,
+        geoScore: 0.02,
+        geoWeight: 0.70,
+      );
+      expect(weighted, closeTo(0.464, 1e-6));
+      expect(commonLocation, closeTo(0.80, 1e-6));
+      expect(weighted, isNot(commonLocation));
     });
   });
 

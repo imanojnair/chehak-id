@@ -27,7 +27,6 @@ class DetectionCard extends StatelessWidget {
         Theme.of(context).extension<ScoreColors>() ?? ScoreColors.light;
     final badgeColor = scoreColors.forScore(detection.confidence);
     final pct = (detection.confidence * 100).round();
-    final modelPct = (detection.rawConfidence * 100).round();
     final geoPct = detection.geoScore != null
         ? '${(detection.geoScore! * 100).round()}%'
         : 'Off';
@@ -92,7 +91,6 @@ class DetectionCard extends StatelessWidget {
                           '@ ${_formatOffset(detection.offsetSeconds)}',
                           style: _metaStyle(tokens),
                         ),
-                      _ScoreChip('Model $modelPct%', tokens),
                       _ScoreChip('Geo $geoPct', tokens),
                     ],
                   ),
