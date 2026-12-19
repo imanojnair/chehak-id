@@ -450,6 +450,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                             final det = live.detections[index];
                             return DetectionCard(
                               detection: det,
+                              geoFilterEnabled: settings.geoFilterEnabled,
                               isPlaying: _playingId == det.id,
                               onPlay: det.clipPath == null
                                   ? null

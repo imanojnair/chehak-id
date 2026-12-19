@@ -432,7 +432,7 @@ void main() {
       await tester.tap(find.text('Location weighting'));
       await tester.pumpAndSettle();
       expect(find.text('Location weighting'), findsOneWidget);
-      expect(find.text('Location Weight: 70%'), findsOneWidget);
+      expect(find.textContaining('Location Weight:'), findsNothing);
 
       // Verify Sound Categories to Detect (positive framing: Birds ON, others OFF).
       expect(find.text('Exclusions'), findsNothing);

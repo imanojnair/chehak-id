@@ -537,12 +537,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static String _locationFilterOptionSummary(LocationFilterMode mode) {
     return switch (mode) {
       LocationFilterMode.adaptive =>
-        'Requires higher confidence for less common species.',
+        'Keeps audio scores and raises the required confidence for locally rare species.',
       LocationFilterMode.off => 'No geographic filtering applied.',
       LocationFilterMode.locationFilter =>
-        'Hides species above the location model threshold.',
+        'Excludes species below the geo threshold, then applies the audio threshold.',
       LocationFilterMode.locationWeighting =>
-        'Multiplies detection scores by the location prior.',
+        'Multiplies audio confidence by geo occurrence, then applies the confidence threshold.',
     };
   }
 
@@ -912,17 +912,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             label: 'Location & Species Filter',
                             tooltip:
                                 'Restrict detections by geographic likelihood using the on-device location model. '
-                                '"Location filter" hides species above the threshold. '
-                                '"Adaptive location filter" asks for more confidence the less common a species is here — abundant species are never filtered, uncommon ones need a score. '
-                                '"Location weighting" multiplies detection scores by the location prior.',
-                            isDefault:
-                                settings.locationFilterMode ==
-                                    LocationFilterMode.adaptive &&
-                                settings.geoWeight == 0.70,
+                                '"Adaptive location filter" raises the required audio confidence for locally rare species but keeps the reported score unchanged. '
+                                '"Location filter" excludes species below the geo threshold, then applies the normal audio threshold. '
+                                '"Location weighting" multiplies audio confidence by geo occurrence, then applies the confidence threshold.',
+                            isDefault: settings.locationFilterMode ==
+                                LocationFilterMode.adaptive,
                             onReset: () => notifier.updateSettings(
                               (s) => s.copyWith(
                                 locationFilterMode: LocationFilterMode.adaptive,
-                                geoWeight: 0.70,
                               ),
                             ),
                           ),
@@ -944,24 +941,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               (s) => s.copyWith(locationFilterMode: mode),
                             ),
                           ),
-                          if (settings.locationFilterMode ==
-                              LocationFilterMode.locationWeighting) ...[
-                            const SizedBox(height: 10),
-                            _SettingTooltipHeader(
-                              label:
-                                  'Location Weight: ${(settings.geoWeight * 100).round()}%',
-                              tooltip: 'Strength of the location prior multiplier. Controls how strongly the on-device location prior multiplies detection scores.',
-                            ),
-                            Slider(
-                              min: 0.1,
-                              max: 1.0,
-                              divisions: 9,
-                              value: settings.geoWeight.clamp(0.1, 1.0),
-                              onChanged: (v) => notifier.updateSettings(
-                                (s) => s.copyWith(geoWeight: v),
-                              ),
-                            ),
-                          ],
                           const SizedBox(height: 6),
                           _SettingTooltipHeader(
                             label: 'Sound Categories to Detect',

@@ -255,15 +255,13 @@ class BirdNetService {
 
   static const double locationOccurrenceThreshold = 0.1;
 
-  /// Evaluates a detection's sensitivity-adjusted acoustic probability [rawProb]
-  /// against [threshold] and an optional location prior [geoScore] using [mode].
-  /// Returns `null` when filtered out, or the resulting score when accepted.
+  /// Applies the selected location filter mode to audio probability and
+  /// optional geo occurrence. Returns `null` when filtered out.
   static double? evaluateLocationFilter({
     required double rawProb,
     required double threshold,
     required LocationFilterMode mode,
     double? geoScore,
-    double geoWeight = 0.70,
   }) {
     if (geoScore == null || mode == LocationFilterMode.off) {
       return rawProb >= threshold ? rawProb : null;
@@ -286,8 +284,7 @@ class BirdNetService {
                 .clamp(threshold, math.max(threshold, 0.95));
         return rawProb >= adaptiveThreshold ? rawProb : null;
       case LocationFilterMode.locationWeighting:
-        final geoFactor = _applyGeoThreshold(geoScore);
-        final weighted = rawProb * (1.0 - geoWeight + geoWeight * geoFactor);
+        final weighted = rawProb * geoScore;
         return weighted >= threshold ? weighted : null;
     }
   }
@@ -302,7 +299,6 @@ class BirdNetService {
     double sensitivity = 0.0,
     Float32List? geoScores,
     LocationFilterMode locationFilterMode = LocationFilterMode.adaptive,
-    double geoWeight = 0.70,
     int maxResults = 5,
     bool excludeNonBirdClasses = true,
     Set<ExclusionCategory>? excludedCategories,
@@ -346,7 +342,6 @@ class BirdNetService {
         threshold: threshold,
         mode: locationFilterMode,
         geoScore: geoScore,
-        geoWeight: geoWeight,
       );
 
       if (finalConf != null) {
@@ -424,13 +419,6 @@ class BirdNetService {
     final logit = math.log(clampedP / (1.0 - clampedP));
     final shifted = (logit + sensitivityBias).clamp(-15.0, 15.0);
     return 1.0 / (1.0 + math.exp(-shifted));
-  }
-
-  static double _applyGeoThreshold(double prob) {
-    if (prob >= 0.01) return 1.0;
-    if (prob >= 0.005) return 0.75;
-    if (prob >= 0.001) return 0.40;
-    return 0.05;
   }
 
   static const _nonAnimalPrefixes = {

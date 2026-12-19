@@ -9,6 +9,7 @@ class DetectionCard extends StatelessWidget {
   final bool showTimestamp;
   final bool showOffset;
   final bool isPlaying;
+  final bool geoFilterEnabled;
   final VoidCallback? onPlay;
 
   const DetectionCard({
@@ -17,19 +18,24 @@ class DetectionCard extends StatelessWidget {
     this.showTimestamp = true,
     this.showOffset = false,
     this.isPlaying = false,
+    this.geoFilterEnabled = true,
     this.onPlay,
   });
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final scoreColors =
         Theme.of(context).extension<ScoreColors>() ?? ScoreColors.light;
     final badgeColor = scoreColors.forScore(detection.confidence);
     final pct = (detection.confidence * 100).round();
-    final geoPct = detection.geoScore != null
-        ? '${(detection.geoScore! * 100).round()}%'
-        : 'Off';
+    final modelPct = (detection.rawConfidence * 100).round();
+    final geoLabel = !geoFilterEnabled
+        ? 'Geo off'
+        : detection.geoScore == null
+        ? 'Geo unavailable'
+        : 'Geo ${(detection.geoScore! * 100).round()}%';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -38,8 +44,9 @@ class DetectionCard extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 54,
-              height: 44,
+              key: const ValueKey('detection-overall-score-badge'),
+              width: 56,
+              height: 48,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: badgeColor.withValues(alpha: 0.16),
@@ -63,17 +70,16 @@ class DetectionCard extends StatelessWidget {
                 children: [
                   Text(
                     detection.commonName,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     detection.scientificName,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontStyle: FontStyle.italic,
-                          color: tokens.mutedSoft,
-                        ),
+                      fontStyle: FontStyle.italic,
+                      color: tokens.mutedSoft,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Wrap(
@@ -91,7 +97,11 @@ class DetectionCard extends StatelessWidget {
                           '@ ${_formatOffset(detection.offsetSeconds)}',
                           style: _metaStyle(tokens),
                         ),
-                      _ScoreChip('Geo $geoPct', tokens),
+                      Text(
+                        'Model $modelPct% • $geoLabel',
+                        key: const ValueKey('detection-score-breakdown'),
+                        style: _metaStyle(tokens),
+                      ),
                     ],
                   ),
                 ],
@@ -129,33 +139,5 @@ class DetectionCard extends StatelessWidget {
     final mins = total ~/ 60;
     final secs = total % 60;
     return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
-  }
-}
-
-class _ScoreChip extends StatelessWidget {
-  final String text;
-  final ChehakTokens tokens;
-
-  const _ScoreChip(this.text, this.tokens);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: tokens.glassFill,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: tokens.glassBorder),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: tokens.muted,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    );
   }
 }

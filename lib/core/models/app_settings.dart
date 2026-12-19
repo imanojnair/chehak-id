@@ -67,7 +67,6 @@ class AppSettings {
   final double sensitivity;
   final double inferenceRateHz;
   final LocationFilterMode locationFilterMode;
-  final double geoWeight;
   final Set<ExclusionCategory> excludedCategories;
   final List<String> excludedSpecies;
   final double analysisOverlapSeconds;
@@ -118,7 +117,6 @@ class AppSettings {
     this.sensitivity = 0.0,
     this.inferenceRateHz = 0.5,
     this.locationFilterMode = LocationFilterMode.adaptive,
-    this.geoWeight = 0.70,
     this.excludedCategories = defaultExcludedCategories,
     this.excludedSpecies = const [],
     this.analysisOverlapSeconds = 0.0,
@@ -172,7 +170,6 @@ class AppSettings {
     double? sensitivity,
     double? inferenceRateHz,
     LocationFilterMode? locationFilterMode,
-    double? geoWeight,
     Set<ExclusionCategory>? excludedCategories,
     List<String>? excludedSpecies,
     double? analysisOverlapSeconds,
@@ -217,7 +214,6 @@ class AppSettings {
       sensitivity: sensitivity ?? this.sensitivity,
       inferenceRateHz: inferenceRateHz ?? this.inferenceRateHz,
       locationFilterMode: locationFilterMode ?? this.locationFilterMode,
-      geoWeight: geoWeight ?? this.geoWeight,
       excludedCategories: excludedCategories ?? this.excludedCategories,
       excludedSpecies: excludedSpecies ?? this.excludedSpecies,
       analysisOverlapSeconds:

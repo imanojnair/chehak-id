@@ -87,7 +87,7 @@ void main() {
       expect(defaults.excludedCategories, defaultExcludedCategories);
     });
 
-    test('evaluateLocationFilter applies adaptive, off, filter, and weighting modes', () {
+    test('evaluateLocationFilter applies all location scoring modes', () {
       // Off: never penalized by rare geoScore
       expect(
         BirdNetService.evaluateLocationFilter(
@@ -99,13 +99,13 @@ void main() {
         closeTo(0.30, 1e-6),
       );
 
-      // Location filter: hides rare species below occurrence threshold, keeps abundant
+      // Location filter is a strict geo allowlist followed by audio threshold.
       expect(
         BirdNetService.evaluateLocationFilter(
-          rawProb: 0.90,
+          rawProb: 0.99,
           threshold: 0.25,
           mode: LocationFilterMode.locationFilter,
-          geoScore: 0.005,
+          geoScore: 0.099,
         ),
         isNull,
       );
@@ -118,16 +118,25 @@ void main() {
         ),
         closeTo(0.30, 1e-6),
       );
-
-      // Adaptive location filter: abundant never filtered; uncommon needs higher score
       expect(
         BirdNetService.evaluateLocationFilter(
-          rawProb: 0.26,
+          rawProb: 0.20,
+          threshold: 0.25,
+          mode: LocationFilterMode.locationFilter,
+          geoScore: 0.10,
+        ),
+        isNull,
+      );
+
+      // Adaptive mode keeps audio confidence but raises its threshold for rarity.
+      expect(
+        BirdNetService.evaluateLocationFilter(
+          rawProb: 0.40,
           threshold: 0.25,
           mode: LocationFilterMode.adaptive,
           geoScore: 0.10,
         ),
-        closeTo(0.26, 1e-6),
+        closeTo(0.40, 1e-6),
       );
       expect(
         BirdNetService.evaluateLocationFilter(
@@ -148,24 +157,21 @@ void main() {
         closeTo(0.92, 1e-6),
       );
 
-      // Location weighting: the geo prior changes the final confidence.
+      // Weighting reports audio * geo and filters on that final score.
       final weighted = BirdNetService.evaluateLocationFilter(
         rawProb: 0.80,
         threshold: 0.25,
         mode: LocationFilterMode.locationWeighting,
-        geoScore: 0.002,
-        geoWeight: 0.70,
+        geoScore: 0.40,
       );
-      final commonLocation = BirdNetService.evaluateLocationFilter(
+      final belowThreshold = BirdNetService.evaluateLocationFilter(
         rawProb: 0.80,
         threshold: 0.25,
         mode: LocationFilterMode.locationWeighting,
-        geoScore: 0.02,
-        geoWeight: 0.70,
+        geoScore: 0.20,
       );
-      expect(weighted, closeTo(0.464, 1e-6));
-      expect(commonLocation, closeTo(0.80, 1e-6));
-      expect(weighted, isNot(commonLocation));
+      expect(weighted, closeTo(0.32, 1e-6));
+      expect(belowThreshold, isNull);
     });
   });
 

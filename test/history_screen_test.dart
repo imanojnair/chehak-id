@@ -5,6 +5,7 @@ import 'package:chehak_app/core/theme/app_theme.dart';
 import 'package:chehak_app/services/webdav_service.dart';
 import 'package:chehak_app/state/app_providers.dart';
 import 'package:chehak_app/ui/screens/history_screen.dart';
+import 'package:chehak_app/ui/widgets/mini_bird_icon.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -42,10 +43,11 @@ class _FakeSessionsNotifier extends SessionsNotifier {
     final toUpload = sessions.where((s) => !s.uploadedToWebdav).toList();
     final ids = toUpload.map((s) => s.id).toSet();
     uploadedIds.addAll(ids);
-    final summary = await (pendingUpload?.future ??
-        Future.value(
-          WebDavSyncSummary(uploaded: toUpload.length, failed: 0),
-        ));
+    final summary =
+        await (pendingUpload?.future ??
+            Future.value(
+              WebDavSyncSummary(uploaded: toUpload.length, failed: 0),
+            ));
     items = [
       for (final item in items)
         if (ids.contains(item.id))
@@ -87,9 +89,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [
-            sessionsProvider.overrideWith(() => fakeNotifier),
-          ],
+          overrides: [sessionsProvider.overrideWith(() => fakeNotifier)],
           child: MaterialApp(
             theme: AppTheme.light(),
             home: const HistoryScreen(),
@@ -100,13 +100,28 @@ void main() {
 
       expect(find.text('History'), findsOneWidget);
       expect(find.byTooltip('Refresh'), findsNothing);
+      expect(find.byType(MiniBirdIcon), findsNWidgets(2));
+      final speciesIcon = tester.widget<MiniBirdIcon>(
+        find.byType(MiniBirdIcon).first,
+      );
+      expect(
+        speciesIcon.color,
+        AppTheme.light().extension<ChehakTokens>()!.muted,
+      );
+      expect(
+        tester.getSize(find.byType(MiniBirdIcon).first),
+        const Size(15, 15),
+      );
       expect(find.text('All'), findsOneWidget);
-      expect(find.text('Live ID'), findsNWidgets(2)); // filter chip + session s1 pill
+      expect(
+        find.text('Live ID'),
+        findsNWidgets(2),
+      ); // filter chip + session s1 pill
       expect(find.text('Auto ID'), findsOneWidget);
 
       // Line 2: Date & time format + calendar icon (2 cards + 1 filter button)
-      expect(find.text('17 Dec 2026 · 6:00 AM'), findsOneWidget);
-      expect(find.text('16 Dec 2026 · 5:45 PM'), findsOneWidget);
+      expect(find.text('17 Dec 2026 • 6:00 AM'), findsOneWidget);
+      expect(find.text('16 Dec 2026 • 5:45 PM'), findsOneWidget);
       expect(find.byIcon(Icons.calendar_month_rounded), findsNWidgets(3));
 
       // Filter chips filter sessions by mode
@@ -159,7 +174,10 @@ void main() {
         matching: find.byType(Container),
       );
       expect(
-        find.descendant(of: statusContainer.first, matching: find.text('Live ID')),
+        find.descendant(
+          of: statusContainer.first,
+          matching: find.text('Live ID'),
+        ),
         findsNothing,
       );
 
@@ -208,9 +226,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [
-            sessionsProvider.overrideWith(() => fakeNotifier),
-          ],
+          overrides: [sessionsProvider.overrideWith(() => fakeNotifier)],
           child: MaterialApp(
             theme: AppTheme.light(),
             home: const HistoryScreen(),

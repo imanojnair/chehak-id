@@ -296,7 +296,6 @@ class SchedulerService {
         sensitivity: appSettings.sensitivity,
         geoScores: geoScores,
         locationFilterMode: appSettings.locationFilterMode,
-        geoWeight: appSettings.geoWeight,
         excludedCategories: appSettings.excludedCategories,
         excludedSpecies: appSettings.excludedSpecies,
       );

@@ -139,169 +139,170 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
       body: ChehakGlassBackdrop(
         child: Padding(
           padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.audio_file_rounded,
-                          color: tokens.accent,
-                          size: 28,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                state.fileName ?? 'No file selected',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                state.durationSeconds > 0
-                                    ? 'Duration: ${state.durationSeconds.toStringAsFixed(1)}s • 32 kHz BirdNET+ V3.0.1'
-                                    : 'Supports .wav, .mp3, .m4a, .aac, .ogg, .flac',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: tokens.mutedSoft,
-                                ),
-                              ),
-                            ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.audio_file_rounded,
+                            color: tokens.accent,
+                            size: 28,
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'File Analysis Overlap: ${settings.analysisOverlapSeconds.toStringAsFixed(1)}s',
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        Tooltip(
-                          message:
-                              'How many seconds adjacent analysis windows overlap when scanning a recording. Higher overlap helps catch short calls on window boundaries.',
-                          triggerMode: TooltipTriggerMode.tap,
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.info_outline_rounded,
-                              size: 18,
-                              color: tokens.mutedSoft,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  state.fileName ?? 'No file selected',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  state.durationSeconds > 0
+                                      ? 'Duration: ${state.durationSeconds.toStringAsFixed(1)}s • 32 kHz BirdNET+ V3.0.1'
+                                      : 'Supports .wav, .mp3, .m4a, .aac, .ogg, .flac',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: tokens.mutedSoft,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'File Analysis Overlap: ${settings.analysisOverlapSeconds.toStringAsFixed(1)}s',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Tooltip(
+                          message:
+                              'How many seconds adjacent analysis windows overlap when scanning a recording. Higher overlap helps catch short calls on window boundaries.',
+                            triggerMode: TooltipTriggerMode.tap,
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.info_outline_rounded,
+                                size: 18,
+                                color: tokens.mutedSoft,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        min: 0.0,
+                        max: 2.0,
+                        divisions: 4,
+                        value: settings.analysisOverlapSeconds.clamp(0.0, 2.0),
+                        onChanged: state.isAnalyzing
+                            ? null
+                            : (v) => ref
+                                  .read(appSettingsProvider.notifier)
+                                  .updateSettings(
+                                (s) => s.copyWith(analysisOverlapSeconds: v),
+                                  ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (state.isAnalyzing) ...[
+                        LinearProgressIndicator(value: state.progress),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Analyzing 3s windows... ${(state.progress * 100).round()}%',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ] else
+                        FilledButton.icon(
+                          onPressed: _pickAndAnalyze,
+                          icon: const Icon(Icons.folder_open_rounded),
+                          label: const Text('Pick & Analyze Recording'),
+                        ),
+                      if (state.error != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          state.error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontSize: 13,
+                          ),
                         ),
                       ],
-                    ),
-                    Slider(
-                      min: 0.0,
-                      max: 2.0,
-                      divisions: 4,
-                      value: settings.analysisOverlapSeconds.clamp(0.0, 2.0),
-                      onChanged: state.isAnalyzing
-                          ? null
-                          : (v) => ref
-                              .read(appSettingsProvider.notifier)
-                              .updateSettings(
-                                (s) => s.copyWith(analysisOverlapSeconds: v),
-                              ),
-                    ),
-                    const SizedBox(height: 6),
-                    if (state.isAnalyzing) ...[
-                      LinearProgressIndicator(value: state.progress),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Analyzing 3s windows... ${(state.progress * 100).round()}%',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ] else
-                      FilledButton.icon(
-                        onPressed: _pickAndAnalyze,
-                        icon: const Icon(Icons.folder_open_rounded),
-                        label: const Text('Pick & Analyze Recording'),
-                      ),
-                    if (state.error != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        state.error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                          fontSize: 13,
-                        ),
-                      ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            if (topSpecies.isNotEmpty) ...[
+              if (topSpecies.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: topSpecies.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, idx) {
+                      final e = topSpecies[idx];
+                      return Chip(
+                        label: Text('${e.key} (${e.value})'),
+                        visualDensity: VisualDensity.compact,
+                      );
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
-              SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: topSpecies.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, idx) {
-                    final e = topSpecies[idx];
-                    return Chip(
-                      label: Text('${e.key} (${e.value})'),
-                      visualDensity: VisualDensity.compact,
-                    );
-                  },
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Expanded(
-              child: state.detections.isEmpty
-                  ? Card(
-                      child: Center(
-                        child: Text(
-                          state.isAnalyzing
-                              ? 'Scanning audio...'
-                              : 'Select a recording to identify bird calls.',
-                          style: TextStyle(color: tokens.mutedSoft),
+              Expanded(
+                child: state.detections.isEmpty
+                    ? Card(
+                        child: Center(
+                          child: Text(
+                            state.isAnalyzing
+                                ? 'Scanning audio...'
+                                : 'Select a recording to identify bird calls.',
+                            style: TextStyle(color: tokens.mutedSoft),
+                          ),
                         ),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: state.detections.length,
-                      itemBuilder: (context, idx) {
-                        final det = state.detections[idx];
-                        return DetectionCard(
-                          detection: det,
-                          showTimestamp: false,
-                          showOffset: true,
-                          isPlaying: _playingDetectionId == det.id,
-                          onPlay: state.filePath == null
-                              ? null
-                              : () => _playAtOffset(
+                      )
+                    : ListView.builder(
+                        itemCount: state.detections.length,
+                        itemBuilder: (context, idx) {
+                          final det = state.detections[idx];
+                          return DetectionCard(
+                            detection: det,
+                            geoFilterEnabled: settings.geoFilterEnabled,
+                            showTimestamp: false,
+                            showOffset: true,
+                            isPlaying: _playingDetectionId == det.id,
+                            onPlay: state.filePath == null
+                                ? null
+                                : () => _playAtOffset(
                                     det.id,
                                     state.filePath!,
                                     det.offsetSeconds,
                                   ),
-                        );
-                      },
-                    ),
-            ),
-          ],
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }

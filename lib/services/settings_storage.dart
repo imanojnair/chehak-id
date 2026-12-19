@@ -13,7 +13,6 @@ class SettingsStorage {
   static const _kInferenceRate = 'inference_rate_hz';
   static const _kGeoEnabled = 'geo_filter_enabled';
   static const _kLocationFilterMode = 'location_filter_mode';
-  static const _kGeoWeight = 'geo_weight';
   static const _kExcludeNonAvian = 'exclude_non_avian';
   static const _kExcludedCategories = 'excluded_categories';
   static const _kExcludedSpecies = 'excluded_species';
@@ -171,7 +170,6 @@ class SettingsStorage {
         4.0,
       ),
       locationFilterMode: locationFilterMode,
-      geoWeight: prefs.getDouble(_kGeoWeight) ?? 0.70,
       excludedCategories: excludedCategories,
       excludedSpecies: prefs.getStringList(_kExcludedSpecies) ?? const [],
       analysisOverlapSeconds: prefs.getDouble(_kOverlap) ?? 0.0,
@@ -219,7 +217,6 @@ class SettingsStorage {
     await prefs.setDouble(_kInferenceRate, s.inferenceRateHz);
     await prefs.setString(_kLocationFilterMode, s.locationFilterMode.name);
     await prefs.setBool(_kGeoEnabled, s.geoFilterEnabled);
-    await prefs.setDouble(_kGeoWeight, s.geoWeight);
     await prefs.setBool(_kExcludeNonAvian, s.excludeNonAvianClasses);
     await prefs.setStringList(
       _kExcludedCategories,
