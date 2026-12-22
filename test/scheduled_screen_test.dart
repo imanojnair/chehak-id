@@ -114,7 +114,8 @@ void main() {
       expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
 
       // Split Rhythm title + subtitle
-      expect(find.text('Balanced'), findsOneWidget);
+      expect(find.text('Listening Rhythm'), findsOneWidget);
+      expect(find.text('Balanced (5m on / 5m off)'), findsOneWidget);
 
       // Tapping Continuous switches CTA to Start Auto ID
       await tester.tap(find.text('Continuous'));

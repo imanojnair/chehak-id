@@ -1173,6 +1173,7 @@ class ScheduledMonitorState {
   final int activeListeningSeconds;
   final int totalDetections;
   final int uniqueSpecies;
+  final List<BirdDetection> recentDetections;
   final String? statusText;
   final DateTime? windowStart;
   final DateTime? windowEnd;
@@ -1187,6 +1188,7 @@ class ScheduledMonitorState {
     this.activeListeningSeconds = 0,
     this.totalDetections = 0,
     this.uniqueSpecies = 0,
+    this.recentDetections = const [],
     this.statusText,
     this.windowStart,
     this.windowEnd,
@@ -1205,6 +1207,7 @@ class ScheduledMonitorState {
     int? activeListeningSeconds,
     int? totalDetections,
     int? uniqueSpecies,
+    List<BirdDetection>? recentDetections,
     String? statusText,
     DateTime? windowStart,
     DateTime? windowEnd,
@@ -1223,6 +1226,7 @@ class ScheduledMonitorState {
           activeListeningSeconds ?? this.activeListeningSeconds,
       totalDetections: totalDetections ?? this.totalDetections,
       uniqueSpecies: uniqueSpecies ?? this.uniqueSpecies,
+      recentDetections: recentDetections ?? this.recentDetections,
       statusText: statusText ?? this.statusText,
       windowStart: windowStart ?? this.windowStart,
       windowEnd: windowEnd ?? this.windowEnd,
@@ -1448,6 +1452,9 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
           activeListeningSeconds: activeSec,
           totalDetections: allDetections.length,
           uniqueSpecies: uniqueSpecies,
+          recentDetections: List.unmodifiable(
+            allDetections.reversed.take(5).toList(),
+          ),
           statusText: result.message,
         );
 

@@ -1,97 +1,34 @@
 part of '../scheduled_screen.dart';
 
-class _SummaryRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final String? subtitle;
-  final Color? valueColor;
-  final ChehakTokens tokens;
-  final VoidCallback? onTap;
-
-  const _SummaryRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-    this.subtitle,
-    this.valueColor,
-    required this.tokens,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: tokens.accent),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.muted,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    color: valueColor ?? tokens.text,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: tokens.muted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (onTap != null) ...[
-            const SizedBox(width: 8),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: tokens.mutedSoft,
-            ),
-          ],
-        ],
-      ),
-    );
-    if (onTap == null) return content;
-    return InkWell(onTap: onTap, child: content);
-  }
-}
-
 class _ActiveMonitoringDashboard extends StatelessWidget {
   final ScheduledMonitorState monitor;
+  final String presetLabel;
+  final String windowSummary;
   final int? plannedCycles;
+  final bool davConfigured;
+  final int listenSeconds;
+  final int restSeconds;
+  final String locationLabel;
   final ChehakTokens tokens;
 
   const _ActiveMonitoringDashboard({
     required this.monitor,
+    required this.presetLabel,
+    required this.windowSummary,
     required this.plannedCycles,
+    required this.davConfigured,
+    required this.listenSeconds,
+    required this.restSeconds,
+    required this.locationLabel,
     required this.tokens,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isWaiting = monitor.phase == ScheduledPhase.waitingWindow;
+    final isListening = monitor.phase == ScheduledPhase.listeningCycle;
+    final isResting = monitor.phase == ScheduledPhase.resting;
+
     final (String badgeLabel, Color badgeBg, Color badgeFg, IconData icon) =
         switch (monitor.phase) {
           ScheduledPhase.listeningCycle => (
@@ -102,14 +39,14 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
           ),
           ScheduledPhase.resting => (
             'Resting',
-            tokens.warningBg,
-            tokens.warningFg,
+            tokens.infoBg,
+            tokens.infoFg,
             Icons.bedtime_outlined,
           ),
           ScheduledPhase.waitingWindow => (
             'Waiting',
-            tokens.surfaceTint,
-            tokens.muted,
+            tokens.warningBg,
+            tokens.warningFg,
             Icons.schedule_rounded,
           ),
           ScheduledPhase.finalizing => (
@@ -126,11 +63,45 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
           ),
         };
 
-    final cycleCount = monitor.cycles.length +
-        (monitor.phase == ScheduledPhase.listeningCycle ? 1 : 0);
-    final progressText = plannedCycles != null
-        ? 'Cycle $cycleCount of $plannedCycles • ${monitor.totalDetections} detections • ${monitor.uniqueSpecies} species'
-        : 'Cycle $cycleCount • ${monitor.totalDetections} detections • ${monitor.uniqueSpecies} species';
+    final eyebrowLabel = switch (monitor.phase) {
+      ScheduledPhase.waitingWindow => 'STARTS IN',
+      ScheduledPhase.listeningCycle => 'CYCLE ENDS IN',
+      ScheduledPhase.resting => 'NEXT CYCLE IN',
+      ScheduledPhase.finalizing => 'FINALISING',
+      ScheduledPhase.idle => 'PAUSED',
+    };
+
+    String? startTargetLabel;
+    if (isWaiting && monitor.phaseRemaining > Duration.zero) {
+      final target = DateTime.now().add(monitor.phaseRemaining);
+      final today = sessionLocalDateKey(DateTime.now());
+      final targetDay = sessionLocalDateKey(target);
+      final dayDiff = targetDay.difference(today).inDays;
+      final dayWord = dayDiff == 0
+          ? 'Today'
+          : dayDiff == 1
+          ? 'Tomorrow'
+          : DateFormat('d MMM').format(target);
+      startTargetLabel = '$dayWord at ${formatSessionTime(context, target)}';
+    }
+
+    double? phaseProgress;
+    if (isListening && listenSeconds > 0) {
+      final elapsed = listenSeconds - monitor.phaseRemaining.inSeconds;
+      phaseProgress = (elapsed / listenSeconds).clamp(0.0, 1.0);
+    } else if (isResting && restSeconds > 0) {
+      final elapsed = restSeconds - monitor.phaseRemaining.inSeconds;
+      phaseProgress = (elapsed / restSeconds).clamp(0.0, 1.0);
+    }
+
+    final cycleCount = monitor.cycles.length + (isListening ? 1 : 0);
+    final progressText = isWaiting
+        ? (plannedCycles != null
+              ? '$plannedCycles cycles scheduled'
+              : 'Waiting for start window')
+        : (plannedCycles != null
+              ? 'Cycle $cycleCount of $plannedCycles • ${monitor.totalDetections} detections • ${monitor.uniqueSpecies} species'
+              : 'Cycle $cycleCount • ${monitor.totalDetections} detections • ${monitor.uniqueSpecies} species');
 
     final synced = monitor.cycles
         .where((c) => c.uploadStatus == CycleUploadStatus.uploaded)
@@ -141,6 +112,25 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
     final failed = monitor.cycles
         .where((c) => c.uploadStatus == CycleUploadStatus.failed)
         .length;
+
+    final String syncLabel;
+    final bool syncIsError = failed > 0;
+    if (!davConfigured) {
+      syncLabel = 'Local only';
+    } else if (monitor.cycles.isEmpty) {
+      syncLabel = 'Auto-upload ready';
+    } else if (failed > 0) {
+      syncLabel = '$synced synced • $uploading uploading • $failed failed';
+    } else {
+      syncLabel = '$synced synced • $uploading uploading';
+    }
+
+    final rhythmShort =
+        '${_fmtShortSec(listenSeconds)} on / ${restSeconds == 0 ? "no rest" : "${_fmtShortSec(restSeconds)} off"}';
+    final waitingWindowLine = plannedCycles != null
+        ? '$windowSummary • $rhythmShort ($plannedCycles cycles)'
+        : '$windowSummary • $rhythmShort';
+    final activeCompactLine = '$windowSummary • $rhythmShort';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -162,8 +152,13 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(icon, size: 15, color: badgeFg),
-                      const SizedBox(width: 6),
+                      if (isListening) ...[
+                        _PulsingStatusDot(color: tokens.accent),
+                        const SizedBox(width: 7),
+                      ] else ...[
+                        Icon(icon, size: 15, color: badgeFg),
+                        const SizedBox(width: 6),
+                      ],
                       Text(
                         badgeLabel,
                         style: TextStyle(
@@ -177,6 +172,16 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
+                  eyebrowLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: tokens.muted,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
                   _fmtCountdown(monitor.phaseRemaining),
                   style: TextStyle(
                     fontSize: 44,
@@ -186,15 +191,38 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                     height: 1.0,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Elapsed ${_fmtCountdown(monitor.totalElapsed)}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: tokens.muted,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(height: 8),
+                if (isWaiting && startTargetLabel != null)
+                  Text(
+                    startTargetLabel,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.muted,
+                    ),
+                  )
+                else if (!isWaiting) ...[
+                  Text(
+                    'Elapsed ${_fmtCountdown(monitor.totalElapsed)}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: tokens.muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
+                  if (phaseProgress != null) ...[
+                    const SizedBox(height: 12),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: phaseProgress,
+                        minHeight: 5,
+                        backgroundColor: tokens.surfaceTint,
+                        valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
+                      ),
+                    ),
+                  ],
+                ],
                 const SizedBox(height: 16),
                 Text(
                   progressText,
@@ -206,14 +234,12 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
-                  failed > 0
-                      ? '$synced synced • $uploading uploading • $failed failed'
-                      : '$synced synced • $uploading uploading',
+                  syncLabel,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: failed > 0
+                    color: syncIsError
                         ? Theme.of(context).colorScheme.error
                         : tokens.muted,
                     fontFeatures: const [FontFeature.tabularFigures()],
@@ -223,8 +249,71 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
             ),
           ),
         ),
-        if (monitor.cycles.isNotEmpty) ...[
-          const SizedBox(height: 14),
+        const SizedBox(height: 14),
+        if (isWaiting)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    presetLabel,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.text,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    waitingWindowLine,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: tokens.muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 14,
+                        color: tokens.muted,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          '$locationLabel • ${davConfigured ? "Auto-upload ready" : "Local only"}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: tokens.muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              activeCompactLine,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: tokens.muted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -232,7 +321,7 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Recent Cycles',
+                    'Latest Detections',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -240,27 +329,42 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  for (final c in monitor.cycles.reversed.take(3))
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          Text(
-                            'Cycle #${c.cycleNumber}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.text,
+                  if (monitor.recentDetections.isEmpty)
+                    Text(
+                      'Listening for bird calls…',
+                      style: TextStyle(fontSize: 13, color: tokens.mutedSoft),
+                    )
+                  else
+                    for (final d in monitor.recentDetections.take(3))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                d.commonName,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.text,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '${c.detectionCount} detections • ${c.uploadStatus.name}',
-                            style: TextStyle(fontSize: 12.5, color: tokens.muted),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Text(
+                              '${(d.confidence * 100).round()}% • ${formatSessionTime(context, d.timestamp)}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.muted,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
                 ],
               ),
             ),
@@ -270,11 +374,56 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
     );
   }
 
+  static String _fmtShortSec(int seconds) {
+    if (seconds < 60) return '${seconds}s';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return s == 0 ? '${m}m' : '${m}m ${s}s';
+  }
+
   static String _fmtCountdown(Duration d) {
     final h = d.inHours;
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+}
+
+class _PulsingStatusDot extends StatefulWidget {
+  final Color color;
+
+  const _PulsingStatusDot({required this.color});
+
+  @override
+  State<_PulsingStatusDot> createState() => _PulsingStatusDotState();
+}
+
+class _PulsingStatusDotState extends State<_PulsingStatusDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 950),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.35, end: 1.0).animate(_ctrl),
+      child: Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          color: widget.color,
+          shape: BoxShape.circle,
+        ),
+      ),
+    );
   }
 }
 
@@ -831,48 +980,74 @@ class _HoldToStopButtonState extends State<_HoldToStopButton>
 
   @override
   Widget build(BuildContext context) {
-    final baseColor = Theme.of(context).colorScheme.error;
-    final fillColor = Color.lerp(baseColor, Colors.black, 0.25) ?? baseColor;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final baseBg = tokens.dangerBg;
+    final dangerRed = tokens.dangerFg;
+
+    Widget buildLabel(Color color) {
+      return Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.stop_rounded, color: color, size: 20),
+            const SizedBox(width: 8),
+            Text(
+              'Hold to stop Auto ID',
+              style: TextStyle(
+                color: color,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Listener(
       onPointerDown: (_) => _onHoldStart(),
       onPointerUp: (_) => _onHoldEnd(),
       onPointerCancel: (_) => _onHoldEnd(),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(999),
-        child: SizedBox(
-          height: 52,
-          width: double.infinity,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ColoredBox(color: baseColor),
-              AnimatedBuilder(
-                animation: _controller,
-                builder: (context, _) => FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: _controller.value,
-                  child: ColoredBox(color: fillColor),
-                ),
-              ),
-              const Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.stop_rounded, color: Colors.white, size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Hold to stop Auto ID',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+      child: Container(
+        height: 52,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: baseBg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: dangerRed.withValues(alpha: 0.65),
+            width: 1.5,
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final progress = _controller.value;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  buildLabel(dangerRed),
+                  if (progress > 0)
+                    ClipRect(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: progress,
+                        child: ColoredBox(
+                          color: dangerRed,
+                          child: SizedBox(
+                            height: 52,
+                            width: MediaQuery.sizeOf(context).width - 32,
+                            child: buildLabel(Colors.white),
+                          ),
+                        ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),

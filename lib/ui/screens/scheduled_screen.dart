@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/recording_cycle.dart';
@@ -34,6 +35,31 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
 
   bool _refreshingGps = false;
   bool _starting = false;
+  bool _batteryOptIgnored = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkBatteryOptimization();
+  }
+
+  Future<void> _checkBatteryOptimization() async {
+    try {
+      final granted = await Permission.ignoreBatteryOptimizations.isGranted;
+      if (mounted) setState(() => _batteryOptIgnored = granted);
+    } catch (_) {
+      // Not supported on non-Android platforms or headless tests.
+    }
+  }
+
+  Future<void> _requestIgnoreBatteryOptimization() async {
+    try {
+      final status = await Permission.ignoreBatteryOptimizations.request();
+      if (mounted) setState(() => _batteryOptIgnored = status.isGranted);
+    } catch (_) {
+      // Ignore on unsupported platforms.
+    }
+  }
 
   Future<void> _refreshGps() async {
     if (_refreshingGps) return;
@@ -55,6 +81,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
               observerName: settings.defaultObserver,
             ),
           );
+      _checkBatteryOptimization();
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -201,13 +228,17 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
     return false;
   }
 
-  (String title, String? subtitle) _scheduleDisplay(
+  (String? eyebrow, String timeLine, String? ruleLine) _scheduleDisplay(
     BuildContext context,
     ScheduleConfig cfg,
     AppSettings settings,
   ) {
     if (cfg.scheduleType == ScheduleType.untilStopped) {
-      return ('Until stopped', 'Runs continuously until you stop it');
+      return (
+        'CONTINUOUS',
+        'Until stopped',
+        'Runs continuously until you stop it',
+      );
     }
     if (cfg.scheduleType == ScheduleType.sunriseSunset) {
       final startEv = cfg.startSolarEvent == SolarEvent.sunrise
@@ -229,7 +260,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
       final rule = '$startLabel to $endLabel';
       final hasCoords = settings.latitude != null && settings.longitude != null;
       if (!hasCoords) {
-        return (rule, 'GPS needed for exact clock times');
+        return ('GPS NEEDED', rule, 'Enable location for exact clock times');
       }
       final w = SolarCalculator.resolveWindow(
         cfg,
@@ -237,7 +268,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
         longitude: settings.longitude!,
       );
       if (w.start == null || w.end == null) {
-        return (rule, null);
+        return (null, rule, null);
       }
       final today = sessionLocalDateKey(DateTime.now());
       final startDay = sessionLocalDateKey(w.start!);
@@ -247,36 +278,48 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
       final overnight = endDay.isAfter(startDay);
       final dayDiff = startDay.difference(today).inDays;
       final dayPrefix = dayDiff == 0
-          ? 'Today'
+          ? 'TODAY'
           : dayDiff == 1
-          ? 'Tomorrow'
-          : DateFormat('d MMM').format(w.start!);
+          ? 'TOMORROW'
+          : DateFormat('d MMM').format(w.start!).toUpperCase();
+      final durShort = _formatWindowShort(w.end!.difference(w.start!));
       return (
-        '$startTime – ${overnight ? "Tomorrow " : ""}$endTime',
-        '$dayPrefix • $rule',
+        '$dayPrefix • $durShort WINDOW',
+        '$startTime → ${overnight ? "Tomorrow " : ""}$endTime',
+        rule,
       );
     }
 
     final start = cfg.fixedStart ?? DateTime.now();
     final end = cfg.fixedEnd ?? start.add(const Duration(hours: 2));
     if (!end.isAfter(start)) {
-      return ('End time must be after start time', null);
+      return (null, 'End time must be after start time', null);
     }
     final today = sessionLocalDateKey(DateTime.now());
     final startDay = sessionLocalDateKey(start);
     final endDay = sessionLocalDateKey(end);
     final dayDiff = startDay.difference(today).inDays;
     final dayPrefix = dayDiff == 0
-        ? 'Today'
+        ? 'TODAY'
         : dayDiff == 1
-        ? 'Tomorrow'
-        : DateFormat('d MMM').format(start);
+        ? 'TOMORROW'
+        : DateFormat('d MMM').format(start).toUpperCase();
     final overnight = endDay.isAfter(startDay);
-    final dur = _formatHumanDuration(end.difference(start));
+    final durShort = _formatWindowShort(end.difference(start));
     return (
-      '${formatSessionTime(context, start)} – ${overnight ? "Tomorrow " : ""}${formatSessionTime(context, end)}',
-      '$dayPrefix • $dur',
+      '$dayPrefix • $durShort WINDOW',
+      '${formatSessionTime(context, start)} → ${overnight ? "Tomorrow " : ""}${formatSessionTime(context, end)}',
+      'Fixed window',
     );
+  }
+
+  String _formatWindowShort(Duration d) {
+    final totalMin = d.inMinutes.clamp(0, 999999);
+    final h = totalMin ~/ 60;
+    final m = totalMin % 60;
+    if (h > 0 && m > 0) return '${h}H ${m}M';
+    if (h > 0) return '${h}H';
+    return '${m}M';
   }
 
   (String title, String subtitle) _rhythmDisplay(
@@ -285,22 +328,32 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
   ) {
     final profile = _detectRhythm(cfg);
     final name = _rhythmProfileName(profile);
-    final onStr = _formatSecondsLabel(cfg.cycleDurationSeconds);
+    final onStr = _formatSecondsShort(cfg.cycleDurationSeconds);
     final offStr = cfg.restDurationSeconds == 0
         ? 'no rest'
-        : '${_formatSecondsLabel(cfg.restDurationSeconds)} off';
+        : '${_formatSecondsShort(cfg.restDurationSeconds)} off';
     final total = cfg.cycleDurationSeconds + cfg.restDurationSeconds;
     final duty = total <= 0
         ? 100
         : ((cfg.cycleDurationSeconds / total) * 100).round();
 
+    final title = '$name ($onStr on / $offStr)';
     if (windowDuration == null || windowDuration <= Duration.zero) {
       final cyclesPerHr = total <= 0 ? 0 : (3600 / total).round();
-      return (name, '$onStr on, $offStr • $cyclesPerHr cycles/hr');
+      return (title, '$cyclesPerHr cycles/hr');
     }
     final activeSeconds = (windowDuration.inSeconds * (duty / 100)).round();
-    final activeLabel = _formatHumanDuration(Duration(seconds: activeSeconds));
-    return (name, '$onStr on, $offStr • ~$activeLabel active');
+    final activeLabel = _formatWindowShort(Duration(seconds: activeSeconds))
+        .toLowerCase();
+    return (title, '~$activeLabel active listening');
+  }
+
+  String _formatSecondsShort(int seconds) {
+    if (seconds < 60) return '${seconds}s';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    if (s == 0) return '${m}m';
+    return '${m}m ${s}s';
   }
 
   Future<void> _openSchedulePlanSheet() async {
@@ -1093,7 +1146,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
     final totalPlannedCycles = _estimateTotalCycles(cfg, windowDuration);
     final fixedInvalid =
         cfg.scheduleType == ScheduleType.fixedPeriod && windowDuration == null;
-    final (scheduleTitle, scheduleSubtitle) =
+    final (scheduleEyebrow, scheduleTimeLine, scheduleRuleLine) =
         _scheduleDisplay(context, cfg, settings);
     final (rhythmTitle, rhythmSubtitle) = _rhythmDisplay(cfg, windowDuration);
     final startsImmediately = _startsImmediately(cfg);
@@ -1110,13 +1163,30 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                 16,
                 16,
                 16,
-                bottomInset + 80,
+                bottomInset + (monitor.isRunning ? 120 : 80),
               ),
               children: [
                 if (monitor.isRunning)
                   _ActiveMonitoringDashboard(
                     monitor: monitor,
+                    presetLabel: switch (activePreset) {
+                      _AutoIdPreset.dawnChorus => 'Dawn Chorus',
+                      _AutoIdPreset.allDay => 'All Day Monitoring',
+                      _AutoIdPreset.continuous => 'Continuous Monitoring',
+                      _AutoIdPreset.custom => 'Custom Schedule',
+                    },
+                    windowSummary: scheduleEyebrow != null &&
+                            scheduleEyebrow.contains('•')
+                        ? '${scheduleEyebrow.split('•').first.trim().substring(0, 1)}${scheduleEyebrow.split('•').first.trim().substring(1).toLowerCase()} $scheduleTimeLine'
+                        : scheduleTimeLine,
                     plannedCycles: totalPlannedCycles,
+                    davConfigured: davConfigured && cfg.autoUploadWebdav,
+                    listenSeconds: cfg.cycleDurationSeconds,
+                    restSeconds: cfg.restDurationSeconds,
+                    locationLabel: hasCoords
+                        ? '${settings.latitude!.toStringAsFixed(3)}, ${settings.longitude!.toStringAsFixed(3)}'
+                              '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)}m)" : ""}'
+                        : 'Location unavailable',
                     tokens: tokens,
                   )
                 else ...[
@@ -1158,36 +1228,216 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Summary-First Plan Card
+              // Combined Schedule Plan, Listening Rhythm, Location & Weather Card
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _SummaryRow(
-                      icon: Icons.event_repeat_rounded,
-                      label: 'Schedule Plan',
-                      value: scheduleTitle,
-                      subtitle: scheduleSubtitle,
-                      valueColor: fixedInvalid
-                          ? Theme.of(context).colorScheme.error
-                          : tokens.text,
-                      tokens: tokens,
+                    // Read-only Schedule Plan hero section
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Schedule Plan',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.text,
+                            ),
+                          ),
+                          if (scheduleEyebrow != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              scheduleEyebrow,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.6,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 4),
+                          Text(
+                            scheduleTimeLine,
+                            style: TextStyle(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w700,
+                              color: fixedInvalid
+                                  ? Theme.of(context).colorScheme.error
+                                  : tokens.text,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              height: 1.15,
+                            ),
+                          ),
+                          if (scheduleRuleLine != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              scheduleRuleLine,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                     Divider(height: 1, color: tokens.border),
-                    _SummaryRow(
-                      icon: Icons.loop_rounded,
-                      label: 'Rhythm',
-                      value: rhythmTitle,
-                      subtitle: rhythmSubtitle,
-                      tokens: tokens,
+
+                    // Tappable Listening Rhythm row
+                    InkWell(
                       onTap: _openRhythmSheet,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Listening Rhythm',
+                                    style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.text,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    rhythmTitle,
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: tokens.text,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    rhythmSubtitle,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: tokens.muted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: tokens.mutedSoft,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Divider(height: 1, color: tokens.border),
+
+                    // Inline Location & Weather details
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.location_on_outlined,
+                                size: 16,
+                                color: tokens.muted,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  hasCoords
+                                      ? '${settings.latitude!.toStringAsFixed(5)}, ${settings.longitude!.toStringAsFixed(5)}'
+                                            '${settings.gpsAccuracyMeters != null ? " • ±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m" : ""}'
+                                      : 'Location unavailable',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: tokens.text,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: _refreshingGps ? null : _refreshGps,
+                                customBorder: const CircleBorder(),
+                                child: Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: tokens.surfaceTint,
+                                  ),
+                                  child: _refreshingGps
+                                      ? Padding(
+                                          padding: const EdgeInsets.all(7),
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: tokens.accent,
+                                          ),
+                                        )
+                                      : Icon(
+                                          Icons.refresh_rounded,
+                                          size: 16,
+                                          color: tokens.accentText,
+                                        ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Divider(height: 1, color: tokens.border),
+                          ),
+                          Consumer(
+                            builder: (context, ref, _) {
+                              final weather = ref
+                                  .watch(weatherSnapshotProvider)
+                                  .value;
+                              return WeatherSummaryLine.fromSnapshot(
+                                weather: settings.weatherEnabled
+                                    ? weather
+                                    : null,
+                                useMetricUnits: settings.useMetricUnits,
+                                tokens: tokens,
+                                fallbackText: !settings.weatherEnabled
+                                    ? 'Weather disabled'
+                                    : 'Weather unavailable',
+                              );
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
 
-              // Inline Location, Weather & WebDAV Card
+              // Dedicated WebDAV Card
               Card(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -1197,81 +1447,6 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.location_on_outlined,
-                            size: 16,
-                            color: tokens.muted,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              hasCoords
-                                  ? '${settings.latitude!.toStringAsFixed(5)}, ${settings.longitude!.toStringAsFixed(5)}'
-                                        '${settings.gpsAccuracyMeters != null ? " • ±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m" : ""}'
-                                  : 'Location unavailable',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: tokens.text,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          InkWell(
-                            onTap: _refreshingGps ? null : _refreshGps,
-                            customBorder: const CircleBorder(),
-                            child: Container(
-                              width: 30,
-                              height: 30,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: tokens.surfaceTint,
-                              ),
-                              child: _refreshingGps
-                                  ? Padding(
-                                      padding: const EdgeInsets.all(7),
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: tokens.accent,
-                                      ),
-                                    )
-                                  : Icon(
-                                      Icons.refresh_rounded,
-                                      size: 16,
-                                      color: tokens.accentText,
-                                    ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Divider(height: 1, color: tokens.border),
-                      ),
-                      Consumer(
-                        builder: (context, ref, _) {
-                          final weather = ref
-                              .watch(weatherSnapshotProvider)
-                              .value;
-                          return WeatherSummaryLine.fromSnapshot(
-                            weather: settings.weatherEnabled ? weather : null,
-                            useMetricUnits: settings.useMetricUnits,
-                            tokens: tokens,
-                            fallbackText: !settings.weatherEnabled
-                                ? 'Weather disabled'
-                                : 'Weather unavailable',
-                          );
-                        },
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Divider(height: 1, color: tokens.border),
-                      ),
                       if (davConfigured)
                         Row(
                           children: [
@@ -1375,8 +1550,66 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
               right: 16,
               bottom: bottomInset + 12,
               child: monitor.isRunning
-                  ? _HoldToStopButton(
-                      onConfirmed: controller.stopScheduledSession,
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_batteryOptIgnored)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              'Safe to lock screen — monitoring runs in the background.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Material(
+                              color: tokens.warningBg,
+                              borderRadius: BorderRadius.circular(12),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: _requestIgnoreBatteryOptimization,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.battery_alert_rounded,
+                                        size: 16,
+                                        color: tokens.warningIcon,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          'Battery optimization is on — tap to allow background runs',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: tokens.warningFg,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        _HoldToStopButton(
+                          onConfirmed: controller.stopScheduledSession,
+                        ),
+                      ],
                     )
                   : FilledButton(
                       style: FilledButton.styleFrom(
