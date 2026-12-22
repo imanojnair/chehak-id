@@ -91,6 +91,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
   final Color glassBorder;
   final Color ambientPrimary;
   final Color ambientSecondary;
+  final Color warningBg;
+  final Color warningFg;
+  final Color warningIcon;
+  final Color infoBg;
+  final Color infoFg;
+  final Color dangerBg;
+  final Color dangerFg;
 
   const ChehakTokens({
     required this.bg,
@@ -111,6 +118,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     required this.glassBorder,
     required this.ambientPrimary,
     required this.ambientSecondary,
+    required this.warningBg,
+    required this.warningFg,
+    required this.warningIcon,
+    required this.infoBg,
+    required this.infoFg,
+    required this.dangerBg,
+    required this.dangerFg,
   });
 
   static const light = ChehakTokens(
@@ -132,6 +146,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     glassBorder: Color(0x99FFFFFF),
     ambientPrimary: Color(0x3639A968),
     ambientSecondary: Color(0x2EB6CCA2),
+    warningBg: Color(0xFFFFF4DC),
+    warningFg: Color(0xFF805A00),
+    warningIcon: Color(0xFF9A6700),
+    infoBg: Color(0xFFE3F2FD),
+    infoFg: Color(0xFF1565C0),
+    dangerBg: Color(0xFFFDECEA),
+    dangerFg: Color(0xFFB3261E),
   );
 
   static const dark = ChehakTokens(
@@ -153,6 +174,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     glassBorder: Color(0x30AEE8C5),
     ambientPrimary: Color(0x3D1E7844),
     ambientSecondary: Color(0x2E2E5940),
+    warningBg: Color(0xFF3A2E12),
+    warningFg: Color(0xFFFDD663),
+    warningIcon: Color(0xFFF5B82E),
+    infoBg: Color(0xFF132A3E),
+    infoFg: Color(0xFF90CAF9),
+    dangerBg: Color(0xFF3D1917),
+    dangerFg: Color(0xFFF28B82),
   );
 
   @override
@@ -175,6 +203,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     Color? glassBorder,
     Color? ambientPrimary,
     Color? ambientSecondary,
+    Color? warningBg,
+    Color? warningFg,
+    Color? warningIcon,
+    Color? infoBg,
+    Color? infoFg,
+    Color? dangerBg,
+    Color? dangerFg,
   }) {
     return ChehakTokens(
       bg: bg ?? this.bg,
@@ -195,6 +230,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
       glassBorder: glassBorder ?? this.glassBorder,
       ambientPrimary: ambientPrimary ?? this.ambientPrimary,
       ambientSecondary: ambientSecondary ?? this.ambientSecondary,
+      warningBg: warningBg ?? this.warningBg,
+      warningFg: warningFg ?? this.warningFg,
+      warningIcon: warningIcon ?? this.warningIcon,
+      infoBg: infoBg ?? this.infoBg,
+      infoFg: infoFg ?? this.infoFg,
+      dangerBg: dangerBg ?? this.dangerBg,
+      dangerFg: dangerFg ?? this.dangerFg,
     );
   }
 
@@ -220,6 +262,13 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
       glassBorder: Color.lerp(glassBorder, other.glassBorder, t)!,
       ambientPrimary: Color.lerp(ambientPrimary, other.ambientPrimary, t)!,
       ambientSecondary: Color.lerp(ambientSecondary, other.ambientSecondary, t)!,
+      warningBg: Color.lerp(warningBg, other.warningBg, t)!,
+      warningFg: Color.lerp(warningFg, other.warningFg, t)!,
+      warningIcon: Color.lerp(warningIcon, other.warningIcon, t)!,
+      infoBg: Color.lerp(infoBg, other.infoBg, t)!,
+      infoFg: Color.lerp(infoFg, other.infoFg, t)!,
+      dangerBg: Color.lerp(dangerBg, other.dangerBg, t)!,
+      dangerFg: Color.lerp(dangerFg, other.dangerFg, t)!,
     );
   }
 }
@@ -259,7 +308,8 @@ abstract final class AppTheme {
       cardTheme: CardThemeData(
         color: t.glassFill,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
+        elevation: 2,
+        shadowColor: Colors.black.withValues(alpha: 0.10),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
@@ -366,7 +416,8 @@ abstract final class AppTheme {
       cardTheme: CardThemeData(
         color: t.glassFill,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
+        elevation: 2,
+        shadowColor: Colors.black.withValues(alpha: 0.10),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),

@@ -100,7 +100,6 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Field Log'), findsOneWidget);
       expect(find.byTooltip('Refresh'), findsNothing);
       expect(find.byType(MiniBirdIcon), findsNWidgets(2));
       final speciesIcon = tester.widget<MiniBirdIcon>(
@@ -239,13 +238,13 @@ void main() {
       await tester.tap(find.text('Local'));
       await tester.pump();
       expect(find.text('Local session (not uploaded)'), findsOneWidget);
-      expect(find.text('Field Log'), findsOneWidget);
+      expect(find.byTooltip('Filter by date'), findsOneWidget);
 
       // Tapping the Synced badge shows the uploaded tooltip without navigating.
       await tester.tap(find.text('Synced'));
       await tester.pump();
       expect(find.text('Uploaded to server'), findsOneWidget);
-      expect(find.text('Field Log'), findsOneWidget);
+      expect(find.byTooltip('Filter by date'), findsOneWidget);
 
       // Filtered empty state shows date context and Clear filter pill.
       await tester.tap(find.byTooltip('Filter by date'));

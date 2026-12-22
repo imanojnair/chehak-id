@@ -51,8 +51,6 @@ class SessionSyncStatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     final effectiveStatus =
         isUploading ? SessionUploadStatus.uploading : status;
 
@@ -71,32 +69,32 @@ class SessionSyncStatusBadge extends StatelessWidget {
       SessionUploadStatus.pending => (
         'Queued',
         Icons.cloud_queue_rounded,
-        isDark ? const Color(0xFF17304A) : const Color(0xFFE3F2FD),
-        isDark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0),
+        tokens.infoBg,
+        tokens.infoFg,
       ),
       SessionUploadStatus.uploading => (
         'Uploading',
         Icons.cloud_upload_outlined,
-        isDark ? const Color(0xFF17304A) : const Color(0xFFE3F2FD),
-        isDark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0),
+        tokens.infoBg,
+        tokens.infoFg,
       ),
       SessionUploadStatus.failed => (
         'Failed',
         Icons.cloud_off_rounded,
-        isDark ? const Color(0xFF421C1A) : const Color(0xFFFEECEB),
-        isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E),
+        tokens.dangerBg,
+        tokens.dangerFg,
       ),
       SessionUploadStatus.partial => (
         'Partial',
         Icons.sync_problem_rounded,
-        isDark ? const Color(0xFF3D3114) : const Color(0xFFFFF3D0),
-        isDark ? const Color(0xFFFFD875) : const Color(0xFF805A00),
+        tokens.warningBg,
+        tokens.warningFg,
       ),
       SessionUploadStatus.notUploaded => (
         'Local',
         Icons.cloud_off_outlined,
-        isDark ? const Color(0xFF3D3114) : const Color(0xFFFFF3D0),
-        isDark ? const Color(0xFFFFD875) : const Color(0xFF805A00),
+        tokens.warningBg,
+        tokens.warningFg,
       ),
     };
 

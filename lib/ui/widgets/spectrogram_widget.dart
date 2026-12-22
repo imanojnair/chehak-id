@@ -32,16 +32,6 @@ class ScrollingSpectrogram extends StatelessWidget {
           end: Alignment.bottomCenter,
           colors: [bgStart, bgEnd],
         ),
-        border: Border(
-          top: BorderSide(
-            color: isListening ? tokens.accent : tokens.borderStrong,
-            width: isListening ? 1.5 : 1.0,
-          ),
-          bottom: BorderSide(
-            color: isListening ? tokens.accent : tokens.borderStrong,
-            width: isListening ? 1.5 : 1.0,
-          ),
-        ),
       ),
       child: Stack(
         children: [
@@ -73,22 +63,34 @@ class ScrollingSpectrogram extends StatelessWidget {
           Positioned(
             right: 10,
             top: 8,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: tokens.surface.withValues(alpha: 0.84),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: tokens.border),
-              ),
-              child: Text(
-                isListening ? '${levelDb.toStringAsFixed(0)} dBFS' : 'IDLE',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: isListening ? tokens.accentText : tokens.muted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isListening) ...[
+                  const _PulsingRecordingDot(),
+                  const SizedBox(width: 6),
+                ],
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.surface.withValues(alpha: 0.84),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: tokens.border),
+                  ),
+                  child: Text(
+                    isListening ? '${levelDb.toStringAsFixed(0)} dBFS' : 'IDLE',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: isListening ? tokens.accentText : tokens.muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
           if (!isListening && columns.isEmpty)
@@ -284,4 +286,42 @@ class _SpectrogramPainter extends CustomPainter {
       !identical(oldDelegate.columns, columns) ||
       oldDelegate.isDark != isDark ||
       oldDelegate.gridColor != gridColor;
+}
+
+class _PulsingRecordingDot extends StatefulWidget {
+  const _PulsingRecordingDot();
+
+  @override
+  State<_PulsingRecordingDot> createState() => _PulsingRecordingDotState();
+}
+
+class _PulsingRecordingDotState extends State<_PulsingRecordingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 800),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.25, end: 1.0).animate(
+        CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+      ),
+      child: Container(
+        width: 9,
+        height: 9,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Color(0xFFDC2626),
+        ),
+      ),
+    );
+  }
 }

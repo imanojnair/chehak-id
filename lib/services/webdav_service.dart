@@ -568,8 +568,7 @@ class WebDavService {
       await SettingsStorage.saveWebDavConfig(
         config.copyWith(
           lastSuccessAt: now,
-          lastSuccessMessage:
-              'Uploaded $uploaded item(s) at ${DateFormat('HH:mm').format(now)}',
+          lastSuccessMessage: 'Uploaded $uploaded item(s)',
         ),
       );
     }

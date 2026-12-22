@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +16,7 @@ import '../../services/database_service.dart';
 import '../../services/device_health_service.dart';
 import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
+import '../widgets/chehak_bottom_sheet_frame.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
 import 'explore_screen.dart';
@@ -34,11 +37,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String? _expandedSectionId;
   int _lastHandledJumpSeq = 0;
 
+  final _observerController = TextEditingController();
   final _davUrlController = TextEditingController();
   final _davFolderController = TextEditingController();
   final _davUserController = TextEditingController();
   final _davPassController = TextEditingController();
 
+  bool _seededObserver = false;
+  Timer? _observerDebounce;
   bool _seededDav = false;
   bool _obscurePassword = true;
   _DavButtonState _davButtonState = _DavButtonState.initial;
@@ -70,11 +76,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   void dispose() {
+    _observerDebounce?.cancel();
+    _observerController.dispose();
     _davUrlController.dispose();
     _davFolderController.dispose();
     _davUserController.dispose();
     _davPassController.dispose();
     super.dispose();
+  }
+
+  void _seedObserver(AppSettings s) {
+    if (_seededObserver) return;
+    _observerController.text = s.defaultObserver;
+    _seededObserver = true;
   }
 
   void _seedDav(WebDavConfig d) {
@@ -211,139 +225,105 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     BuildContext context,
     ChehakTokens tokens,
   ) {
-    return showDialog<void>(
+    return showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 380),
-          child: GlassContainer(
-            blur: 24,
-            borderRadius: BorderRadius.circular(22),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-            child: Consumer(
-              builder: (context, ref, _) {
-                final cur =
-                    ref.watch(webDavConfigProvider).value ??
-                    const WebDavConfig();
-                final davNotifier = ref.read(webDavConfigProvider.notifier);
-                return SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Upload Config',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.text,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => Navigator.of(dialogContext).pop(),
-                            icon: Icon(
-                              Icons.close_rounded,
-                              color: tokens.muted,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      _TooltipSwitchTile(
-                        title: 'Package as zip',
-                        tooltip: 'Bundle selected exports into a .zip archive.',
-                        value: cur.packageAsChehakZip,
-                        onChanged: (v) => davNotifier.updateConfig(
-                          (c) => c.copyWith(packageAsChehakZip: v),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Include',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.text,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          FilterChip(
-                            label: const Text('Audio'),
-                            selected: cur.uploadAudio,
-                            onSelected: (v) => davNotifier.updateConfig(
-                              (c) => c.copyWith(uploadAudio: v),
-                            ),
-                          ),
-                          FilterChip(
-                            label: const Text('JSON'),
-                            selected: cur.uploadJson,
-                            onSelected: (v) => davNotifier.updateConfig(
-                              (c) => c.copyWith(uploadJson: v),
-                            ),
-                          ),
-                          FilterChip(
-                            label: const Text('Raven Selections'),
-                            selected: cur.uploadRavenSelections,
-                            onSelected: (v) => davNotifier.updateConfig(
-                              (c) => c.copyWith(uploadRavenSelections: v),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Upload on Wi-Fi only'),
-                        value: cur.wifiOnly,
-                        onChanged: (v) => davNotifier.updateConfig(
-                          (c) => c.copyWith(wifiOnly: v),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Max Retries: ${cur.maxRetries}',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      Slider(
-                        min: 1,
-                        max: 10,
-                        divisions: 9,
-                        value: cur.maxRetries.clamp(1, 10).toDouble(),
-                        onChanged: (v) => davNotifier.updateConfig(
-                          (c) => c.copyWith(maxRetries: v.round()),
-                        ),
-                      ),
-                      Text(
-                        'Delay Between Retries: ${cur.retryDelaySeconds}s',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      Slider(
-                        min: 5,
-                        max: 60,
-                        divisions: 11,
-                        value: cur.retryDelaySeconds.clamp(5, 60).toDouble(),
-                        onChanged: (v) => davNotifier.updateConfig(
-                          (c) => c.copyWith(retryDelaySeconds: v.round()),
-                        ),
-                      ),
-                    ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _SettingsSheetFrame(
+        title: 'Upload Config',
+        tokens: tokens,
+        child: Consumer(
+          builder: (context, ref, _) {
+            final cur =
+                ref.watch(webDavConfigProvider).value ?? const WebDavConfig();
+            final davNotifier = ref.read(webDavConfigProvider.notifier);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _TooltipSwitchTile(
+                  title: 'Package as zip',
+                  tooltip: 'Bundle selected exports into a .zip archive.',
+                  value: cur.packageAsChehakZip,
+                  onChanged: (v) => davNotifier.updateConfig(
+                    (c) => c.copyWith(packageAsChehakZip: v),
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Include',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.text,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilterChip(
+                      label: const Text('Audio'),
+                      selected: cur.uploadAudio,
+                      onSelected: (v) => davNotifier.updateConfig(
+                        (c) => c.copyWith(uploadAudio: v),
+                      ),
+                    ),
+                    FilterChip(
+                      label: const Text('JSON'),
+                      selected: cur.uploadJson,
+                      onSelected: (v) => davNotifier.updateConfig(
+                        (c) => c.copyWith(uploadJson: v),
+                      ),
+                    ),
+                    FilterChip(
+                      label: const Text('Raven Selections'),
+                      selected: cur.uploadRavenSelections,
+                      onSelected: (v) => davNotifier.updateConfig(
+                        (c) => c.copyWith(uploadRavenSelections: v),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Upload on Wi-Fi only'),
+                  value: cur.wifiOnly,
+                  onChanged: (v) =>
+                      davNotifier.updateConfig((c) => c.copyWith(wifiOnly: v)),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Max Retries: ${cur.maxRetries}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Slider(
+                  min: 1,
+                  max: 10,
+                  divisions: 9,
+                  value: cur.maxRetries.clamp(1, 10).toDouble(),
+                  onChanged: (v) => davNotifier.updateConfig(
+                    (c) => c.copyWith(maxRetries: v.round()),
+                  ),
+                ),
+                Text(
+                  'Delay Between Retries: ${cur.retryDelaySeconds}s',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Slider(
+                  min: 5,
+                  max: 60,
+                  divisions: 11,
+                  value: cur.retryDelaySeconds.clamp(5, 60).toDouble(),
+                  onChanged: (v) => davNotifier.updateConfig(
+                    (c) => c.copyWith(retryDelaySeconds: v.round()),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -361,79 +341,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     BuildContext context,
     ChehakTokens tokens,
   ) {
-    return showDialog<void>(
+    return showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 380),
-          child: GlassContainer(
-            blur: 24,
-            borderRadius: BorderRadius.circular(22),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
-            child: Consumer(
-              builder: (context, ref, _) {
-                final s =
-                    ref.watch(appSettingsProvider).value ?? const AppSettings();
-                final notifier = ref.read(appSettingsProvider.notifier);
-                return SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Sound Categories to Detect',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.text,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => Navigator.of(dialogContext).pop(),
-                            icon: Icon(
-                              Icons.close_rounded,
-                              color: tokens.muted,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      for (final category in ExclusionCategory.values)
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(category.label),
-                          subtitle: category == ExclusionCategory.nonAnimal
-                              ? const Text(
-                                  'Also report sounds such as engines, sirens, chain saws & music',
-                                )
-                              : null,
-                          value: !s.excludedCategories.contains(category),
-                          onChanged: (detect) {
-                            notifier.updateSettings((cur) {
-                              final next = {...cur.excludedCategories};
-                              if (detect) {
-                                next.remove(category);
-                              } else {
-                                next.add(category);
-                              }
-                              return cur.copyWith(excludedCategories: next);
-                            });
-                          },
-                        ),
-                    ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _SettingsSheetFrame(
+        title: 'Sound Categories to Detect',
+        tokens: tokens,
+        child: Consumer(
+          builder: (context, ref, _) {
+            final s =
+                ref.watch(appSettingsProvider).value ?? const AppSettings();
+            final notifier = ref.read(appSettingsProvider.notifier);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final category in ExclusionCategory.values)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(category.label),
+                    subtitle: category == ExclusionCategory.nonAnimal
+                        ? const Text(
+                            'Also report sounds such as engines, sirens, chain saws & music',
+                          )
+                        : null,
+                    value: !s.excludedCategories.contains(category),
+                    onChanged: (detect) {
+                      notifier.updateSettings((cur) {
+                        final next = {...cur.excludedCategories};
+                        if (detect) {
+                          next.remove(category);
+                        } else {
+                          next.add(category);
+                        }
+                        return cur.copyWith(excludedCategories: next);
+                      });
+                    },
                   ),
-                );
-              },
-            ),
-          ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -453,97 +401,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _showAlertsDialog(BuildContext context, ChehakTokens tokens) {
-    return showDialog<void>(
+    return showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 380),
-          child: GlassContainer(
-            blur: 24,
-            borderRadius: BorderRadius.circular(22),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
-            child: Consumer(
-              builder: (context, ref, _) {
-                final s =
-                    ref.watch(appSettingsProvider).value ?? const AppSettings();
-                final notifier = ref.read(appSettingsProvider.notifier);
-                return SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Alerts & Notifications',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.text,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => Navigator.of(dialogContext).pop(),
-                            icon: Icon(
-                              Icons.close_rounded,
-                              color: tokens.muted,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('New Species Detected'),
-                        value: s.notifyNewSpecies,
-                        onChanged: (v) => notifier.updateSettings(
-                          (cur) => cur.copyWith(notifyNewSpecies: v),
-                        ),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Monitoring Failures'),
-                        value: s.notifyMonitoringFailure,
-                        onChanged: (v) => notifier.updateSettings(
-                          (cur) => cur.copyWith(notifyMonitoringFailure: v),
-                        ),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('WebDAV Upload Failures'),
-                        value: s.notifyUploadFailure,
-                        onChanged: (v) => notifier.updateSettings(
-                          (cur) => cur.copyWith(notifyUploadFailure: v),
-                        ),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Low Storage Warnings'),
-                        value: s.notifyStorageWarning,
-                        onChanged: (v) => notifier.updateSettings(
-                          (cur) => cur.copyWith(notifyStorageWarning: v),
-                        ),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Device Overheating Alerts (≥42°C)'),
-                        value: s.notifyOverheating,
-                        onChanged: (v) => notifier.updateSettings(
-                          (cur) => cur.copyWith(notifyOverheating: v),
-                        ),
-                      ),
-                    ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _SettingsSheetFrame(
+        title: 'Alerts & Notifications',
+        tokens: tokens,
+        child: Consumer(
+          builder: (context, ref, _) {
+            final s =
+                ref.watch(appSettingsProvider).value ?? const AppSettings();
+            final notifier = ref.read(appSettingsProvider.notifier);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('New Species Detected'),
+                  value: s.notifyNewSpecies,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(notifyNewSpecies: v),
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Monitoring Failures'),
+                  value: s.notifyMonitoringFailure,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(notifyMonitoringFailure: v),
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('WebDAV Upload Failures'),
+                  value: s.notifyUploadFailure,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(notifyUploadFailure: v),
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Low Storage Warnings'),
+                  value: s.notifyStorageWarning,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(notifyStorageWarning: v),
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Device Overheating Alerts (≥42°C)'),
+                  value: s.notifyOverheating,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(notifyOverheating: v),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -625,12 +541,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     final isOverheating = health != null && health.temperatureC >= 42;
 
+    if (ref.watch(appSettingsProvider).hasValue) {
+      _seedObserver(settings);
+    }
     _seedDav(dav);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const ChehakMasthead(),
-      body: ChehakGlassBackdrop(
-        child: ListView(
+      body: ListView(
           padding: EdgeInsets.fromLTRB(
             16,
             16,
@@ -638,28 +557,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             104 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            Text(
-              'Settings',
-              style: TextStyle(
-                fontFamily: AppTheme.serifFont,
-                fontSize: 30,
-                fontWeight: FontWeight.w700,
-                color: tokens.text,
-                letterSpacing: -0.6,
-                height: 1.15,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Configure bird identification, server sync & device monitoring',
-              style: TextStyle(
-                fontSize: 13.5,
-                color: tokens.muted,
-                height: 1.35,
-              ),
-            ),
-            const SizedBox(height: 18),
-
             GlassContainer(
               blur: 14,
               borderRadius: BorderRadius.circular(20),
@@ -678,6 +575,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          TextField(
+                            controller: _observerController,
+                            textCapitalization: TextCapitalization.words,
+                            textInputAction: TextInputAction.done,
+                            onChanged: (v) {
+                              _observerDebounce?.cancel();
+                              final trimmed = v.trim();
+                              if (trimmed.isEmpty) return;
+                              _observerDebounce = Timer(
+                                const Duration(milliseconds: 300),
+                                () {
+                                  notifier.updateSettings(
+                                    (s) => s.copyWith(defaultObserver: trimmed),
+                                  );
+                                },
+                              );
+                            },
+                            onSubmitted: (v) {
+                              _observerDebounce?.cancel();
+                              final trimmed = v.trim();
+                              final next = trimmed.isEmpty
+                                  ? 'Field Observer'
+                                  : trimmed;
+                              if (trimmed.isEmpty) {
+                                _observerController.text = next;
+                              }
+                              notifier.updateSettings(
+                                (s) => s.copyWith(defaultObserver: next),
+                              );
+                            },
+                            decoration: const InputDecoration(
+                              labelText: 'Observer Name',
+                              hintText: 'Field Observer',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
                           Row(
                             children: [
                               Expanded(
@@ -1175,17 +1110,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ? tokens.mutedSoft
                           : (dav.isConfigured
                                 ? tokens.accent
-                                : const Color(0xFFB37B00)),
+                                : tokens.warningIcon),
                       backgroundColor: !dav.enabled
                           ? tokens.surfaceTint.withValues(alpha: 0.7)
                           : (dav.isConfigured
                                 ? tokens.accentSoft
-                                : const Color(0xFFFFF4DC)),
+                                : tokens.warningBg),
                       textColor: !dav.enabled
                           ? tokens.muted
                           : (dav.isConfigured
                                 ? tokens.accentText
-                                : const Color(0xFF8A5D00)),
+                                : tokens.warningFg),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -1349,6 +1284,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           ],
                                         ),
                                         const SizedBox(height: 10),
+                                        Consumer(
+                                          builder: (context, ref, _) {
+                                            final schedCfg = ref
+                                                .watch(scheduleConfigProvider)
+                                                .value;
+                                            if (!dav.isConfigured ||
+                                                schedCfg == null) {
+                                              return const SizedBox.shrink();
+                                            }
+                                            return Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 6,
+                                              ),
+                                              child: _TooltipSwitchTile(
+                                                title: 'Auto-upload each cycle',
+                                                tooltip:
+                                                    'Automatically queue and upload each completed Auto ID cycle to WebDAV.',
+                                                value: schedCfg.autoUploadWebdav,
+                                                onChanged: (v) => ref
+                                                    .read(
+                                                      scheduleConfigProvider
+                                                          .notifier,
+                                                    )
+                                                    .updateConfig(
+                                                      (c) => c.copyWith(
+                                                        autoUploadWebdav: v,
+                                                      ),
+                                                    ),
+                                              ),
+                                            );
+                                          },
+                                        ),
                                         _GlassSelectButton(
                                           label: 'Upload Config',
                                           valueLabel: _uploadConfigSummary(dav),
@@ -1766,7 +1733,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             const SizedBox(height: 24),
           ],
         ),
-      ),
     );
   }
 }
@@ -2280,6 +2246,27 @@ class _GlassSelectButton extends StatelessWidget {
   }
 }
 
+class _SettingsSheetFrame extends StatelessWidget {
+  final String title;
+  final ChehakTokens tokens;
+  final Widget child;
+
+  const _SettingsSheetFrame({
+    required this.title,
+    required this.tokens,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ChehakBottomSheetFrame(
+      title: title,
+      tokens: tokens,
+      child: child,
+    );
+  }
+}
+
 Future<T?> _showGlassPickerDialog<T>({
   required BuildContext context,
   required String title,
@@ -2287,114 +2274,86 @@ Future<T?> _showGlassPickerDialog<T>({
   required T selectedValue,
   required ChehakTokens tokens,
 }) {
-  return showDialog<T>(
+  return showModalBottomSheet<T>(
     context: context,
-    builder: (dialogContext) => Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: GlassContainer(
-          blur: 24,
-          borderRadius: BorderRadius.circular(22),
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.text,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      icon: Icon(Icons.close_rounded, color: tokens.muted),
-                    ),
-                  ],
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) => _SettingsSheetFrame(
+      title: title,
+      tokens: tokens,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final opt in options)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: opt.value == selectedValue
+                    ? tokens.accentSoft
+                    : tokens.surfaceTint,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: opt.value == selectedValue
+                        ? tokens.accent
+                        : tokens.border,
+                  ),
                 ),
-                const SizedBox(height: 8),
-                for (final opt in options)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Material(
-                      color: opt.value == selectedValue
-                          ? tokens.accentSoft.withValues(alpha: 0.72)
-                          : tokens.glassFill,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(
-                          color: opt.value == selectedValue
-                              ? tokens.accent.withValues(alpha: 0.35)
-                              : tokens.glassBorder,
-                        ),
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => Navigator.of(dialogContext).pop(opt.value),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Row(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => Navigator.of(sheetContext).pop(opt.value),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      opt.title,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        color: opt.value == selectedValue
-                                            ? tokens.accentText
-                                            : tokens.text,
-                                      ),
-                                    ),
-                                    if (opt.subtitle != null) ...[
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        opt.subtitle!,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: tokens.muted,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
+                              Text(
+                                opt.title,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: opt.value == selectedValue
+                                      ? tokens.accentText
+                                      : tokens.text,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Icon(
-                                opt.value == selectedValue
-                                    ? Icons.check_circle_rounded
-                                    : Icons.radio_button_unchecked_rounded,
-                                size: 20,
-                                color: opt.value == selectedValue
-                                    ? tokens.accent
-                                    : tokens.mutedSoft,
-                              ),
+                              if (opt.subtitle != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  opt.subtitle!,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: tokens.muted,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          opt.value == selectedValue
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          size: 20,
+                          color: opt.value == selectedValue
+                              ? tokens.accent
+                              : tokens.mutedSoft,
+                        ),
+                      ],
                     ),
                   ),
-              ],
+                ),
+              ),
             ),
-          ),
-        ),
+        ],
       ),
     ),
   );

@@ -206,25 +206,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
         visibleSessions.isNotEmpty && selectedCount == visibleSessions.length;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const ChehakMasthead(),
-      body: ChehakGlassBackdrop(
-        child: Column(
+      body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Text(
-                'Field Log',
-                style: TextStyle(
-                  fontFamily: AppTheme.serifFont,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.text,
-                  letterSpacing: -0.6,
-                  height: 1.15,
-                ),
-              ),
-            ),
             if (_isSelectionMode)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -564,7 +550,6 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             ),
           ],
         ),
-      ),
     );
   }
 
@@ -648,7 +633,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   backgroundColor: isSelected
                       ? tokens.accent
                       : (isInterrupted
-                            ? const Color(0xFFFFF4DC)
+                            ? tokens.warningBg
                             : tokens.accentSoft),
                   child: Icon(
                     isSelected
@@ -663,7 +648,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                     color: isSelected
                         ? Colors.white
                         : (isInterrupted
-                              ? const Color(0xFF9A6700)
+                              ? tokens.warningIcon
                               : tokens.accentText),
                   ),
                 ),
@@ -721,16 +706,16 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFF4DC),
+                                color: tokens.warningBg,
                                 border: Border.all(color: tokens.glassBorder),
                                 borderRadius: BorderRadius.circular(999),
                               ),
-                              child: const Text(
+                              child: Text(
                                 'Interrupted',
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
-                                  color: Color(0xFF9A6700),
+                                  color: tokens.warningIcon,
                                 ),
                               ),
                             ),

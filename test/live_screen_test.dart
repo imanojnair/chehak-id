@@ -56,7 +56,7 @@ void main() {
               const LiveListeningState(
                 isListening: true,
                 levelDb: -80,
-                statusMessage: 'Microphone signal is silent; check the input and permission',
+                statusMessage: 'Mic silent. Check Input & Permissions',
                 inferenceStatus: 'Microphone input issue',
               ),
             ),
@@ -72,7 +72,7 @@ void main() {
     await tester.pump();
 
     expect(
-      find.text('Microphone signal is silent; check the input and permission'),
+      find.text('Mic silent. Check Input & Permissions'),
       findsOneWidget,
     );
     expect(find.textContaining('Listening... •'), findsNothing);

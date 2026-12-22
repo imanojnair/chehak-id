@@ -22,6 +22,7 @@ import '../widgets/detection_card.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/session_sync_status_badge.dart';
+import '../widgets/weather_summary_line.dart';
 
 class SessionSummaryScreen extends ConsumerStatefulWidget {
   final RecordingSession session;
@@ -503,10 +504,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         ? null
         : _formatWind(windSpeedKmh, settings.useMetricUnits);
     final precipitationMm = weather?.precipitationMm;
-    final rain =
-        precipitationMm == null ||
-            !precipitationMm.isFinite ||
-            precipitationMm <= 0
+    final rain = precipitationMm == null || !precipitationMm.isFinite
         ? null
         : _formatRain(precipitationMm, settings.useMetricUnits);
     final cloudCoverPercent = weather?.cloudCoverPercent;
@@ -723,25 +721,25 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                 padding: const EdgeInsets.all(14),
                                 margin: const EdgeInsets.only(bottom: 14),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFFFF4DC),
+                                  color: tokens.warningBg,
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
-                                    color: const Color(0xFFE0B44C),
+                                    color: tokens.warningIcon.withValues(alpha: 0.45),
                                   ),
                                 ),
                                 child: Row(
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.warning_amber_rounded,
-                                      color: Color(0xFF9A6700),
+                                      color: tokens.warningIcon,
                                     ),
                                     const SizedBox(width: 10),
-                                    const Expanded(
+                                    Expanded(
                                       child: Text(
                                         'This session was interrupted before normal completion. Existing detections and cycles were preserved.',
                                         style: TextStyle(
                                           fontSize: 12.5,
-                                          color: Color(0xFF5A3D00),
+                                          color: tokens.warningFg,
                                         ),
                                       ),
                                     ),
@@ -879,7 +877,13 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                       const SizedBox(height: 6),
                                       _gpsMetadata(tokens),
                                       const SizedBox(height: 6),
-                                      _WeatherSummary(
+                                      WeatherSummaryLine(
+                                        semanticsKey: const ValueKey(
+                                          'session-weather-inline',
+                                        ),
+                                        contentKey: const ValueKey(
+                                          'session-weather-content',
+                                        ),
                                         condition: weatherCondition,
                                         temperature: temperature,
                                         wind: wind,
@@ -1044,23 +1048,25 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                       padding: const EdgeInsets.all(12),
                       margin: const EdgeInsets.only(bottom: 8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFF4DC),
+                        color: tokens.warningBg,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE0B44C)),
+                        border: Border.all(
+                          color: tokens.warningIcon.withValues(alpha: 0.45),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.warning_amber_rounded,
-                            color: Color(0xFF9A6700),
+                            color: tokens.warningIcon,
                           ),
                           const SizedBox(width: 8),
-                          const Expanded(
+                          Expanded(
                             child: Text(
                               'This session was interrupted before normal completion.',
                               style: TextStyle(
                                 fontSize: 12.5,
-                                color: Color(0xFF5A3D00),
+                                color: tokens.warningFg,
                               ),
                             ),
                           ),
@@ -1247,101 +1253,6 @@ class _CompactMetadataLine extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _WeatherSummary extends StatelessWidget {
-  final String? condition;
-  final String? temperature;
-  final String? wind;
-  final String? rain;
-  final String? clouds;
-  final ChehakTokens tokens;
-
-  const _WeatherSummary({
-    required this.condition,
-    required this.temperature,
-    required this.wind,
-    required this.rain,
-    required this.clouds,
-    required this.tokens,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final items = <Widget>[];
-    final labels = <String>[];
-    final metadataStyle = TextStyle(
-      fontSize: 13,
-      fontWeight: FontWeight.w400,
-      color: tokens.text,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-
-    void addItem(IconData icon, String value, {String? semanticLabel}) {
-      labels.add(semanticLabel ?? value);
-      final children = <Widget>[];
-      if (items.isNotEmpty) {
-        children.addAll([
-          const SizedBox(width: 6),
-          Text('•', style: metadataStyle),
-          const SizedBox(width: 6),
-        ]);
-      }
-      children.addAll([
-        Icon(icon, size: 15, color: tokens.muted),
-        const SizedBox(width: 6),
-        Text(value, maxLines: 1, softWrap: false, style: metadataStyle),
-      ]);
-      items.add(Row(mainAxisSize: MainAxisSize.min, children: children));
-    }
-
-    if (condition != null) {
-      final isClear =
-          condition!.toLowerCase().contains('clear') ||
-          condition!.toLowerCase().contains('sunny');
-      addItem(
-        isClear ? Icons.wb_sunny_outlined : Icons.cloud_outlined,
-        condition!.replaceAll(RegExp(r'\s+'), ' '),
-      );
-    }
-    if (temperature != null) {
-      addItem(Icons.thermostat_outlined, temperature!);
-    }
-    if (wind != null) {
-      addItem(Icons.air, wind!, semanticLabel: 'Wind $wind');
-    }
-    final rainValue = rain;
-    if (rainValue != null) {
-      addItem(
-        Icons.water_drop_outlined,
-        rainValue,
-        semanticLabel: 'Rain $rainValue',
-      );
-    }
-    if (clouds != null) {
-      addItem(Icons.cloud_outlined, clouds!, semanticLabel: 'Clouds $clouds');
-    }
-    if (items.isEmpty) {
-      addItem(Icons.cloud_off_outlined, 'Weather unavailable');
-    }
-
-    return Semantics(
-      key: const ValueKey('session-weather-inline'),
-      container: true,
-      excludeSemantics: true,
-      label: labels.join(' • '),
-      child: SizedBox(
-        width: double.infinity,
-        child: Wrap(
-          key: const ValueKey('session-weather-content'),
-          spacing: 0,
-          runSpacing: 2,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: items,
-        ),
-      ),
     );
   }
 }

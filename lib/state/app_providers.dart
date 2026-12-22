@@ -643,7 +643,7 @@ class LiveController extends Notifier<LiveListeningState> {
           } else {
             _audioDiagnostic = noSamples
                 ? 'Microphone stream is not delivering audio samples'
-                : 'Microphone signal is silent; check the input and permission';
+                : 'Mic silent. Check Input & Permissions';
           }
         } else if (_silentInputSince == null) {
           _audioDiagnostic = null;
@@ -860,7 +860,7 @@ class LiveController extends Notifier<LiveListeningState> {
         statusMessage:
             _audioDiagnostic ??
             (silentFor >= const Duration(seconds: 3)
-                ? 'Microphone signal is silent; check the input and permission'
+                ? 'Mic silent. Check Input & Permissions'
                 : state.statusMessage),
       );
     }
@@ -1009,7 +1009,7 @@ class LiveController extends Notifier<LiveListeningState> {
         statusMessage:
             _audioDiagnostic ??
             (silentFor >= const Duration(seconds: 3)
-                ? 'Microphone signal is silent; check the input and permission'
+                ? 'Mic silent. Check Input & Permissions'
                 : preds.isEmpty
                 ? 'Listening... (${updatedList.length} detections)'
                 : 'Detected: ${preds.first.label.commonName} (${(preds.first.confidence * 100).round()}%)'),

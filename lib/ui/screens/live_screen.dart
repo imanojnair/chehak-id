@@ -10,7 +10,9 @@ import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/detection_card.dart';
 import '../widgets/glass_surface.dart';
+import '../widgets/mini_bird_icon.dart';
 import '../widgets/spectrogram_widget.dart';
+import '../widgets/weather_summary_line.dart';
 import 'session_summary_screen.dart';
 import 'settings_screen.dart';
 
@@ -193,6 +195,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
         : tokens.mutedSoft.withValues(alpha: 0.55); // grey when not locked
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: ChehakMasthead(
         extraActions: [
           IconButton(
@@ -259,8 +262,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
           ),
         ],
       ),
-      body: ChehakGlassBackdrop(
-        child: Stack(
+      body: Stack(
           children: [
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -277,29 +279,17 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                     ),
                     boxShadow: const [],
                     child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Icons.wb_sunny_outlined,
-                          size: 15,
-                          color: tokens.mutedSoft,
-                        ),
-                        const SizedBox(width: 6),
                         Flexible(
-                          child: Text(
-                            !settings.weatherEnabled
+                          child: WeatherSummaryLine.fromSnapshot(
+                            weather: settings.weatherEnabled ? weather : null,
+                            useMetricUnits: settings.useMetricUnits,
+                            tokens: tokens,
+                            expand: false,
+                            fallbackText: !settings.weatherEnabled
                                 ? 'Weather disabled'
-                                : weather != null
-                                ? weather.formatSummary(
-                                    metric: settings.useMetricUnits,
-                                  )
                                 : 'Weather unavailable (Offline)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: tokens.muted,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         if (!settings.weatherEnabled) ...[
@@ -369,71 +359,149 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                   ),
                 ),
                 const SizedBox(height: 10),
-                // Edge-to-edge 0-13.3 kHz spectrogram
-                if (settings.showSpectrogram) ...[
-                  RepaintBoundary(
-                    child: ScrollingSpectrogram(
-                      columns: live.spectrogramColumns,
-                      levelDb: live.levelDb,
-                      isListening: live.isListening,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                // Listening bar (always shown while listening)
-                if (live.isListening)
+                // Spectrogram card with bottom live metrics footer
+                if (settings.showSpectrogram || live.isListening) ...[
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: GlassContainer(
-                      blur: 16,
-                      borderRadius: BorderRadius.circular(16),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            audioInputProblem
-                                ? Icons.warning_amber_rounded
-                                : Icons.radio_button_checked_rounded,
-                            size: 17,
-                            color: audioInputProblem
-                                ? Theme.of(context).colorScheme.error
-                                : const Color(0xFFDC2626),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              audioInputProblem
-                                  ? live.statusMessage ??
-                                        'Microphone input issue'
-                                  : 'Listening... • ${live.detections.length} '
-                                        '${live.detections.length == 1 ? "detection" : "detections"}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: audioInputProblem
-                                    ? Theme.of(context).colorScheme.error
-                                    : tokens.text,
+                          if (settings.showSpectrogram)
+                            RepaintBoundary(
+                              child: ScrollingSpectrogram(
+                                columns: live.spectrogramColumns,
+                                levelDb: live.levelDb,
+                                isListening: live.isListening,
                               ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          Text(
-                            _formatDuration(live.elapsed),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: tokens.accentText,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          if (settings.showSpectrogram)
+                            Divider(height: 1, color: tokens.border),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
                             ),
+                            child: audioInputProblem
+                                ? Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.warning_amber_rounded,
+                                        size: 16,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.error,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          live.statusMessage ??
+                                              'Microphone input issue',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.error,
+                                          ),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: [
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.graphic_eq_rounded,
+                                            size: 15,
+                                            color: tokens.muted,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            '${live.detections.length} '
+                                            '${live.detections.length == 1 ? "detection" : "detections"}',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: tokens.text,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      Text(
+                                        '•',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: tokens.muted,
+                                        ),
+                                      ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          MiniBirdIcon(color: tokens.muted),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            '${live.detections.map((d) => d.scientificName).toSet().length} species',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: tokens.text,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      Text(
+                                        '•',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: tokens.muted,
+                                        ),
+                                      ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.schedule_rounded,
+                                            size: 15,
+                                            color: tokens.muted,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            _formatDuration(live.elapsed),
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: tokens.text,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                           ),
                         ],
                       ),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                ],
                 Expanded(
                   child: live.detections.isEmpty
                       ? Padding(
@@ -632,7 +700,6 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
             ),
           ],
         ),
-      ),
     );
   }
 
