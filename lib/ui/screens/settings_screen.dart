@@ -29,6 +29,7 @@ enum _DavButtonState { initial, testing, arrowSuccess, saved }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _weatherSettingKey = GlobalKey();
+  final _webDavSectionKey = GlobalKey();
   String? _expandedSectionId;
   int _lastHandledJumpSeq = 0;
 
@@ -171,6 +172,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             alignment: 0.35,
+          );
+        }
+      });
+    } else if (req.target == SettingsJumpTarget.webDav) {
+      setState(() => _expandedSectionId = 'webdav');
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        final ctx = _webDavSectionKey.currentContext;
+        if (mounted && ctx != null && ctx.mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: 0.15,
           );
         }
       });
@@ -1147,6 +1161,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
                   // WebDAV Server Config
                   _CollapsibleSection(
+                    key: _webDavSectionKey,
                     title: 'WebDAV Server Config',
                     expanded: _expandedSectionId == 'webdav',
                     onToggle: () => _toggleSection('webdav'),
@@ -1764,6 +1779,7 @@ class _CollapsibleSection extends StatelessWidget {
   final Widget child;
 
   const _CollapsibleSection({
+    super.key,
     required this.title,
     required this.tokens,
     required this.expanded,

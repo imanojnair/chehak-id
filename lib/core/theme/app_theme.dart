@@ -323,6 +323,13 @@ abstract final class AppTheme {
         ),
       ),
       dividerTheme: DividerThemeData(color: t.border, space: 1),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
       extensions: const [ScoreColors.light, ChehakTokens.light],
     );
   }
@@ -423,6 +430,13 @@ abstract final class AppTheme {
         ),
       ),
       dividerTheme: DividerThemeData(color: t.border, space: 1),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
       extensions: const [ScoreColors.dark, ChehakTokens.dark],
     );
   }

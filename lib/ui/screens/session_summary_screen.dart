@@ -14,12 +14,14 @@ import '../../core/models/bird_detection.dart';
 import '../../core/models/recording_cycle.dart';
 import '../../core/models/recording_session.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/session_format.dart';
 import '../../services/database_service.dart';
 import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/detection_card.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/mini_bird_icon.dart';
+import '../widgets/session_sync_status_badge.dart';
 
 class SessionSummaryScreen extends ConsumerStatefulWidget {
   final RecordingSession session;
@@ -111,9 +113,22 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     final davConfig = await ref.read(webDavConfigProvider.future);
     if (!davConfig.enabled || !davConfig.isConfigured) {
       if (!mounted) return;
+      final tabNotifier = ref.read(activeTabProvider.notifier);
+      final jumpNotifier = ref.read(settingsJumpProvider.notifier);
+      final nav = Navigator.of(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Configure & enable WebDAV in Settings first.'),
+        SnackBar(
+          content: const Text('Configure & enable WebDAV in Settings first.'),
+          action: SnackBarAction(
+            label: 'Settings',
+            onPressed: () {
+              tabNotifier.setTab(3);
+              jumpNotifier.jumpTo(SettingsJumpTarget.webDav);
+              if (nav.canPop()) {
+                nav.pop();
+              }
+            },
+          ),
         ),
       );
       return;
@@ -225,15 +240,19 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   }
 
   String _metadataDateTime() {
-    final endTime = _session.endedAt != null
-        ? DateFormat('HH:mm').format(_session.endedAt!)
+    final endedAt = _session.endedAt;
+    final endTime = endedAt != null
+        ? formatSessionTime(context, endedAt)
         : (_session.status == SessionStatus.inProgress
               ? 'Ongoing'
               : 'Not recorded');
-    return '${DateFormat('EEE, d MMM').format(_session.startedAt)} • '
-        '${DateFormat('HH:mm').format(_session.startedAt)}–$endTime '
-        '(${_formatDuration(_session.duration)})';
+
+    final date = DateFormat('EEE, d MMM').format(_session.startedAt);
+    final startTime = formatSessionTime(context, _session.startedAt);
+
+    return '$date • $startTime–$endTime';
   }
+
 
   String _gpsDisplayValue() {
     if (_session.latitude == null || _session.longitude == null) {
@@ -310,7 +329,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
 
   static String _formatGpsAccuracy(double? accuracy) {
     if (accuracy == null) return 'Unavailable';
-    final value = accuracy.toString();
+    final value = accuracy.toStringAsFixed(2);
     return '±${value.endsWith('.0') ? value.substring(0, value.length - 2) : value} m';
   }
 
@@ -705,6 +724,31 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         ),
                                       ],
                                     ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.schedule_rounded,
+                                          size: 14,
+                                          color: tokens.mutedSoft,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          _formatDuration(_session.duration),
+                                          key: const ValueKey(
+                                            'session-summary-duration',
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: tokens.mutedSoft,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               );
@@ -794,11 +838,44 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(20),
-                        child: Center(
-                          child: Text(
-                            'No bird calls met the confidence threshold in this session.',
-                            style: TextStyle(color: tokens.mutedSoft),
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'No bird calls met the confidence threshold in this session.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: tokens.mutedSoft),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              key: const ValueKey('delete-empty-session-btn'),
+                              onPressed: _deleteSession,
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                size: 17,
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                              label: Text(
+                                'Delete empty session',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.error.withValues(alpha: 0.4),
+                                ),
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     )
@@ -878,12 +955,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     );
   }
 
-  static String _formatDuration(Duration d) {
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return h > 0 ? '${h}h ${m}m' : '$m:$s';
-  }
+  static String _formatDuration(Duration d) => formatSessionDuration(d);
 }
 
 class _CompactMetadataLine extends StatelessWidget {
@@ -1168,33 +1240,9 @@ class _SessionSyncStatePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final isSynced = status == SessionUploadStatus.uploaded;
-    return Container(
+    return SessionSyncStatusBadge(
       key: const ValueKey('session-sync-state-pill'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: isSynced ? tokens.accentSoft : const Color(0xFFFFF3D0),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isSynced) ...[
-            Icon(Icons.cloud_done_outlined, size: 13, color: tokens.accentText),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            isSynced ? 'Synced' : 'Local',
-            style: TextStyle(
-              color: isSynced ? tokens.accentText : const Color(0xFF805A00),
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
+      status: status,
     );
   }
 }

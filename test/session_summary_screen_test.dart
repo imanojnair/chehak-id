@@ -44,6 +44,7 @@ void main() {
       expect(find.text('Live ID'), findsOneWidget);
       expect(find.text('2 Detections'), findsOneWidget);
       expect(find.text('1 Species'), findsOneWidget);
+      expect(find.text('00:29'), findsOneWidget);
       expect(find.text('Details'), findsOneWidget);
       expect(find.text('Local'), findsOneWidget);
       expect(find.text('Upload'), findsOneWidget);
@@ -186,7 +187,7 @@ void main() {
       expect(find.text('Observer: Riley'), findsOneWidget);
       final observerY = tester.getTopLeft(find.text('Observer: Riley')).dy;
       final dateTimeY = tester
-          .getTopLeft(find.text('Fri, 18 Dec • 20:41–20:42 (00:29)'))
+          .getTopLeft(find.text('Fri, 18 Dec • 8:41 PM–8:42 PM'))
           .dy;
       expect(
         find.descendant(
@@ -195,7 +196,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Fri, 18 Dec • 20:41–20:42 (00:29)'), findsOneWidget);
+      expect(find.text('Fri, 18 Dec • 8:41 PM–8:42 PM'), findsOneWidget);
       final gpsY = tester
           .getTopLeft(find.text('18.50000, 73.80000 • ±4.5 m'))
           .dy;
@@ -285,7 +286,7 @@ void main() {
     );
     final metadataFinders = [
       find.text('Observer: Riley'),
-      find.text('Fri, 18 Dec • 20:41–20:42 (00:29)'),
+      find.text('Fri, 18 Dec • 8:41 PM–8:42 PM'),
       find.byKey(const ValueKey('session-gps-coordinate-value')),
       find.text('2 Detections'),
       find.text('1 Species'),
@@ -414,6 +415,13 @@ void main() {
 
     expect(
       find.text('Configure & enable WebDAV in Settings first.'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text('Settings'),
+      ),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('session-upload-button')), findsNothing);

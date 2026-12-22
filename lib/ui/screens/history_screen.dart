@@ -1,13 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/recording_session.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/session_format.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
+import '../widgets/history_date_filter_sheet.dart';
 import '../widgets/mini_bird_icon.dart';
+import '../widgets/session_sync_status_badge.dart';
 import 'session_summary_screen.dart';
 
 enum _HistoryTypeFilter { all, live, scheduled }
@@ -21,11 +23,23 @@ class HistoryScreen extends ConsumerStatefulWidget {
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   _HistoryTypeFilter _typeFilter = _HistoryTypeFilter.all;
-  DateTime? _pickedDate;
+  HistoryDateFilter _dateFilter = HistoryDateFilter.allTime;
   final Set<String> _uploadingSessionIds = {};
   final Set<String> _selectedSessionIds = {};
   final Set<String> _dismissedSessionIds = {};
+  final Set<DateTime> _collapsedDates = {};
+  final Set<String> _pendingDeleteIds = {};
   bool _bulkUploading = false;
+
+  @override
+  void dispose() {
+    if (_pendingDeleteIds.isNotEmpty) {
+      final ids = _pendingDeleteIds.toList();
+      _pendingDeleteIds.clear();
+      ref.read(sessionsProvider.notifier).deleteSessions(ids);
+    }
+    super.dispose();
+  }
 
   bool get _isSelectionMode => _selectedSessionIds.isNotEmpty;
 
@@ -41,12 +55,40 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     setState(() {
       _dismissedSessionIds.add(session.id);
       _selectedSessionIds.remove(session.id);
+      _pendingDeleteIds.add(session.id);
     });
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    var undone = false;
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        content: Text('Deleted "${session.title}".'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            undone = true;
+            _pendingDeleteIds.remove(session.id);
+            if (mounted) {
+              setState(() => _dismissedSessionIds.remove(session.id));
+            }
+          },
+        ),
+      ),
+    );
+
+    final reason = await controller.closed;
+    if (undone || reason == SnackBarClosedReason.action) {
+      _pendingDeleteIds.remove(session.id);
+      if (mounted) {
+        setState(() => _dismissedSessionIds.remove(session.id));
+      }
+      return;
+    }
+
+    if (!_pendingDeleteIds.remove(session.id)) return;
     try {
       await ref.read(sessionsProvider.notifier).deleteSession(session.id);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Deleted "${session.title}".')));
     } finally {
       if (mounted) {
         setState(() => _dismissedSessionIds.remove(session.id));
@@ -126,15 +168,21 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   }
 
   Future<void> _pickFilterDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _pickedDate ?? DateTime.now(),
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
+    final sessions =
+        ref.read(sessionsProvider).value ?? const <RecordingSession>[];
+    final activeDates = {
+      for (final s in sessions)
+        if (!_dismissedSessionIds.contains(s.id))
+          sessionLocalDateKey(s.startedAt),
+    };
+    final result = await showHistoryDateFilterSheet(
+      context,
+      initialFilter: _dateFilter,
+      activeDates: activeDates,
     );
-    if (picked != null && mounted) {
+    if (result != null && mounted) {
       setState(() {
-        _pickedDate = picked;
+        _dateFilter = result;
       });
     }
   }
@@ -166,7 +214,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
               child: Text(
-                'History',
+                'Field Log',
                 style: TextStyle(
                   fontFamily: AppTheme.serifFont,
                   fontSize: 30,
@@ -275,7 +323,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   ),
                 ),
               )
-            else
+            else ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Row(
@@ -313,56 +361,14 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                     _typeFilter = _HistoryTypeFilter.scheduled,
                               ),
                             ),
-                            if (_pickedDate != null) ...[
-                              const SizedBox(width: 8),
-                              InkWell(
-                                onTap: () => setState(() => _pickedDate = null),
-                                borderRadius: BorderRadius.circular(999),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.accentSoft,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: tokens.accent.withValues(
-                                        alpha: 0.35,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        DateFormat('d MMM')
-                                            .format(_pickedDate!),
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: tokens.accentText,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Icon(
-                                        Icons.close_rounded,
-                                        size: 14,
-                                        color: tokens.accentText,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Tooltip(
-                      message: _pickedDate != null
-                          ? 'Filter date: ${DateFormat('d MMM yyyy').format(_pickedDate!)}'
+                      message: _dateFilter.isActive
+                          ? 'Filter date: ${_dateFilter.chipLabel}'
                           : 'Filter by date',
                       child: InkWell(
                         onTap: _pickFilterDate,
@@ -373,11 +379,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                           height: 38,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: _pickedDate != null
+                            color: _dateFilter.isActive
                                 ? tokens.accent
                                 : tokens.glassFill,
                             border: Border.all(
-                              color: _pickedDate != null
+                              color: _dateFilter.isActive
                                   ? tokens.accent
                                   : tokens.glassBorder,
                             ),
@@ -385,7 +391,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                           child: Icon(
                             Icons.calendar_month_rounded,
                             size: 19,
-                            color: _pickedDate != null
+                            color: _dateFilter.isActive
                                 ? Colors.white
                                 : tokens.muted,
                           ),
@@ -395,6 +401,56 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   ],
                 ),
               ),
+              if (_dateFilter.isActive)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                  child: InkWell(
+                    key: const ValueKey('active-date-filter-chip'),
+                    onTap: () => setState(
+                      () => _dateFilter = HistoryDateFilter.allTime,
+                    ),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.accentSoft,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: tokens.accent.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.calendar_today_rounded,
+                            size: 12.5,
+                            color: tokens.accentText,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _dateFilter.chipLabel,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.accentText,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.close_rounded,
+                            size: 14,
+                            color: tokens.accentText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
             Expanded(
               child: sessionsAsync.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
@@ -403,317 +459,358 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                 data: (sessions) {
                   final filtered = visibleSessions;
                   if (filtered.isEmpty) {
+                    final isTrueEmpty = sessions.isEmpty;
+                    final emptyMessage = isTrueEmpty
+                        ? 'No sessions recorded yet.\nStart Live ID or Auto ID to build your field log.'
+                        : (_dateFilter.isActive
+                              ? 'No sessions found for ${_dateFilter.chipLabel}'
+                              : 'No sessions match the selected filters.');
                     return Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
-                        child: Text(
-                          sessions.isEmpty
-                              ? 'No sessions recorded yet.\nStart Live ID or AutoID to build your field log.'
-                              : 'No sessions match the selected filters.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: tokens.mutedSoft),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              emptyMessage,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: tokens.mutedSoft),
+                            ),
+                            if (!isTrueEmpty) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                key: const ValueKey('empty-clear-filter-pill'),
+                                onPressed: () => setState(() {
+                                  _dateFilter = HistoryDateFilter.allTime;
+                                  _typeFilter = _HistoryTypeFilter.all;
+                                }),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                  color: tokens.accentText,
+                                ),
+                                label: Text(
+                                  'Clear filter',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.accentText,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  side: BorderSide(
+                                    color: tokens.accent.withValues(alpha: 0.4),
+                                  ),
+                                  shape: const StadiumBorder(),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     );
                   }
 
-                  return ListView.builder(
-                    padding: EdgeInsets.fromLTRB(
-                      16,
-                      16,
-                      16,
-                      104 + MediaQuery.paddingOf(context).bottom,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, idx) {
-                      final s = filtered[idx];
-                      final isInterrupted =
-                          s.status == SessionStatus.interrupted;
-                      final isScheduled = s.mode == SessionMode.scheduled;
-                      final isUploading = _uploadingSessionIds.contains(s.id);
-                      final isSelected = _selectedSessionIds.contains(s.id);
-
-                      return Dismissible(
-                        key: ValueKey(s.id),
-                        direction: _isSelectionMode
-                            ? DismissDirection.none
-                            : DismissDirection.horizontal,
-                        background: _SwipeDeleteBackground(
-                          alignment: Alignment.centerLeft,
-                          colorScheme: Theme.of(context).colorScheme,
-                        ),
-                        secondaryBackground: _SwipeDeleteBackground(
-                          alignment: Alignment.centerRight,
-                          colorScheme: Theme.of(context).colorScheme,
-                        ),
-                        onDismissed: (_) => _deleteSingleSession(s),
-                        child: Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          clipBehavior: Clip.antiAlias,
-                          color: isSelected
-                              ? Color.alphaBlend(
-                                  tokens.accentSoft.withValues(alpha: 0.45),
-                                  tokens.surface,
-                                )
-                              : null,
-                          shape: isSelected
-                              ? RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(18),
-                                  side: BorderSide(
-                                    color: tokens.accent,
-                                    width: 1.8,
-                                  ),
-                                )
-                              : null,
-                          child: InkWell(
-                            onLongPress: () => _toggleSelection(s.id),
-                            onTap: _isSelectionMode
-                                ? () => _toggleSelection(s.id)
-                                : () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          SessionSummaryScreen(session: s),
-                                    ),
-                                  ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  CircleAvatar(
-                                    backgroundColor: isSelected
-                                        ? tokens.accent
-                                        : (isInterrupted
-                                              ? const Color(0xFFFFF4DC)
-                                              : tokens.accentSoft),
-                                    child: Icon(
-                                      isSelected
-                                          ? Icons.check_rounded
-                                          : (isInterrupted
-                                                ? Icons.warning_amber_rounded
-                                                : (isScheduled
-                                                      ? Icons.schedule_rounded
-                                                      : (s.mode ==
-                                                                SessionMode.file
-                                                            ? Icons
-                                                                  .audio_file_rounded
-                                                            : Icons
-                                                                  .mic_rounded))),
-                                      color: isSelected
-                                          ? Colors.white
-                                          : (isInterrupted
-                                                ? const Color(0xFF9A6700)
-                                                : tokens.accentText),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.center,
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                s.title,
-                                                style: TextStyle(
-                                                  fontSize: 15.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: tokens.text,
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Tooltip(
-                                              message: isUploading
-                                                  ? 'Uploading to server...'
-                                                  : (s.uploadedToWebdav
-                                                        ? 'Uploaded to server'
-                                                        : 'Local session (not uploaded)'),
-                                              triggerMode:
-                                                  TooltipTriggerMode.tap,
-                                              preferBelow: false,
-                                              showDuration: const Duration(
-                                                seconds: 4,
-                                              ),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 12,
-                                                    vertical: 8,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFF1F2B24),
-                                                borderRadius:
-                                                    BorderRadius.circular(10),
-                                              ),
-                                              textStyle: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 12,
-                                              ),
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 7,
-                                                      vertical: 4,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: s.uploadedToWebdav
-                                                      ? tokens.accentSoft
-                                                      : tokens.surfaceTint,
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        999,
-                                                      ),
-                                                ),
-                                                child: isUploading
-                                                    ? SizedBox(
-                                                        width: 14,
-                                                        height: 14,
-                                                        child:
-                                                            CircularProgressIndicator(
-                                                              strokeWidth: 1.8,
-                                                              color:
-                                                                  tokens.accent,
-                                                            ),
-                                                      )
-                                                    : Icon(
-                                                        s.uploadedToWebdav
-                                                            ? Icons
-                                                                  .cloud_done_rounded
-                                                            : Icons
-                                                                  .smartphone_rounded,
-                                                        size: 14,
-                                                        color:
-                                                            s.uploadedToWebdav
-                                                            ? tokens.accent
-                                                            : tokens.mutedSoft,
-                                                      ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 3,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: isInterrupted
-                                                    ? const Color(0xFFFFF4DC)
-                                                    : tokens.glassFill,
-                                                border: Border.all(
-                                                  color: tokens.glassBorder,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                isInterrupted
-                                                    ? 'Interrupted'
-                                                    : s.modeDisplayLabel,
-                                                style: TextStyle(
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isInterrupted
-                                                      ? const Color(0xFF9A6700)
-                                                      : tokens.accentText,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          children: [
-                                            Icon(
-                                              Icons.calendar_month_rounded,
-                                              size: 15,
-                                              color: tokens.text,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Expanded(
-                                              child: Text(
-                                                '${DateFormat('d MMM yyyy').format(s.startedAt)} • ${DateFormat('h:mm a').format(s.startedAt)}',
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  color: tokens.text,
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 2,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          children: [
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                _MiniWaveformIcon(
-                                                  color: tokens.muted,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  '${s.detectionCount} ${s.detectionCount == 1 ? "detection" : "detections"}',
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    color: tokens.text,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            Text(
-                                              '•',
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
-                                                color: tokens.muted,
-                                              ),
-                                            ),
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                MiniBirdIcon(
-                                                  color: tokens.muted,
-                                                ),
-                                                const SizedBox(width: 5),
-                                                Text(
-                                                  '${s.uniqueSpeciesCount} species',
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    color: tokens.text,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                  final groups = _groupSessionsByDate(filtered);
+                  return CustomScrollView(
+                    slivers: [
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                      for (final group in groups)
+                        SliverMainAxisGroup(
+                          slivers: [
+                            SliverPersistentHeader(
+                              pinned: true,
+                              delegate: _DateHeaderDelegate(
+                                label:
+                                    '${formatSessionDateHeader(group.date)} (${group.sessions.length})',
+                                isCollapsed:
+                                    _collapsedDates.contains(group.date),
+                                tokens: tokens,
+                                onToggle: () => setState(() {
+                                  if (!_collapsedDates.remove(group.date)) {
+                                    _collapsedDates.add(group.date);
+                                  }
+                                }),
                               ),
                             ),
-                          ),
+                            if (!_collapsedDates.contains(group.date))
+                              SliverPadding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 16),
+                                sliver: SliverList.builder(
+                                  itemCount: group.sessions.length,
+                                  itemBuilder: (context, idx) =>
+                                      _buildSessionCard(
+                                    context,
+                                    group.sessions[idx],
+                                    tokens,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      );
-                    },
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 104 + MediaQuery.paddingOf(context).bottom,
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  List<_SessionDateGroup> _groupSessionsByDate(
+    List<RecordingSession> sessions,
+  ) {
+    final groups = <_SessionDateGroup>[];
+    for (final s in sessions) {
+      final dateKey = sessionLocalDateKey(s.startedAt);
+      if (groups.isEmpty || groups.last.date != dateKey) {
+        groups.add(_SessionDateGroup(date: dateKey, sessions: [s]));
+      } else {
+        groups.last.sessions.add(s);
+      }
+    }
+    return groups;
+  }
+
+  Widget _buildSessionCard(
+    BuildContext context,
+    RecordingSession s,
+    ChehakTokens tokens,
+  ) {
+    final isInterrupted = s.status == SessionStatus.interrupted;
+    final isScheduled = s.mode == SessionMode.scheduled;
+    final isUploading = _uploadingSessionIds.contains(s.id);
+    final isSelected = _selectedSessionIds.contains(s.id);
+    final timeText = formatSessionTime(context, s.startedAt);
+    final durationText = formatSessionDuration(s.duration);
+
+    return Dismissible(
+      key: ValueKey(s.id),
+      direction: _isSelectionMode
+          ? DismissDirection.none
+          : DismissDirection.horizontal,
+      background: _SwipeDeleteBackground(
+        alignment: Alignment.centerLeft,
+        colorScheme: Theme.of(context).colorScheme,
+      ),
+      secondaryBackground: _SwipeDeleteBackground(
+        alignment: Alignment.centerRight,
+        colorScheme: Theme.of(context).colorScheme,
+      ),
+      onDismissed: (_) => _deleteSingleSession(s),
+      child: Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        clipBehavior: Clip.antiAlias,
+        color: isSelected
+            ? Color.alphaBlend(
+                tokens.accentSoft.withValues(alpha: 0.45),
+                tokens.surface,
+              )
+            : null,
+        shape: isSelected
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(
+                  color: tokens.accent,
+                  width: 1.8,
+                ),
+              )
+            : null,
+        child: InkWell(
+          onLongPress: () => _toggleSelection(s.id),
+          onTap: _isSelectionMode
+              ? () => _toggleSelection(s.id)
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SessionSummaryScreen(session: s),
+                  ),
+                ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 12,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                CircleAvatar(
+                  backgroundColor: isSelected
+                      ? tokens.accent
+                      : (isInterrupted
+                            ? const Color(0xFFFFF4DC)
+                            : tokens.accentSoft),
+                  child: Icon(
+                    isSelected
+                        ? Icons.check_rounded
+                        : (isInterrupted
+                              ? Icons.warning_amber_rounded
+                              : (isScheduled
+                                    ? Icons.schedule_rounded
+                                    : (s.mode == SessionMode.file
+                                          ? Icons.audio_file_rounded
+                                          : Icons.mic_rounded))),
+                    color: isSelected
+                        ? Colors.white
+                        : (isInterrupted
+                              ? const Color(0xFF9A6700)
+                              : tokens.accentText),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.title,
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.text,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Tooltip(
+                            message: SessionSyncStatusBadge.tooltipFor(
+                              s.webdavUploadStatus,
+                              isUploading: isUploading,
+                            ),
+                            triggerMode: TooltipTriggerMode.tap,
+                            preferBelow: false,
+                            showDuration: const Duration(seconds: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1F2B24),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            textStyle: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                            ),
+                            child: SessionSyncStatusBadge(
+                              status: s.webdavUploadStatus,
+                              isUploading: isUploading,
+                              compact: true,
+                            ),
+                          ),
+                          if (isInterrupted) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF4DC),
+                                border: Border.all(color: tokens.glassBorder),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                'Interrupted',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF9A6700),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.schedule_rounded,
+                            size: 15,
+                            color: tokens.muted,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '$timeText • $durationText',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: tokens.text,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _MiniWaveformIcon(color: tokens.muted),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${s.detectionCount} ${s.detectionCount == 1 ? "detection" : "detections"}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: tokens.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            '•',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.muted,
+                            ),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MiniBirdIcon(color: tokens.muted),
+                              const SizedBox(width: 5),
+                              Text(
+                                '${s.uniqueSpeciesCount} species',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: tokens.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -731,10 +828,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
         break;
     }
 
-    if (_pickedDate == null) return true;
-    return s.startedAt.year == _pickedDate!.year &&
-        s.startedAt.month == _pickedDate!.month &&
-        s.startedAt.day == _pickedDate!.day;
+    return _dateFilter.matches(s.startedAt);
   }
 
   Widget _filterChip({
@@ -769,6 +863,83 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       ),
     );
   }
+}
+
+class _SessionDateGroup {
+  final DateTime date;
+  final List<RecordingSession> sessions;
+
+  const _SessionDateGroup({required this.date, required this.sessions});
+}
+
+class _DateHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final String label;
+  final bool isCollapsed;
+  final ChehakTokens tokens;
+  final VoidCallback onToggle;
+
+  const _DateHeaderDelegate({
+    required this.label,
+    required this.isCollapsed,
+    required this.tokens,
+    required this.onToggle,
+  });
+
+  @override
+  double get minExtent => 36;
+
+  @override
+  double get maxExtent => 36;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return SizedBox(
+      height: 36,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                    color: tokens.muted,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: isCollapsed ? 0.0 : 0.5,
+                  duration: const Duration(milliseconds: 160),
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: tokens.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _DateHeaderDelegate oldDelegate) =>
+      oldDelegate.label != label ||
+      oldDelegate.isCollapsed != isCollapsed ||
+      oldDelegate.tokens != tokens;
 }
 
 class _MiniWaveformIcon extends StatelessWidget {

@@ -70,6 +70,7 @@ void main() {
           mode: SessionMode.live,
           title: 'Dawn Chorus',
           startedAt: DateTime(2026, 12, 17, 6, 0),
+          totalElapsedSeconds: 29,
           detectionCount: 42,
           uniqueSpeciesCount: 9,
           webdavUploadStatus: SessionUploadStatus.uploaded,
@@ -79,6 +80,7 @@ void main() {
           mode: SessionMode.scheduled,
           title: 'Evening Walk',
           startedAt: DateTime(2026, 12, 16, 17, 45),
+          totalElapsedSeconds: 125,
           detectionCount: 1,
           uniqueSpeciesCount: 1,
           webdavUploadStatus: SessionUploadStatus.notUploaded,
@@ -98,7 +100,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('History'), findsOneWidget);
+      expect(find.text('Field Log'), findsOneWidget);
       expect(find.byTooltip('Refresh'), findsNothing);
       expect(find.byType(MiniBirdIcon), findsNWidgets(2));
       final speciesIcon = tester.widget<MiniBirdIcon>(
@@ -113,16 +115,25 @@ void main() {
         const Size(15, 15),
       );
       expect(find.text('All'), findsOneWidget);
-      expect(
-        find.text('Live ID'),
-        findsNWidgets(2),
-      ); // filter chip + session s1 pill
+      // Only the filter chip says 'Live ID'; individual session cards hide mode pills.
+      expect(find.text('Live ID'), findsOneWidget);
       expect(find.text('Auto ID'), findsOneWidget);
 
-      // Line 2: Date & time format + calendar icon (2 cards + 1 filter button)
-      expect(find.text('17 Dec 2026 • 6:00 AM'), findsOneWidget);
-      expect(find.text('16 Dec 2026 • 5:45 PM'), findsOneWidget);
-      expect(find.byIcon(Icons.calendar_month_rounded), findsNWidgets(3));
+      // Sticky date headers show group counts and are collapsible (^ expanded, v collapsed).
+      expect(find.text('17 Dec 2026 (1)'), findsOneWidget);
+      expect(find.text('16 Dec 2026 (1)'), findsOneWidget);
+      await tester.tap(find.text('17 Dec 2026 (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dawn Chorus'), findsNothing);
+      await tester.tap(find.text('17 Dec 2026 (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dawn Chorus'), findsOneWidget);
+
+      // Line 2: Clock icon + time (honoring OS 12h/24h format) + duration; calendar icon only in filter bar
+      expect(find.text('6:00 AM • 00:29'), findsOneWidget);
+      expect(find.text('5:45 PM • 02:05'), findsOneWidget);
+      expect(find.byIcon(Icons.schedule_rounded), findsNWidgets(3)); // 1 Auto ID avatar + 2 time lines
+      expect(find.byIcon(Icons.calendar_month_rounded), findsOneWidget);
 
       // Filter chips filter sessions by mode
       await tester.tap(find.text('Auto ID'));
@@ -135,21 +146,75 @@ void main() {
       expect(find.text('Dawn Chorus'), findsOneWidget);
       expect(find.text('Evening Walk'), findsOneWidget);
 
-      // Tapping the calendar icon opens the date picker and filters by date
+      // Tapping the calendar icon opens the compact date filter bottom sheet.
       await tester.tap(find.byTooltip('Filter by date'));
       await tester.pumpAndSettle();
-      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(find.text('Filter by Date'), findsOneWidget);
+      expect(find.text('All time'), findsOneWidget);
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('7d'), findsOneWidget);
+      expect(find.text('30d'), findsOneWidget);
+      expect(find.text('This month'), findsOneWidget);
+      // Clear is disabled initially when All time is active and no date is picked.
+      final initialClearBtn = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, 'Clear'),
+      );
+      expect(initialClearBtn.onPressed, isNull);
+
+      // Select single date (16) -> clears preset highlight, enables Clear, + Apply filters.
       await tester.tap(find.text('16'));
-      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      final activeClearBtn = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, 'Clear'),
+      );
+      expect(activeClearBtn.onPressed, isNotNull);
+      await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(find.text('Dawn Chorus'), findsNothing);
       expect(find.text('Evening Walk'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('active-date-filter-chip')),
+        findsOneWidget,
+      );
+      expect(find.text('16 Dec'), findsOneWidget);
 
-      // Clear date filter
-      await tester.tap(find.text('16 Dec'));
+      // Clear date filter via the dismissible chip underneath the mode row.
+      await tester.tap(find.byKey(const ValueKey('active-date-filter-chip')));
       await tester.pumpAndSettle();
       expect(find.text('Dawn Chorus'), findsOneWidget);
       expect(find.text('Evening Walk'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('active-date-filter-chip')),
+        findsNothing,
+      );
+
+      // Select inclusive range (16 -> 17) + Apply.
+      await tester.tap(find.byTooltip('Filter by date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('16'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('17'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.text('16–17 Dec'), findsOneWidget);
+      expect(find.text('Dawn Chorus'), findsOneWidget);
+      expect(find.text('Evening Walk'), findsOneWidget);
+
+      // Clear via sheet Clear button.
+      await tester.tap(find.byTooltip('Filter date: 16–17 Dec'));
+      await tester.pumpAndSettle();
+      // Next month button is disabled on the current month.
+      final nextBtn = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.chevron_right_rounded),
+      );
+      expect(nextBtn.onPressed, isNull);
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('active-date-filter-chip')),
+        findsNothing,
+      );
 
       // Line 3: Detections & species
       expect(find.text('42 detections'), findsOneWidget);
@@ -157,41 +222,42 @@ void main() {
       expect(find.text('1 detection'), findsOneWidget);
       expect(find.text('1 species'), findsOneWidget);
 
-      // Separate status pills: cloud icon when uploaded, grey phone icon when local
+      // Cloud status badges matching Session Summary visual language
+      expect(find.text('Synced'), findsOneWidget);
+      expect(find.text('Local'), findsOneWidget);
       final uploadedIcon = tester.widget<Icon>(
-        find.byIcon(Icons.cloud_done_rounded),
+        find.byIcon(Icons.cloud_done_outlined),
       );
-      expect(uploadedIcon.color, ChehakTokens.light.accent);
+      expect(uploadedIcon.color, ChehakTokens.light.accentText);
 
       final localIcon = tester.widget<Icon>(
-        find.byIcon(Icons.smartphone_rounded),
+        find.byIcon(Icons.cloud_off_outlined),
       );
-      expect(localIcon.color, ChehakTokens.light.mutedSoft);
+      expect(localIcon.color, const Color(0xFF805A00));
 
-      // Verify status pill and mode pill are separate containers
-      final statusContainer = find.ancestor(
-        of: find.byIcon(Icons.cloud_done_rounded),
-        matching: find.byType(Container),
-      );
-      expect(
-        find.descendant(
-          of: statusContainer.first,
-          matching: find.text('Live ID'),
-        ),
-        findsNothing,
-      );
-
-      // Tapping the phone icon shows the local session tooltip without navigating.
-      await tester.tap(find.byIcon(Icons.smartphone_rounded));
+      // Tapping the Local badge shows the tooltip without navigating.
+      await tester.tap(find.text('Local'));
       await tester.pump();
       expect(find.text('Local session (not uploaded)'), findsOneWidget);
-      expect(find.text('History'), findsOneWidget);
+      expect(find.text('Field Log'), findsOneWidget);
 
-      // Tapping the cloud icon shows the uploaded tooltip without navigating.
-      await tester.tap(find.byIcon(Icons.cloud_done_rounded));
+      // Tapping the Synced badge shows the uploaded tooltip without navigating.
+      await tester.tap(find.text('Synced'));
       await tester.pump();
       expect(find.text('Uploaded to server'), findsOneWidget);
-      expect(find.text('History'), findsOneWidget);
+      expect(find.text('Field Log'), findsOneWidget);
+
+      // Filtered empty state shows date context and Clear filter pill.
+      await tester.tap(find.byTooltip('Filter by date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.text('No sessions found for 15 Dec'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('empty-clear-filter-pill')));
+      await tester.pumpAndSettle();
+      expect(find.text('Dawn Chorus'), findsOneWidget);
     },
   );
 
@@ -235,8 +301,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Swipe left on Dusk Watch to delete it.
+      // Swipe left on Dusk Watch, test Undo restores it, then swipe again and let delete commit.
       await tester.drag(find.text('Dusk Watch'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Dusk Watch'), findsNothing);
+      expect(find.text('Undo'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dusk Watch'), findsOneWidget);
+      expect(fakeNotifier.deletedIds, isEmpty);
+
+      await tester.drag(find.text('Dusk Watch'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      ScaffoldMessenger.of(
+        tester.element(find.byType(HistoryScreen)),
+      ).removeCurrentSnackBar();
       await tester.pumpAndSettle();
       expect(fakeNotifier.deletedIds, ['s3']);
       expect(find.text('Dusk Watch'), findsNothing);
@@ -259,7 +338,8 @@ void main() {
       await tester.tap(find.byTooltip('Upload selected'));
       await tester.pumpAndSettle();
       expect(fakeNotifier.uploadedIds, ['s1', 's2']);
-      expect(find.byIcon(Icons.cloud_done_rounded), findsNWidgets(2));
+      expect(find.byIcon(Icons.cloud_done_outlined), findsNWidgets(2));
+      expect(find.text('Synced'), findsNWidgets(2));
       // Selection clears after successful upload.
       expect(find.text('2 sessions selected'), findsNothing);
 

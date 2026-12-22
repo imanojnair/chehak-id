@@ -19,6 +19,7 @@ import '../core/models/schedule_config.dart';
 import '../core/models/upload_queue_item.dart';
 import '../core/models/weather_snapshot.dart';
 import '../core/models/webdav_config.dart';
+import '../core/utils/session_format.dart';
 import '../services/audio_decoder_service.dart';
 import '../services/birdnet_service.dart';
 import '../services/database_service.dart';
@@ -67,7 +68,7 @@ class GpsAcquiringNotifier extends Notifier<bool> {
   void setAcquiring(bool value) => state = value;
 }
 
-enum SettingsJumpTarget { weatherLookup }
+enum SettingsJumpTarget { weatherLookup, webDav }
 
 class SettingsJumpRequest {
   final int seq;
@@ -508,7 +509,7 @@ class LiveController extends Notifier<LiveListeningState> {
       _sessionStartTime = now;
       _sessionTitle = (sessionName != null && sessionName.trim().isNotEmpty)
           ? sessionName.trim()
-          : 'Live ID • ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+          : defaultSessionTitle(now);
       _observerName = (observerName != null && observerName.trim().isNotEmpty)
           ? observerName.trim()
           : settings.defaultObserver;
@@ -1299,7 +1300,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
       id: sessionId,
       mode: SessionMode.scheduled,
       title: config.sessionName.trim().isEmpty
-          ? 'Scheduled Monitoring'
+          ? defaultSessionTitle(startTime)
           : config.sessionName.trim(),
       observerName: config.observerName.trim().isEmpty
           ? settings.defaultObserver

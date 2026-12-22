@@ -217,7 +217,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                   ? 'BirdNET+ V3.0.1 loading...'
                   : (live.isListening
                         ? 'BirdNET+ Global 12K V3.0.1 • Running'
-                        : 'BirdNET+ Global 12K V3.0.1 • Loads when Live ID starts');
+                        : 'BirdNET+ Global 12K V3.0.1');
               _showFloatingTooltip(
                 icon: Icons.memory_rounded,
                 color: modelColor,
