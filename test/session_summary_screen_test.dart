@@ -413,10 +413,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('session-upload-pill')));
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('Configure & enable WebDAV in Settings first.'),
-      findsOneWidget,
-    );
+    expect(find.text('Configure WebDAV Server'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(SnackBar),
@@ -437,9 +434,12 @@ void main() {
 
     await tester.tap(find.byTooltip('Edit session name'));
     await tester.pumpAndSettle();
-    expect(find.text('Session Name'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Garden Walk');
-    await tester.tap(find.text('Save'));
+    final inputFinder = find.byKey(
+      const ValueKey('session-summary-title-input'),
+    );
+    expect(inputFinder, findsOneWidget);
+    await tester.enterText(inputFinder, 'Garden Walk');
+    await tester.tap(find.byKey(const ValueKey('session-title-save-btn')));
     await tester.pumpAndSettle();
 
     expect(savedSession?.title, 'Garden Walk');

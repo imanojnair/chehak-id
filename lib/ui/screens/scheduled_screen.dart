@@ -6,6 +6,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/models/schedule_config.dart';
 import '../../core/models/webdav_config.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/session_format.dart';
 import '../../services/solar_calculator.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
@@ -350,8 +351,8 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                       ),
                       child: Text(
                         solarTimes != null && resolvedWindow != null
-                            ? 'Today: Sunrise ${DateFormat('HH:mm').format(solarTimes.sunrise)} • Sunset ${DateFormat('HH:mm').format(solarTimes.sunset)}\n'
-                                'Resolved Window: ${DateFormat('MMM d HH:mm').format(resolvedWindow.start!)} → ${DateFormat('MMM d HH:mm').format(resolvedWindow.end!)}'
+                            ? 'Today: Sunrise ${formatSessionTime(context, solarTimes.sunrise)} • Sunset ${formatSessionTime(context, solarTimes.sunset)}\n'
+                                'Resolved Window: ${DateFormat('MMM d').format(resolvedWindow.start!)} ${formatSessionTime(context, resolvedWindow.start!)} → ${DateFormat('MMM d').format(resolvedWindow.end!)} ${formatSessionTime(context, resolvedWindow.end!)}'
                             : 'GPS coordinates needed to compute local Sunrise & Sunset.',
                         style: TextStyle(fontSize: 12, color: tokens.muted),
                       ),
@@ -718,7 +719,7 @@ class _DateTimeRow extends StatelessWidget {
       children: [
         Expanded(
           child: Text(
-            '$label: ${DateFormat('MMM d, yyyy • HH:mm').format(value)}',
+            '$label: ${DateFormat('MMM d, yyyy').format(value)} • ${formatSessionTime(context, value)}',
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           ),
         ),

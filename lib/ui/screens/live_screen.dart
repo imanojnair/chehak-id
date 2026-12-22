@@ -53,6 +53,20 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
     }
   }
 
+  Future<void> _acquireInitialGpsFix() async {
+    try {
+      final settings = await ref.read(appSettingsProvider.future);
+      if (!mounted ||
+          !settings.useGpsLocation ||
+          ref.read(gpsAcquiringProvider)) {
+        return;
+      }
+      await ref.read(appSettingsProvider.notifier).refreshLocation();
+    } catch (_) {
+      // Ignore GPS errors during passive startup fix.
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +74,11 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
       vsync: this,
       duration: const Duration(milliseconds: 650),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_acquireInitialGpsFix());
+      }
+    });
   }
 
   @override

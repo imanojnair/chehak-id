@@ -138,7 +138,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                         Icon(Icons.access_time_rounded, size: 23, color: color),
                     ),
                     _NavItem(
-                      label: 'History',
+                      label: 'Field Log',
                       selected: index == 2,
                       tokens: tokens,
                       onTap: () => selectTab(2),

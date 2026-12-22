@@ -8,6 +8,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/models/upload_queue_item.dart';
 import '../../core/models/webdav_config.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/session_format.dart';
 import '../../services/birdnet_service.dart';
 import '../../services/database_service.dart';
 import '../../services/device_health_service.dart';
@@ -1364,7 +1365,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                               bottom: 8,
                                             ),
                                             child: Text(
-                                              'Last upload: ${DateFormat('MMM d, HH:mm').format(dav.lastSuccessAt!)} • ${dav.lastSuccessMessage ?? "OK"}',
+                                              'Last upload: ${DateFormat('MMM d').format(dav.lastSuccessAt!)}, ${formatSessionTime(context, dav.lastSuccessAt!)} • ${dav.lastSuccessMessage ?? "OK"}',
                                               style: TextStyle(
                                                 fontSize: 12,
                                                 color: tokens.accentText,

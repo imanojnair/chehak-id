@@ -50,7 +50,15 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   bool _loading = true;
   bool _uploading = false;
   bool _metadataExpanded = false;
+  bool _editingTitle = false;
   String? _playingId;
+  TextEditingController? _titleController;
+  FocusNode? _titleFocusNode;
+
+  TextEditingController get _effectiveTitleController =>
+      _titleController ??= TextEditingController(text: _session.title);
+
+  FocusNode get _effectiveTitleFocusNode => _titleFocusNode ??= FocusNode();
 
   @override
   void initState() {
@@ -81,6 +89,8 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
 
   @override
   void dispose() {
+    _titleController?.dispose();
+    _titleFocusNode?.dispose();
     _player.dispose();
     super.dispose();
   }
@@ -116,9 +126,13 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
       final tabNotifier = ref.read(activeTabProvider.notifier);
       final jumpNotifier = ref.read(settingsJumpProvider.notifier);
       final nav = Navigator.of(context);
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
         SnackBar(
-          content: const Text('Configure & enable WebDAV in Settings first.'),
+          duration: const Duration(seconds: 5),
+          persist: false,
+          content: const Text('Configure WebDAV Server'),
           action: SnackBarAction(
             label: 'Settings',
             onPressed: () {
@@ -190,34 +204,26 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     );
   }
 
-  Future<void> _editSessionName() async {
-    var title = _session.title;
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Session Name'),
-        content: TextField(
-          autofocus: true,
-          textCapitalization: TextCapitalization.sentences,
-          onChanged: (value) => title = value,
-          decoration: const InputDecoration(
-            hintText: 'e.g. Dawn Walk by Pond',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(title.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+  void _startEditingTitle() {
+    final controller = _effectiveTitleController;
+    controller.text = _session.title;
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _session.title.length,
     );
-    if (saved == null || saved.isEmpty || saved == _session.title) return;
+    setState(() => _editingTitle = true);
+  }
+
+  void _cancelEditingTitle() {
+    _titleFocusNode?.unfocus();
+    setState(() => _editingTitle = false);
+  }
+
+  Future<void> _saveEditedTitle() async {
+    final saved = _effectiveTitleController.text.trim();
+    _titleFocusNode?.unfocus();
+    setState(() => _editingTitle = false);
+    if (saved.isEmpty || saved == _session.title) return;
 
     final updated = _session.copyWith(title: saved);
     if (widget.onSessionSaved != null) {
@@ -233,6 +239,123 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   Future<void> _deleteSession() async {
     await ref.read(sessionsProvider.notifier).deleteSession(_session.id);
     if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _showSessionActionsSheet() async {
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    const destructiveColor = Color(0xFFB3261E);
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => Container(
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border.all(color: tokens.border),
+        ),
+        padding: EdgeInsets.fromLTRB(16, 10, 16, 14 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: tokens.borderStrong,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text(
+                  'Session Actions',
+                  style: TextStyle(
+                    fontFamily: AppTheme.serifFont,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.text,
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Close',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.close_rounded, color: tokens.muted),
+                  onPressed: () => Navigator.of(sheetCtx).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            _SessionActionTile(
+              icon: Icons.table_chart_outlined,
+              iconColor: tokens.accentText,
+              title: 'Export CSV',
+              subtitle: 'Spreadsheet table of detections',
+              titleColor: tokens.text,
+              subtitleColor: tokens.muted,
+              onTap: () => Navigator.of(sheetCtx).pop('csv'),
+            ),
+            _SessionActionTile(
+              icon: Icons.data_object_rounded,
+              iconColor: tokens.accentText,
+              title: 'Export JSON',
+              subtitle: 'Full session metadata & records',
+              titleColor: tokens.text,
+              subtitleColor: tokens.muted,
+              onTap: () => Navigator.of(sheetCtx).pop('json'),
+            ),
+            _SessionActionTile(
+              icon: Icons.edit_note_rounded,
+              iconColor: tokens.accentText,
+              title: 'Export Raven Selections (.txt)',
+              subtitle: 'Bioacoustic annotations',
+              titleColor: tokens.text,
+              subtitleColor: tokens.muted,
+              onTap: () => Navigator.of(sheetCtx).pop('tsv'),
+            ),
+            if (_session.uploadedToWebdav)
+              _SessionActionTile(
+                icon: Icons.cloud_upload_outlined,
+                iconColor: tokens.accentText,
+                title: 'Re-upload to WebDAV',
+                subtitle: 'Push updated package to server',
+                titleColor: tokens.text,
+                subtitleColor: tokens.muted,
+                onTap: () => Navigator.of(sheetCtx).pop('upload'),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Divider(height: 1, color: tokens.border),
+            ),
+            _SessionActionTile(
+              icon: Icons.delete_outline_rounded,
+              iconColor: destructiveColor,
+              title: 'Delete Session',
+              subtitle: 'Permanently remove from device',
+              titleColor: destructiveColor,
+              subtitleColor: destructiveColor.withValues(alpha: 0.78),
+              onTap: () => Navigator.of(sheetCtx).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || action == null) return;
+    if (action == 'csv' || action == 'json' || action == 'tsv') {
+      await _export(action);
+    } else if (action == 'upload') {
+      await _uploadToWebDav();
+    } else if (action == 'delete') {
+      await _deleteSession();
+    }
   }
 
   void _toggleMetadata() {
@@ -299,10 +422,10 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
               children: [
                 Icon(
                   Icons.location_on_outlined,
-                  size: 14,
-                  color: tokens.mutedSoft,
+                  size: 15,
+                  color: tokens.muted,
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
                 Flexible(
                   child: Text(
                     _gpsDisplayValue(),
@@ -310,15 +433,15 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12,
-                      color: tokens.mutedSoft,
-                      fontWeight: FontWeight.w500,
+                      fontSize: 13,
+                      color: tokens.text,
+                      fontWeight: FontWeight.w400,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-                const SizedBox(width: 5),
-                Icon(Icons.copy_outlined, size: 14, color: tokens.mutedSoft),
+                const SizedBox(width: 6),
+                Icon(Icons.copy_outlined, size: 15, color: tokens.muted),
               ],
             ),
           ),
@@ -329,8 +452,10 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
 
   static String _formatGpsAccuracy(double? accuracy) {
     if (accuracy == null) return 'Unavailable';
-    final value = accuracy.toStringAsFixed(2);
-    return '±${value.endsWith('.0') ? value.substring(0, value.length - 2) : value} m';
+    final value = accuracy == accuracy.roundToDouble()
+        ? accuracy.toStringAsFixed(0)
+        : accuracy.toStringAsFixed(1);
+    return '±$value m';
   }
 
   static String _formatTemperature(double celsius, bool metric) {
@@ -389,211 +514,334 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         ? null
         : '${cloudCoverPercent.round()}%';
     return Scaffold(
-      appBar: AppBar(
-        systemOverlayStyle: SystemUiOverlayStyle.dark,
-        title: Text(
-          'Session Summary',
-          style: const TextStyle(fontFamily: AppTheme.serifFont),
-        ),
-        actions: [
-          PopupMenuButton<String>(
-            onSelected: (v) {
-              if (v == 'csv' || v == 'json' || v == 'tsv') {
-                _export(v);
-              } else if (v == 'upload') {
-                _uploadToWebDav();
-              } else if (v == 'delete') {
-                _deleteSession();
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'csv', child: Text('Export CSV')),
-              const PopupMenuItem(value: 'json', child: Text('Export JSON')),
-              const PopupMenuItem(
-                value: 'tsv',
-                child: Text('Export Raven Selections (.txt)'),
-              ),
-              if (_session.uploadedToWebdav)
-                const PopupMenuItem(
-                  value: 'upload',
-                  child: Text('Re-upload to WebDAV'),
-                ),
-              const PopupMenuItem(
-                value: 'delete',
-                child: Text('Delete Session'),
-              ),
-            ],
-          ),
-        ],
-      ),
-      body: ChehakGlassBackdrop(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (_session.status == SessionStatus.interrupted) ...[
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF4DC),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE0B44C)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.warning_amber_rounded,
-                            color: Color(0xFF9A6700),
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: Theme.of(context).brightness == Brightness.dark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: ChehakGlassBackdrop(
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
+                  child: Row(
+                    children: [
+                      Material(
+                        color: tokens.surface,
+                        shape: const CircleBorder(),
+                        elevation: 2,
+                        shadowColor: Colors.black.withValues(alpha: 0.12),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => Navigator.of(context).maybePop(),
+                          child: SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Icon(
+                              Icons.arrow_back_rounded,
+                              size: 20,
+                              color: tokens.text,
+                            ),
                           ),
-                          const SizedBox(width: 10),
-                          const Expanded(
-                            child: Text(
-                              'This session was interrupted before normal completion. Existing detections and cycles were preserved.',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: Color(0xFF5A3D00),
+                        ),
+                      ),
+                      const Spacer(),
+                      Tooltip(
+                        message: 'Session actions',
+                        child: Material(
+                          color: tokens.surface,
+                          shape: const CircleBorder(),
+                          elevation: 2,
+                          shadowColor: Colors.black.withValues(alpha: 0.12),
+                          child: InkWell(
+                            key: const ValueKey('session-actions-button'),
+                            customBorder: const CircleBorder(),
+                            onTap: _showSessionActionsSheet,
+                            child: SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Icon(
+                                Icons.more_horiz_rounded,
+                                size: 20,
+                                color: tokens.text,
                               ),
                             ),
                           ),
-                          TextButton(
-                            onPressed: _recoverSession,
-                            child: const Text('Finalise'),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
-                  Card(
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 12, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                  child: _editingTitle
+                      ? Row(
+                          key: const ValueKey('session-summary-title-edit-row'),
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: TextField(
                                 key: const ValueKey(
-                                  'session-summary-title-row',
+                                  'session-summary-title-input',
                                 ),
-                                children: [
-                                  Expanded(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Flexible(
-                                          child: Semantics(
-                                            button: true,
-                                            expanded: _metadataExpanded,
-                                            label:
-                                                'Session title ${_session.title}',
-                                            hint: 'Tap to expand or collapse session details',
-                                            child: InkWell(
-                                              key: const ValueKey(
-                                                'session-summary-title-toggle',
-                                              ),
-                                              onTap: _toggleMetadata,
-                                              child: Text(
-                                                _session.title,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily:
-                                                      AppTheme.serifFont,
-                                                  fontSize: 20,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: tokens.text,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Edit session name',
-                                          visualDensity: VisualDensity.compact,
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                width: 30,
-                                                height: 30,
-                                              ),
-                                          padding: EdgeInsets.zero,
-                                          onPressed: _editSessionName,
-                                          icon: Icon(
-                                            Icons.edit_outlined,
-                                            size: 17,
-                                            color: tokens.muted,
-                                          ),
-                                        ),
-                                      ],
+                                controller: _effectiveTitleController,
+                                focusNode: _effectiveTitleFocusNode,
+                                autofocus: true,
+                                maxLines: 1,
+                                keyboardType: TextInputType.text,
+                                enableInteractiveSelection: true,
+                                cursorColor: tokens.accent,
+                                textCapitalization:
+                                    TextCapitalization.sentences,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _saveEditedTitle(),
+                                style: TextStyle(
+                                  fontFamily: AppTheme.serifFont,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.text,
+                                  letterSpacing: -0.5,
+                                  height: 1.15,
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    vertical: 4,
+                                  ),
+                                  hintText: 'Session name',
+                                  enabledBorder: UnderlineInputBorder(
+                                    borderSide: BorderSide(
+                                      color: tokens.borderStrong,
+                                      width: 1.2,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Semantics(
-                                    button: true,
-                                    expanded: _metadataExpanded,
-                                    label: 'Details',
-                                    hint: _metadataExpanded
-                                        ? 'Collapse session details'
-                                        : 'Expand session details',
-                                    child: InkWell(
-                                      key: const ValueKey(
-                                        'session-details-toggle',
-                                      ),
-                                      onTap: _toggleMetadata,
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                          vertical: 6,
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              'Details',
-                                              style: TextStyle(
-                                                color: tokens.mutedSoft,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                            Icon(
-                                              _metadataExpanded
-                                                  ? Icons.expand_less_rounded
-                                                  : Icons.expand_more_rounded,
-                                              size: 18,
-                                              color: tokens.mutedSoft,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
+                                  focusedBorder: UnderlineInputBorder(
+                                    borderSide: BorderSide(
+                                      color: tokens.accent,
+                                      width: 2,
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: Wrap(
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton.filled(
+                              key: const ValueKey('session-title-save-btn'),
+                              tooltip: 'Save session name',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 34,
+                                height: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              style: IconButton.styleFrom(
+                                backgroundColor: tokens.accent,
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: _saveEditedTitle,
+                              icon: const Icon(Icons.check_rounded, size: 19),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              key: const ValueKey('session-title-cancel-btn'),
+                              tooltip: 'Cancel',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 34,
+                                height: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              onPressed: _cancelEditingTitle,
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 20,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          key: const ValueKey('session-summary-title-row'),
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: Semantics(
+                                button: true,
+                                expanded: _metadataExpanded,
+                                label: 'Session title ${_session.title}',
+                                hint: 'Tap to expand or collapse session details',
+                                child: InkWell(
                                   key: const ValueKey(
-                                    'session-summary-title-pills-row',
+                                    'session-summary-title-toggle',
                                   ),
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: [
-                                    _SessionTypePill(
-                                      label: _session.modeDisplayLabel,
+                                  onTap: _toggleMetadata,
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Text(
+                                    _session.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: AppTheme.serifFont,
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.text,
+                                      letterSpacing: -0.5,
+                                      height: 1.15,
                                     ),
-                                    _SessionSyncStatePill(
-                                      status: _session.webdavUploadStatus,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              tooltip: 'Edit session name',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 34,
+                                height: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              onPressed: _startEditingTitle,
+                              icon: Icon(
+                                Icons.edit_outlined,
+                                size: 20,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                          children: [
+                            if (_session.status == SessionStatus.interrupted) ...[
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                margin: const EdgeInsets.only(bottom: 14),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF4DC),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: const Color(0xFFE0B44C),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.warning_amber_rounded,
+                                      color: Color(0xFF9A6700),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    const Expanded(
+                                      child: Text(
+                                        'This session was interrupted before normal completion. Existing detections and cycles were preserved.',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: Color(0xFF5A3D00),
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _recoverSession,
+                                      child: const Text('Finalise'),
                                     ),
                                   ],
                                 ),
                               ),
                             ],
-                          ),
-                        ),
+                            Card(
+                              child: Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      12,
+                                      12,
+                                      8,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Wrap(
+                                                key: const ValueKey(
+                                                  'session-summary-title-pills-row',
+                                                ),
+                                                spacing: 6,
+                                                runSpacing: 4,
+                                                children: [
+                                                  _SessionTypePill(
+                                                    label: _session
+                                                        .modeDisplayLabel,
+                                                  ),
+                                                  _SessionSyncStatePill(
+                                                    status: _session
+                                                        .webdavUploadStatus,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Semantics(
+                                              button: true,
+                                              expanded: _metadataExpanded,
+                                              label: 'Details',
+                                              hint: _metadataExpanded
+                                                  ? 'Collapse session details'
+                                                  : 'Expand session details',
+                                              child: InkWell(
+                                                key: const ValueKey(
+                                                  'session-details-toggle',
+                                                ),
+                                                onTap: _toggleMetadata,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 4,
+                                                        vertical: 6,
+                                                      ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Text(
+                                                        'Details',
+                                                        style: TextStyle(
+                                                          color: tokens.muted,
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 2),
+                                                      Icon(
+                                                        _metadataExpanded
+                                                            ? Icons
+                                                                  .expand_less_rounded
+                                                            : Icons
+                                                                  .expand_more_rounded,
+                                                        size: 18,
+                                                        color: tokens.muted,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                         AnimatedSize(
                           duration: const Duration(milliseconds: 180),
                           alignment: Alignment.topCenter,
@@ -614,11 +862,12 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         key: const ValueKey(
                                           'session-summary-observer',
                                         ),
+                                        icon: Icons.person_outline_rounded,
                                         text:
                                             'Observer: ${_session.observerName.trim().isEmpty ? 'Not recorded' : _session.observerName}',
                                         tokens: tokens,
                                       ),
-                                      const SizedBox(height: 3),
+                                      const SizedBox(height: 6),
                                       _CompactMetadataLine(
                                         key: const ValueKey(
                                           'session-summary-date-time-line',
@@ -627,9 +876,9 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         tokens: tokens,
                                         icon: Icons.calendar_month_rounded,
                                       ),
-                                      const SizedBox(height: 3),
+                                      const SizedBox(height: 6),
                                       _gpsMetadata(tokens),
-                                      const SizedBox(height: 3),
+                                      const SizedBox(height: 6),
                                       _WeatherSummary(
                                         condition: weatherCondition,
                                         temperature: temperature,
@@ -684,16 +933,16 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                       children: [
                                         Icon(
                                           Icons.graphic_eq_rounded,
-                                          size: 14,
-                                          color: tokens.mutedSoft,
+                                          size: 15,
+                                          color: tokens.muted,
                                         ),
-                                        const SizedBox(width: 5),
+                                        const SizedBox(width: 6),
                                         Text(
                                           '$totalDetections ${totalDetections == 1 ? 'Detection' : 'Detections'}',
                                           style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: tokens.mutedSoft,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w400,
+                                            color: tokens.text,
                                             fontFeatures: const [
                                               FontFeature.tabularFigures(),
                                             ],
@@ -714,9 +963,9 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         Text(
                                           '${speciesNames.length} Species',
                                           style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: tokens.mutedSoft,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w400,
+                                            color: tokens.text,
                                             fontFeatures: const [
                                               FontFeature.tabularFigures(),
                                             ],
@@ -729,19 +978,19 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                       children: [
                                         Icon(
                                           Icons.schedule_rounded,
-                                          size: 14,
-                                          color: tokens.mutedSoft,
+                                          size: 15,
+                                          color: tokens.muted,
                                         ),
-                                        const SizedBox(width: 5),
+                                        const SizedBox(width: 6),
                                         Text(
                                           _formatDuration(_session.duration),
                                           key: const ValueKey(
                                             'session-summary-duration',
                                           ),
                                           style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: tokens.mutedSoft,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w400,
+                                            color: tokens.text,
                                             fontFeatures: const [
                                               FontFeature.tabularFigures(),
                                             ],
@@ -927,8 +1176,8 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                             ),
                           ),
                           title: Text(
-                            '${DateFormat('HH:mm:ss').format(c.startedAt)} – '
-                            '${c.endedAt != null ? DateFormat('HH:mm:ss').format(c.endedAt!) : "—"}',
+                            '${formatSessionTimeWithSeconds(context, c.startedAt)} – '
+                            '${c.endedAt != null ? formatSessionTimeWithSeconds(context, c.endedAt!) : "—"}',
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: Text(
@@ -951,6 +1200,11 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                   ],
                 ],
               ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -976,8 +1230,8 @@ class _CompactMetadataLine extends StatelessWidget {
       mainAxisSize: MainAxisSize.max,
       children: [
         if (icon != null) ...[
-          Icon(icon, size: 14, color: tokens.mutedSoft),
-          const SizedBox(width: 5),
+          Icon(icon, size: 15, color: tokens.muted),
+          const SizedBox(width: 6),
         ],
         Expanded(
           child: Text(
@@ -985,9 +1239,9 @@ class _CompactMetadataLine extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: tokens.mutedSoft,
+              fontSize: 13,
+              fontWeight: FontWeight.w400,
+              color: tokens.text,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -1019,9 +1273,9 @@ class _WeatherSummary extends StatelessWidget {
     final items = <Widget>[];
     final labels = <String>[];
     final metadataStyle = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w500,
-      color: tokens.mutedSoft,
+      fontSize: 13,
+      fontWeight: FontWeight.w400,
+      color: tokens.text,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
@@ -1036,8 +1290,8 @@ class _WeatherSummary extends StatelessWidget {
         ]);
       }
       children.addAll([
-        Icon(icon, size: 14, color: tokens.mutedSoft),
-        const SizedBox(width: 5),
+        Icon(icon, size: 15, color: tokens.muted),
+        const SizedBox(width: 6),
         Text(value, maxLines: 1, softWrap: false, style: metadataStyle),
       ]);
       items.add(Row(mainAxisSize: MainAxisSize.min, children: children));
@@ -1260,15 +1514,75 @@ class _SessionTypePill extends StatelessWidget {
       key: const ValueKey('session-mode-pill'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: tokens.surfaceTint,
+        color: tokens.accentSoft,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: tokens.muted,
+          color: tokens.accentText,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionActionTile extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final Color titleColor;
+  final Color subtitleColor;
+  final VoidCallback onTap;
+
+  const _SessionActionTile({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    required this.titleColor,
+    required this.subtitleColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: iconColor),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

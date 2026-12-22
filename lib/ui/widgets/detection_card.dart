@@ -1,8 +1,8 @@
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/bird_detection.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/session_format.dart';
 
 class DetectionCard extends StatelessWidget {
   final BirdDetection detection;
@@ -89,7 +89,10 @@ class DetectionCard extends StatelessWidget {
                     children: [
                       if (showTimestamp)
                         Text(
-                          DateFormat('HH:mm:ss').format(detection.timestamp),
+                          formatSessionTimeWithSeconds(
+                            context,
+                            detection.timestamp,
+                          ),
                           style: _metaStyle(tokens),
                         ),
                       if (showOffset)

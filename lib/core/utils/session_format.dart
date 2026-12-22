@@ -7,6 +7,12 @@ String formatSessionTime(BuildContext context, DateTime dateTime) {
   return formatSessionTimeWithFlag(dateTime, use24Hour: use24Hour);
 }
 
+/// Formats a time-of-day with seconds respecting the device's 12h/24h OS preference.
+String formatSessionTimeWithSeconds(BuildContext context, DateTime dateTime) {
+  final use24Hour = MediaQuery.alwaysUse24HourFormatOf(context);
+  return DateFormat(use24Hour ? 'HH:mm:ss' : 'h:mm:ss a').format(dateTime);
+}
+
 /// Formats a time-of-day using an explicit 12h/24h flag.
 String formatSessionTimeWithFlag(
   DateTime dateTime, {
