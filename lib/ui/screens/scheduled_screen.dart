@@ -56,6 +56,12 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
     try {
       final status = await Permission.ignoreBatteryOptimizations.request();
       if (mounted) setState(() => _batteryOptIgnored = status.isGranted);
+      if (!status.isGranted && mounted) {
+        await openAppSettings();
+        // Re-check once user returns from settings.
+        final updated = await Permission.ignoreBatteryOptimizations.isGranted;
+        if (mounted) setState(() => _batteryOptIgnored = updated);
+      }
     } catch (_) {
       // Ignore on unsupported platforms.
     }

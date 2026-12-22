@@ -127,10 +127,7 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
 
     final rhythmShort =
         '${_fmtShortSec(listenSeconds)} on / ${restSeconds == 0 ? "no rest" : "${_fmtShortSec(restSeconds)} off"}';
-    final waitingWindowLine = plannedCycles != null
-        ? '$windowSummary • $rhythmShort ($plannedCycles cycles)'
-        : '$windowSummary • $rhythmShort';
-    final activeCompactLine = '$windowSummary • $rhythmShort';
+    final compactWindowLine = '$windowSummary • $rhythmShort';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -267,7 +264,7 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    waitingWindowLine,
+                    compactWindowLine,
                     style: TextStyle(
                       fontSize: 13,
                       color: tokens.muted,
@@ -285,7 +282,7 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(
-                          '$locationLabel • ${davConfigured ? "Auto-upload ready" : "Local only"}',
+                          locationLabel,
                           style: TextStyle(
                             fontSize: 12.5,
                             color: tokens.muted,
@@ -304,7 +301,7 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              activeCompactLine,
+              compactWindowLine,
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.5,
@@ -1006,6 +1003,7 @@ class _HoldToStopButtonState extends State<_HoldToStopButton>
     }
 
     return Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerDown: (_) => _onHoldStart(),
       onPointerUp: (_) => _onHoldEnd(),
       onPointerCancel: (_) => _onHoldEnd(),
@@ -1022,30 +1020,43 @@ class _HoldToStopButtonState extends State<_HoldToStopButton>
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              final progress = _controller.value;
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  buildLabel(dangerRed),
-                  if (progress > 0)
-                    ClipRect(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: progress,
-                        child: ColoredBox(
-                          color: dangerRed,
-                          child: SizedBox(
-                            height: 52,
-                            width: MediaQuery.sizeOf(context).width - 32,
-                            child: buildLabel(Colors.white),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final fullWidth = constraints.maxWidth;
+              return AnimatedBuilder(
+                animation: _controller,
+                builder: (context, _) {
+                  final fillWidth = fullWidth * _controller.value;
+                  return Stack(
+                    children: [
+                      Positioned.fill(child: buildLabel(dangerRed)),
+                      if (fillWidth > 0)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: fillWidth,
+                          child: ClipRect(
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              minWidth: fullWidth,
+                              maxWidth: fullWidth,
+                              minHeight: 52,
+                              maxHeight: 52,
+                              child: ColoredBox(
+                                color: dangerRed,
+                                child: SizedBox(
+                                  width: fullWidth,
+                                  height: 52,
+                                  child: buildLabel(Colors.white),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                ],
+                    ],
+                  );
+                },
               );
             },
           ),
