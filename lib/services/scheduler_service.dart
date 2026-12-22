@@ -14,6 +14,7 @@ import '../core/models/app_settings.dart';
 import '../core/models/bird_detection.dart';
 import '../core/models/recording_cycle.dart';
 import '../core/models/recording_session.dart';
+import 'app_log_service.dart';
 import 'birdnet_service.dart';
 import 'database_service.dart';
 import 'notification_service.dart';
@@ -193,6 +194,10 @@ class SchedulerService {
         await Future<void>.delayed(const Duration(seconds: 1));
       }
     } catch (e) {
+      AppLogService.instance.error(
+        'Scheduler',
+        'Cycle #$cycleNumber failed: $e',
+      );
       await sub?.cancel();
       await recorder.stop();
       await recorder.dispose();

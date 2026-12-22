@@ -14,6 +14,7 @@ import '../core/models/recording_cycle.dart';
 import '../core/models/recording_session.dart';
 import '../core/models/upload_queue_item.dart';
 import '../core/models/webdav_config.dart';
+import 'app_log_service.dart';
 import 'database_service.dart';
 import 'notification_service.dart';
 import 'settings_storage.dart';
@@ -516,6 +517,10 @@ class WebDavService {
         touchedSessions.add(item.sessionId);
       } catch (e) {
         lastError = e.toString();
+        AppLogService.instance.error(
+          'WebDAV',
+          'Upload failed for ${p.basename(item.remotePath)}: $lastError',
+        );
         await db.updateUploadStatus(
           item.id,
           UploadStatus.failed,

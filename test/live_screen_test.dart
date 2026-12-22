@@ -128,8 +128,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(fetchCount, 2);
-      expect(find.textContaining('Clear Sky'), findsOneWidget);
       expect(find.textContaining('22.0°C'), findsOneWidget);
+      expect(find.textContaining('0.0 mm'), findsOneWidget);
       expect(find.byTooltip('Refresh weather'), findsNothing);
     },
   );
@@ -175,7 +175,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('GENERAL'), findsOneWidget);
       expect(find.text('Allow Weather Lookup'), findsOneWidget);
     },
   );

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import '../../core/models/upload_queue_item.dart';
 import '../../core/models/webdav_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
+import '../../services/app_log_service.dart';
 import '../../services/birdnet_service.dart';
 import '../../services/database_service.dart';
 import '../../services/device_health_service.dart';
@@ -21,6 +23,8 @@ import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
 import 'explore_screen.dart';
 import 'file_analysis_screen.dart';
+
+part 'settings/settings_widgets.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -111,8 +115,87 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Future<bool> _confirmInsecureHttp(WebDavConfig candidate) async {
+    final isHttp = candidate.serverUrl.trim().toLowerCase().startsWith(
+      'http://',
+    );
+    final hasCreds =
+        candidate.username.isNotEmpty || candidate.password.isNotEmpty;
+    if (!isHttp || !hasCreds) return true;
+
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final proceed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => ChehakBottomSheetFrame(
+        title: 'Unencrypted Connection',
+        tokens: tokens,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: tokens.warningBg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.lock_open_rounded,
+                    size: 18,
+                    color: tokens.warningIcon,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'This server uses plain http://, so your WebDAV username and password will be sent unencrypted. Use https:// whenever possible.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: tokens.warningFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: tokens.warningIcon,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Continue'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    return proceed ?? false;
+  }
+
   Future<void> _testAndSaveDav(WebDavConfig base) async {
     final candidate = _buildDavFromForm(base);
+    if (!await _confirmInsecureHttp(candidate) || !mounted) return;
     setState(() {
       _davButtonState = _DavButtonState.testing;
       _davTestStatus = null;
@@ -219,6 +302,103 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       '${dav.maxRetries}x / ${dav.retryDelaySeconds}s',
     ];
     return parts.join(' • ');
+  }
+
+  Future<void> _showDiagnosticLogsSheet(
+    BuildContext context,
+    ChehakTokens tokens,
+  ) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final entries = AppLogService.instance.entries.reversed.toList();
+          return ChehakBottomSheetFrame(
+            title: 'Diagnostic Logs',
+            tokens: tokens,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (entries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Text(
+                      'No warnings, errors, or events recorded yet.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13.5, color: tokens.muted),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 300),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceTint,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: tokens.border),
+                      ),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          entries.map((e) => e.formatLine()).join('\n'),
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11.5,
+                            color: tokens.text,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: entries.isEmpty
+                            ? null
+                            : () async {
+                                await Clipboard.setData(
+                                  ClipboardData(
+                                    text: AppLogService.instance.exportText(),
+                                  ),
+                                );
+                                if (!sheetContext.mounted) return;
+                                ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Logs copied to clipboard.'),
+                                  ),
+                                );
+                              },
+                        icon: const Icon(Icons.copy_rounded, size: 17),
+                        label: const Text('Copy'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: entries.isEmpty
+                            ? null
+                            : () {
+                                AppLogService.instance.clear();
+                                setSheetState(() {});
+                              },
+                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: const Text('Clear'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _showUploadConfigDialog(
@@ -521,8 +701,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final settingsAsync = ref.watch(appSettingsProvider);
+    final settings = settingsAsync.value ?? const AppSettings();
     final notifier = ref.read(appSettingsProvider.notifier);
     final jumpReq = ref.watch(settingsJumpProvider);
     if (jumpReq != null && jumpReq.seq > _lastHandledJumpSeq) {
@@ -531,8 +711,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
     }
     final dav = ref.watch(webDavConfigProvider).value ?? const WebDavConfig();
-    final queue =
-        ref.watch(uploadQueueProvider).value ?? const <UploadQueueItem>[];
+    final pendingUploadCount = ref.watch(
+      uploadQueueProvider.select(
+        (async) => (async.value ?? const <UploadQueueItem>[])
+            .where((q) => q.status != UploadStatus.uploaded)
+            .length,
+      ),
+    );
     final storageStats = ref.watch(storageStatsProvider).value;
     final health = ref.watch(deviceHealthProvider).value;
     final liveIsListening = ref.watch(
@@ -541,7 +726,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     final isOverheating = health != null && health.temperatureC >= 42;
 
-    if (ref.watch(appSettingsProvider).hasValue) {
+    if (settingsAsync.hasValue) {
       _seedObserver(settings);
     }
     _seedDav(dav);
@@ -1442,19 +1627,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                                 label: Text(
                                                   _syncingQueue
                                                       ? 'Syncing...'
-                                                      : () {
-                                                          final pending = queue
-                                                              .where(
-                                                                (q) =>
-                                                                    q.status !=
-                                                                    UploadStatus
-                                                                        .uploaded,
-                                                              )
-                                                              .length;
-                                                          return pending > 0
-                                                              ? 'Sync Uploads ($pending)'
-                                                              : 'Sync Uploads';
-                                                        }(),
+                                                      : (pendingUploadCount > 0
+                                                            ? 'Sync Uploads ($pendingUploadCount)'
+                                                            : 'Sync Uploads'),
                                                   overflow:
                                                       TextOverflow.ellipsis,
                                                 ),
@@ -1566,6 +1741,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             icon: const Icon(Icons.cleaning_services_outlined),
                             label: const Text('Run Storage Cleanup Now'),
                           ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final removed = await DatabaseService.instance
+                                  .clearFailedUploads();
+                              ref.invalidate(uploadQueueProvider);
+                              ref.invalidate(storageStatsProvider);
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    removed > 0
+                                        ? 'Cleared $removed failed upload item(s).'
+                                        : 'No failed upload items to clear.',
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.cloud_off_outlined),
+                            label: const Text('Clear Failed Upload Queue'),
+                          ),
                         ],
                       ),
                     ),
@@ -1652,14 +1848,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              ref.invalidate(deviceHealthProvider);
-                              ref.invalidate(storageStatsProvider);
-                              _loadPlatformMeta();
-                            },
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Refresh Telemetry'),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    ref.invalidate(deviceHealthProvider);
+                                    ref.invalidate(storageStatsProvider);
+                                    _loadPlatformMeta();
+                                  },
+                                  icon: const Icon(Icons.refresh_rounded),
+                                  label: const Text('Refresh'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _showDiagnosticLogsSheet(context, tokens),
+                                  icon: const Icon(Icons.article_outlined),
+                                  label: const Text('View Logs'),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1737,624 +1948,3 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-class _CollapsibleSection extends StatelessWidget {
-  final String title;
-  final ChehakTokens tokens;
-  final bool expanded;
-  final VoidCallback onToggle;
-  final Widget? trailingBadge;
-  final Widget child;
-
-  const _CollapsibleSection({
-    super.key,
-    required this.title,
-    required this.tokens,
-    required this.expanded,
-    required this.onToggle,
-    this.trailingBadge,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final headerBg = tokens.surfaceTint.withValues(alpha: 0.20);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Material(
-          color: headerBg,
-          child: InkWell(
-            onTap: onToggle,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 14, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.9,
-                        color: tokens.muted,
-                      ),
-                    ),
-                  ),
-                  if (trailingBadge != null) ...[
-                    const SizedBox(width: 8),
-                    trailingBadge!,
-                    const SizedBox(width: 6),
-                  ],
-                  AnimatedRotation(
-                    turns: expanded ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeInOutCubic,
-                    child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 20,
-                      color: tokens.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeInOutCubic,
-          alignment: Alignment.topCenter,
-          child: expanded
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Divider(height: 1, color: tokens.glassBorder),
-                    child,
-                  ],
-                )
-              : const SizedBox(width: double.infinity, height: 0),
-        ),
-      ],
-    );
-  }
-}
-
-class _SliderScaleRow extends StatelessWidget {
-  final String leftLabel;
-  final String rightLabel;
-  final ChehakTokens tokens;
-
-  const _SliderScaleRow({
-    required this.leftLabel,
-    required this.rightLabel,
-    required this.tokens,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final style = TextStyle(
-      fontSize: 11,
-      color: tokens.mutedSoft,
-      fontWeight: FontWeight.w500,
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(leftLabel, style: style),
-          Text(rightLabel, style: style),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  final String label;
-  final Color dotColor;
-  final Color backgroundColor;
-  final Color textColor;
-
-  const _StatusPill({
-    required this.label,
-    required this.dotColor,
-    required this.backgroundColor,
-    required this.textColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: textColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TelemetryLine extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _TelemetryLine(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 13, color: tokens.mutedSoft),
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: tokens.text,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InfoTooltipIcon extends StatelessWidget {
-  final String tooltip;
-
-  const _InfoTooltipIcon({required this.tooltip});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    return Tooltip(
-      message: tooltip,
-      triggerMode: TooltipTriggerMode.tap,
-      preferBelow: false,
-      showDuration: const Duration(seconds: 8),
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1F2B24),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      textStyle: const TextStyle(
-        color: Colors.white,
-        fontSize: 12.5,
-        height: 1.35,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: Icon(
-          Icons.info_outline_rounded,
-          size: 18,
-          color: tokens.mutedSoft,
-        ),
-      ),
-    );
-  }
-}
-
-class _TooltipSwitchTile extends StatelessWidget {
-  final String title;
-  final String tooltip;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  const _TooltipSwitchTile({
-    super.key,
-    required this.title,
-    required this.tooltip,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SwitchListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Row(
-        children: [
-          Flexible(child: Text(title)),
-          const SizedBox(width: 4),
-          _InfoTooltipIcon(tooltip: tooltip),
-        ],
-      ),
-      value: value,
-      onChanged: onChanged,
-    );
-  }
-}
-
-class _SettingTooltipHeader extends StatelessWidget {
-  final String label;
-  final String tooltip;
-  final bool isDefault;
-  final VoidCallback? onReset;
-
-  const _SettingTooltipHeader({
-    required this.label,
-    required this.tooltip,
-    this.isDefault = true,
-    this.onReset,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-        if (onReset != null)
-          Tooltip(
-            message: 'Reset to default',
-            child: InkWell(
-              onTap: isDefault ? null : onReset,
-              borderRadius: BorderRadius.circular(999),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Icon(
-                  Icons.restart_alt_rounded,
-                  size: 18,
-                  color: isDefault
-                      ? tokens.mutedSoft.withValues(alpha: 0.35)
-                      : tokens.accent,
-                ),
-              ),
-            ),
-          ),
-        _InfoTooltipIcon(tooltip: tooltip),
-      ],
-    );
-  }
-}
-
-class _SegmentedOption<T> {
-  final T value;
-  final Widget child;
-  final String? tooltip;
-
-  const _SegmentedOption({
-    required this.value,
-    required this.child,
-    this.tooltip,
-  });
-}
-
-class _SegmentedPillToggle<T> extends StatelessWidget {
-  final T value;
-  final List<_SegmentedOption<T>> options;
-  final ValueChanged<T> onChanged;
-  final ChehakTokens tokens;
-
-  const _SegmentedPillToggle({
-    required this.value,
-    required this.options,
-    required this.onChanged,
-    required this.tokens,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: tokens.glassFill,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tokens.glassBorder),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final opt in options) _buildOption(opt, opt.value == value),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOption(_SegmentedOption<T> opt, bool selected) {
-    final pill = InkWell(
-      onTap: () => onChanged(opt.value),
-      borderRadius: BorderRadius.circular(7),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? tokens.accentSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? tokens.accentText : tokens.mutedSoft,
-          ),
-          child: IconTheme.merge(
-            data: IconThemeData(
-              size: 18,
-              color: selected ? tokens.accentText : tokens.mutedSoft,
-            ),
-            child: opt.child,
-          ),
-        ),
-      ),
-    );
-    if (opt.tooltip != null) {
-      return Tooltip(message: opt.tooltip!, child: pill);
-    }
-    return pill;
-  }
-}
-
-class _GlassPickerOption<T> {
-  final T value;
-  final String title;
-  final String? subtitle;
-
-  const _GlassPickerOption({
-    required this.value,
-    required this.title,
-    this.subtitle,
-  });
-}
-
-class _GlassSelectField<T> extends StatelessWidget {
-  final String? label;
-  final String dialogTitle;
-  final T value;
-  final String valueLabel;
-  final List<_GlassPickerOption<T>> options;
-  final ValueChanged<T> onSelected;
-  final ChehakTokens tokens;
-
-  const _GlassSelectField({
-    this.label,
-    required this.dialogTitle,
-    required this.value,
-    required this.valueLabel,
-    required this.options,
-    required this.onSelected,
-    required this.tokens,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _GlassSelectButton(
-      label: label,
-      valueLabel: valueLabel,
-      tokens: tokens,
-      onTap: () async {
-        final chosen = await _showGlassPickerDialog<T>(
-          context: context,
-          title: dialogTitle,
-          options: options,
-          selectedValue: value,
-          tokens: tokens,
-        );
-        if (chosen != null) {
-          onSelected(chosen);
-        }
-      },
-    );
-  }
-}
-
-class _GlassSelectButton extends StatelessWidget {
-  final String? label;
-  final String valueLabel;
-  final ChehakTokens tokens;
-  final VoidCallback onTap;
-
-  const _GlassSelectButton({
-    this.label,
-    required this.valueLabel,
-    required this.tokens,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (label != null) ...[
-          Text(
-            label!,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: tokens.muted,
-            ),
-          ),
-          const SizedBox(height: 6),
-        ],
-        Material(
-          color: tokens.glassFill,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: tokens.glassBorder),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      valueLabel,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.text,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 20,
-                    color: tokens.muted,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SettingsSheetFrame extends StatelessWidget {
-  final String title;
-  final ChehakTokens tokens;
-  final Widget child;
-
-  const _SettingsSheetFrame({
-    required this.title,
-    required this.tokens,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ChehakBottomSheetFrame(
-      title: title,
-      tokens: tokens,
-      child: child,
-    );
-  }
-}
-
-Future<T?> _showGlassPickerDialog<T>({
-  required BuildContext context,
-  required String title,
-  required List<_GlassPickerOption<T>> options,
-  required T selectedValue,
-  required ChehakTokens tokens,
-}) {
-  return showModalBottomSheet<T>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (sheetContext) => _SettingsSheetFrame(
-      title: title,
-      tokens: tokens,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final opt in options)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: opt.value == selectedValue
-                    ? tokens.accentSoft
-                    : tokens.surfaceTint,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(
-                    color: opt.value == selectedValue
-                        ? tokens.accent
-                        : tokens.border,
-                  ),
-                ),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => Navigator.of(sheetContext).pop(opt.value),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                opt.title,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: opt.value == selectedValue
-                                      ? tokens.accentText
-                                      : tokens.text,
-                                ),
-                              ),
-                              if (opt.subtitle != null) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  opt.subtitle!,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: tokens.muted,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Icon(
-                          opt.value == selectedValue
-                              ? Icons.check_circle_rounded
-                              : Icons.radio_button_unchecked_rounded,
-                          size: 20,
-                          color: opt.value == selectedValue
-                              ? tokens.accent
-                              : tokens.mutedSoft,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
-}

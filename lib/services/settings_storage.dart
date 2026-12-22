@@ -1,11 +1,14 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models/app_settings.dart';
 import '../core/models/schedule_config.dart';
 import '../core/models/webdav_config.dart';
+import 'app_log_service.dart';
 
 class SettingsStorage {
+  static const _secureStorage = FlutterSecureStorage();
   static const _kModelId = 'selected_model_id';
   static const _kWindowDuration = 'window_duration_sec';
   static const _kConfidence = 'confidence_threshold';
@@ -355,16 +358,64 @@ class SettingsStorage {
     }
   }
 
+  static Future<String> _readSecurePassword(SharedPreferences prefs) async {
+    try {
+      final secure = await _secureStorage.read(key: _kDavPass);
+      if (secure != null && secure.isNotEmpty) {
+        if (prefs.containsKey(_kDavPass)) {
+          await prefs.remove(_kDavPass);
+        }
+        return secure;
+      }
+      final legacy = prefs.getString(_kDavPass) ?? '';
+      if (legacy.isNotEmpty) {
+        await _secureStorage.write(key: _kDavPass, value: legacy);
+        await prefs.remove(_kDavPass);
+        AppLogService.instance.info(
+          'Security',
+          'Migrated WebDAV password to encrypted storage.',
+        );
+      }
+      return legacy;
+    } catch (e) {
+      AppLogService.instance.warn(
+        'Security',
+        'Secure storage unavailable; using fallback read ($e).',
+      );
+      return prefs.getString(_kDavPass) ?? '';
+    }
+  }
+
+  static Future<void> _writeSecurePassword(
+    SharedPreferences prefs,
+    String password,
+  ) async {
+    try {
+      if (password.isEmpty) {
+        await _secureStorage.delete(key: _kDavPass);
+      } else {
+        await _secureStorage.write(key: _kDavPass, value: password);
+      }
+      await prefs.remove(_kDavPass);
+    } catch (e) {
+      AppLogService.instance.warn(
+        'Security',
+        'Secure storage unavailable; password write skipped ($e).',
+      );
+    }
+  }
+
   static Future<WebDavConfig> loadWebDavConfig() async {
     final prefs = await SharedPreferences.getInstance();
     final lastOkMs = prefs.getInt(_kDavLastSuccessAt);
+    final password = await _readSecurePassword(prefs);
     return WebDavConfig(
       enabled: prefs.getBool(_kDavEnabled) ?? false,
       serverUrl: prefs.getString(_kDavUrl) ?? '',
       remoteFolder:
           prefs.getString(_kDavFolder) ?? WebDavConfig.defaultRemoteFolder,
       username: prefs.getString(_kDavUser) ?? '',
-      password: prefs.getString(_kDavPass) ?? '',
+      password: password,
       wifiOnly: prefs.getBool(_kDavWifiOnly) ?? false,
       uploadAudio: prefs.getBool(_kDavUploadAudio) ?? true,
       uploadJson:
@@ -391,7 +442,7 @@ class SettingsStorage {
     await prefs.setString(_kDavUrl, c.serverUrl);
     await prefs.setString(_kDavFolder, c.remoteFolder);
     await prefs.setString(_kDavUser, c.username);
-    await prefs.setString(_kDavPass, c.password);
+    await _writeSecurePassword(prefs, c.password);
     await prefs.setBool(_kDavWifiOnly, c.wifiOnly);
     await prefs.setBool(_kDavUploadAudio, c.uploadAudio);
     await prefs.setBool(_kDavUploadJson, c.uploadJson);

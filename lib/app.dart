@@ -78,10 +78,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (mounted) setState(() => _glassBlurEnabled = true);
       });
     }
+    final isLiveListening = ref.watch(
+      liveControllerProvider.select((s) => s.isListening),
+    );
     void selectTab(int tab) => ref.read(activeTabProvider.notifier).setTab(tab);
 
     return GlassEffectsScope(
-      blurEnabled: _glassBlurEnabled,
+      blurEnabled: _glassBlurEnabled && !isLiveListening,
       child: Scaffold(
         extendBody: true,
         body: ChehakGlassBackdrop(

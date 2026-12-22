@@ -534,6 +534,15 @@ class DatabaseService {
     );
   }
 
+  Future<int> clearFailedUploads() async {
+    final db = await database;
+    return db.delete(
+      'upload_queue',
+      where: 'status = ?',
+      whereArgs: [UploadStatus.failed.name],
+    );
+  }
+
   Future<LocalStorageStats> calculateLocalStorageStats() async {
     final docsDir = await getApplicationDocumentsDirectory();
     int audioBytes = 0;

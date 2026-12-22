@@ -187,13 +187,19 @@ class BirdNetService {
     rootBundle.evict(labelsAsset);
     rootBundle.evict(geoLabelsAsset);
 
-    final opts = InterpreterOptions()..threads = 2;
-    _directAcoustic = await Interpreter.fromAsset(
+    final acousticPath = await _materializeAssetToFile(
       acousticModelAsset,
-      options: opts,
+      expectedBytes: 70887084,
     );
-    _directGeo = await Interpreter.fromAsset(
+    final geoPath = await _materializeAssetToFile(
       geoModelAsset,
+      expectedBytes: 18885188,
+    );
+
+    final opts = InterpreterOptions()..threads = 2;
+    _directAcoustic = Interpreter.fromFile(File(acousticPath), options: opts);
+    _directGeo = Interpreter.fromFile(
+      File(geoPath),
       options: InterpreterOptions()..threads = 1,
     );
     _initialized = true;
