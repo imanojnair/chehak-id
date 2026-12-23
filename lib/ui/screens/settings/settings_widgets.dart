@@ -147,7 +147,7 @@ class _StatusPill extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: 11,
               fontWeight: FontWeight.w600,
               color: textColor,
             ),
@@ -215,7 +215,7 @@ class _InfoTooltipIcon extends StatelessWidget {
       ),
       textStyle: const TextStyle(
         color: Colors.white,
-        fontSize: 12.5,
+        fontSize: 12,
         height: 1.35,
       ),
       child: Padding(
@@ -463,7 +463,7 @@ class _GlassSelectButton extends StatelessWidget {
           Text(
             label!,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: tokens.muted,
             ),
@@ -580,7 +580,7 @@ Future<T?> _showGlassPickerDialog<T>({
                               Text(
                                 opt.title,
                                 style: TextStyle(
-                                  fontSize: 14.5,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: opt.value == selectedValue
                                       ? tokens.accentText

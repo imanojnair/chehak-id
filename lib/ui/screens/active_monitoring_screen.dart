@@ -16,7 +16,6 @@ import '../../state/app_providers.dart';
 import '../widgets/detection_card.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/spectrogram_widget.dart';
-import 'session_summary_screen.dart';
 
 enum ActiveMonitorMode { live, auto }
 
@@ -140,24 +139,6 @@ class _ActiveMonitoringScreenState
     final live = ref.watch(liveControllerProvider);
     final controller = ref.read(liveControllerProvider.notifier);
 
-    ref.listen<LiveListeningState>(liveControllerProvider, (prev, next) {
-      final completed = next.completedSessionToShow;
-      if (completed != null &&
-          prev?.completedSessionToShow?.id != completed.id &&
-          mounted) {
-        controller.clearCompletedSessionNavigation();
-        Navigator.of(context)
-            .push(
-              MaterialPageRoute(
-                builder: (_) => SessionSummaryScreen(session: completed),
-              ),
-            )
-            .then((_) {
-              if (mounted) controller.resetBoard();
-            });
-      }
-    });
-
     final speciesCount = live.detections
         .map((d) => d.scientificName)
         .toSet()
@@ -244,20 +225,6 @@ class _ActiveMonitoringScreenState
     final controller = ref.read(scheduledControllerProvider.notifier);
     final cfg =
         ref.watch(scheduleConfigProvider).value ?? const ScheduleConfig();
-
-    ref.listen<ScheduledMonitorState>(scheduledControllerProvider, (prev, next) {
-      final completed = next.completedSessionToShow;
-      if (completed != null &&
-          prev?.completedSessionToShow?.id != completed.id &&
-          mounted) {
-        controller.clearCompletedSessionNavigation();
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => SessionSummaryScreen(session: completed),
-          ),
-        );
-      }
-    });
 
     final isWaiting = monitor.phase == ScheduledPhase.waitingWindow;
     final isListening = monitor.phase == ScheduledPhase.listeningCycle;

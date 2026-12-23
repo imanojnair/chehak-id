@@ -328,7 +328,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: Text(
                       'No warnings, errors, or events recorded yet.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13.5, color: tokens.muted),
+                      style: TextStyle(fontSize: 13, color: tokens.muted),
                     ),
                   )
                 else
@@ -433,7 +433,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 Text(
                   'Include',
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: tokens.text,
                   ),
@@ -734,7 +734,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: const ChehakMasthead(),
-      body: ListView(
+      body: Theme(
+        data: Theme.of(context).copyWith(
+          listTileTheme: ListTileThemeData(
+            titleTextStyle: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: tokens.text,
+            ),
+            subtitleTextStyle: TextStyle(
+              fontSize: 12,
+              color: tokens.muted,
+            ),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            labelStyle: TextStyle(fontSize: 13, color: tokens.muted),
+            floatingLabelStyle: TextStyle(fontSize: 12, color: tokens.accentText),
+            hintStyle: TextStyle(fontSize: 13, color: tokens.mutedSoft),
+          ),
+        ),
+        child: ListView(
           padding: EdgeInsets.fromLTRB(
             16,
             16,
@@ -807,7 +826,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   children: [
                                     const Text(
                                       'Appearance',
-                                      style: TextStyle(fontSize: 15),
+                                      style: TextStyle(fontSize: 14),
                                     ),
                                     Text(
                                       settings.themeMode == ThemeMode.dark
@@ -850,7 +869,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             children: [
                               const Text(
                                 'Units',
-                                style: TextStyle(fontSize: 15),
+                                style: TextStyle(fontSize: 14),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
@@ -1193,7 +1212,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             children: [
                               const Text(
                                 'Recording Format',
-                                style: TextStyle(fontSize: 15),
+                                style: TextStyle(fontSize: 14),
                               ),
                               const SizedBox(width: 4),
                               _InfoTooltipIcon(
@@ -1334,7 +1353,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     child: Text(
                                       'Enable WebDAV uploads to configure server credentials and sync.',
                                       style: TextStyle(
-                                        fontSize: 12.5,
+                                        fontSize: 12,
                                         color: tokens.mutedSoft,
                                       ),
                                     ),
@@ -1549,7 +1568,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             child: Text(
                                               _davTestStatus!,
                                               style: TextStyle(
-                                                fontSize: 12.5,
+                                                fontSize: 12,
                                                 color: tokens.muted,
                                               ),
                                             ),
@@ -1961,6 +1980,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             const SizedBox(height: 24),
           ],
         ),
+      ),
     );
   }
 }

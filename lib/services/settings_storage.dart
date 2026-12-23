@@ -199,9 +199,9 @@ class SettingsStorage {
       useMetricUnits: prefs.getBool(_kUseMetric) ?? true,
       retentionDays: prefs.getInt(_kRetentionDays) ?? 90,
       deletionPolicy: deletionPolicy,
-      notifyNewSpecies: prefs.getBool(_kNotifySpecies) ?? true,
+      notifyNewSpecies: prefs.getBool(_kNotifySpecies) ?? false,
       notifyMonitoringFailure: prefs.getBool(_kNotifyMonitorFail) ?? true,
-      notifyUploadFailure: prefs.getBool(_kNotifyUploadFail) ?? true,
+      notifyUploadFailure: prefs.getBool(_kNotifyUploadFail) ?? false,
       notifyStorageWarning: prefs.getBool(_kNotifyStorage) ?? true,
       notifyOverheating: prefs.getBool(_kNotifyOverheat) ?? true,
       lastIdentificationAt: lastIdMs == null

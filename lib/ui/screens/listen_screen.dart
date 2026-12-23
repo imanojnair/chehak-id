@@ -13,9 +13,10 @@ import '../widgets/glass_surface.dart';
 import '../widgets/listen_status_bar.dart';
 import '../widgets/schedule_auto_id_sheet.dart';
 import 'active_monitoring_screen.dart';
+import 'session_summary_screen.dart';
 
 /// Unified Identify tab acting as a calm Status Hub when idle, and
-/// transforming into the active Live ID or Auto ID view once started.
+/// transforming into the shared 4-panel ActiveMonitoringScreen once started.
 class ListenScreen extends ConsumerStatefulWidget {
   const ListenScreen({super.key});
 
@@ -23,31 +24,90 @@ class ListenScreen extends ConsumerStatefulWidget {
   ConsumerState<ListenScreen> createState() => _ListenScreenState();
 }
 
-class _ListenScreenState extends ConsumerState<ListenScreen> {
+class _ListenScreenState extends ConsumerState<ListenScreen>
+    with WidgetsBindingObserver {
+  static bool _promptedOnLaunch = false;
+
   Timer? _tooltipTimer;
   String? _floatingTooltipText;
   IconData? _floatingTooltipIcon;
   Color? _floatingTooltipColor;
   bool _tooltipHasGpsRefresh = false;
+
+  bool _micDenied = false;
+  bool _notificationsDenied = false;
   bool _batteryOptIgnored = true;
   bool _startingLive = false;
 
   @override
   void initState() {
     super.initState();
-    _checkBatteryOpt();
+    WidgetsBinding.instance.addObserver(this);
+    _checkPermissions();
+    if (!_promptedOnLaunch) {
+      _promptedOnLaunch = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _requestLaunchPermissions();
+      });
+    }
+  }
+
+  Future<void> _requestLaunchPermissions() async {
+    try {
+      final mic = await Permission.microphone.status;
+      if (mic.isDenied) {
+        await Permission.microphone.request();
+      }
+      if (!mounted) return;
+
+      final loc = await Permission.locationWhenInUse.status;
+      if (loc.isDenied) {
+        final res = await Permission.locationWhenInUse.request();
+        if (res.isGranted && mounted) {
+          unawaited(ref.read(appSettingsProvider.notifier).refreshLocation());
+        }
+      } else if (loc.isGranted && mounted) {
+        unawaited(ref.read(appSettingsProvider.notifier).refreshLocation());
+      }
+      if (!mounted) return;
+
+      final notif = await Permission.notification.status;
+      if (notif.isDenied) {
+        await Permission.notification.request();
+      }
+    } catch (_) {
+      // Unsupported on non-Android platforms or headless tests.
+    } finally {
+      if (mounted) await _checkPermissions();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tooltipTimer?.cancel();
     super.dispose();
   }
 
-  Future<void> _checkBatteryOpt() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkPermissions();
+    }
+  }
+
+  Future<void> _checkPermissions() async {
     try {
-      final granted = await Permission.ignoreBatteryOptimizations.isGranted;
-      if (mounted) setState(() => _batteryOptIgnored = granted);
+      final mic = await Permission.microphone.status;
+      final notif = await Permission.notification.status;
+      final batteryIgnored =
+          await Permission.ignoreBatteryOptimizations.isGranted;
+      if (!mounted) return;
+      setState(() {
+        _micDenied = !mic.isGranted;
+        _notificationsDenied = notif.isDenied || notif.isPermanentlyDenied;
+        _batteryOptIgnored = batteryIgnored;
+      });
     } catch (_) {
       // Unsupported on non-Android platforms or headless tests.
     }
@@ -78,6 +138,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
     setState(() => _startingLive = true);
     try {
       await ref.read(liveControllerProvider.notifier).startListening();
+      await _checkPermissions();
     } finally {
       if (mounted) setState(() => _startingLive = false);
     }
@@ -100,7 +161,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
                   observerName: settings.defaultObserver,
                 ),
               );
-          _checkBatteryOpt();
+          _checkPermissions();
         },
       ),
     );
@@ -112,7 +173,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
       if (!status.isGranted) {
         await openAppSettings();
       }
-      _checkBatteryOpt();
+      _checkPermissions();
     } catch (_) {}
   }
 
@@ -126,6 +187,44 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
     );
     final isLiveActive = live.isListening || live.isStarting || _startingLive;
 
+    ref.listen<LiveListeningState>(liveControllerProvider, (prev, next) {
+      final completed = next.completedSessionToShow;
+      if (completed != null &&
+          prev?.completedSessionToShow?.id != completed.id &&
+          mounted) {
+        final controller = ref.read(liveControllerProvider.notifier);
+        controller.clearCompletedSessionNavigation();
+        Navigator.of(context)
+            .push(
+              MaterialPageRoute(
+                builder: (_) => SessionSummaryScreen(session: completed),
+              ),
+            )
+            .then((_) {
+              if (mounted) controller.resetBoard();
+            });
+      }
+    });
+
+    ref.listen<ScheduledMonitorState>(scheduledControllerProvider, (
+      prev,
+      next,
+    ) {
+      final completed = next.completedSessionToShow;
+      if (completed != null &&
+          prev?.completedSessionToShow?.id != completed.id &&
+          mounted) {
+        ref
+            .read(scheduledControllerProvider.notifier)
+            .clearCompletedSessionNavigation();
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SessionSummaryScreen(session: completed),
+          ),
+        );
+      }
+    });
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: const ChehakMasthead(),
@@ -133,7 +232,13 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
         children: [
           Column(
             children: [
-              ListenStatusBar(onShowTooltip: _showFloatingTooltip),
+              ListenStatusBar(
+                micDenied: _micDenied,
+                notificationsDenied: _notificationsDenied,
+                batteryOptIgnored: _batteryOptIgnored,
+                onRefreshPermissions: _checkPermissions,
+                onShowTooltip: _showFloatingTooltip,
+              ),
               Expanded(
                 child: isLiveActive
                     ? ActiveMonitoringScreen(
@@ -149,11 +254,9 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
                       )
                     : _IdleStatusHub(
                         tokens: tokens,
-                        batteryOptIgnored: _batteryOptIgnored,
                         startingLive: _startingLive,
                         onStartLive: _startLiveId,
                         onScheduleAuto: _openScheduleSheet,
-                        onFixBatteryOpt: _fixBatteryOpt,
                       ),
               ),
             ],
@@ -231,39 +334,22 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
   }
 }
 
-class _IdleStatusHub extends ConsumerWidget {
+class _IdleStatusHub extends StatelessWidget {
   final ChehakTokens tokens;
-  final bool batteryOptIgnored;
   final bool startingLive;
   final VoidCallback onStartLive;
   final VoidCallback onScheduleAuto;
-  final VoidCallback onFixBatteryOpt;
 
   const _IdleStatusHub({
     required this.tokens,
-    required this.batteryOptIgnored,
     required this.startingLive,
     required this.onStartLive,
     required this.onScheduleAuto,
-    required this.onFixBatteryOpt,
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
-    final isAcquiringGps = ref.watch(gpsAcquiringProvider);
-    final health = ref.watch(deviceHealthProvider).value;
-    final hasCoords = settings.latitude != null && settings.longitude != null;
-    final availBytes = health?.availableStorageBytes ?? -1;
-    final storageLow = availBytes >= 0 && availBytes < 1024 * 1024 * 1024;
+  Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-
-    final issues = <String>[];
-    if (!hasCoords && !isAcquiringGps) issues.add('No GPS lock');
-    if (storageLow) issues.add('Low storage (<1 GB)');
-    if (!batteryOptIgnored) issues.add('Battery optimization on');
-    final isReady = issues.isEmpty;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 12),
@@ -280,19 +366,17 @@ class _IdleStatusHub extends ConsumerWidget {
                   height: 68,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: isReady ? tokens.accentSoft : tokens.warningBg,
+                    color: tokens.accentSoft,
                   ),
                   child: Icon(
-                    isReady
-                        ? Icons.graphic_eq_rounded
-                        : Icons.warning_amber_rounded,
+                    Icons.graphic_eq_rounded,
                     size: 32,
-                    color: isReady ? tokens.accent : tokens.warningIcon,
+                    color: tokens.accent,
                   ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  isReady ? 'Ready to Identify' : 'Needs Attention',
+                  'Ready to Identify',
                   style: TextStyle(
                     fontFamily: AppTheme.serifFont,
                     fontSize: 24,
@@ -302,37 +386,10 @@ class _IdleStatusHub extends ConsumerWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  isReady
-                      ? 'Start listening now or arm an unattended schedule.'
-                      : issues.join(' • '),
+                  'Start listening now or arm an unattended schedule.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: isReady ? tokens.muted : tokens.warningFg,
-                  ),
+                  style: TextStyle(fontSize: 13.5, color: tokens.muted),
                 ),
-                if (!batteryOptIgnored) ...[
-                  const SizedBox(height: 12),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      backgroundColor: tokens.warningBg,
-                      foregroundColor: tokens.warningFg,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: onFixBatteryOpt,
-                    child: const Text(
-                      'Allow background runs',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
