@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
 import 'chehak_bottom_sheet_frame.dart';
+import 'weather_summary_line.dart';
 
 enum ReadinessAlertTier { blocker, warning, info }
 
@@ -491,81 +492,176 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Pure 5-icon top strip
+          // 5-icon top strip + slim weather summary row
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
             decoration: BoxDecoration(
               color: tokens.glassFill,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: tokens.border),
             ),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                _StatusIconCell(
-                  icon: Icons.public_rounded,
-                  iconColor: gpsColor,
-                  pulse: isAcquiringGps,
-                  tooltip: 'GPS Status',
-                  onTap: () => gpsNeedsAttention
-                      ? _openAlertsSheet(tokens)
-                      : widget.onShowTooltip(
-                          icon: Icons.public_rounded,
-                          color: gpsColor,
-                          message: gpsMsg,
-                          showGpsRefresh: true,
-                        ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    children: [
+                      _StatusIconCell(
+                        icon: Icons.public_rounded,
+                        iconColor: gpsColor,
+                        pulse: isAcquiringGps,
+                        tooltip: 'GPS Status',
+                        onTap: () => gpsNeedsAttention
+                            ? _openAlertsSheet(tokens)
+                            : widget.onShowTooltip(
+                                icon: Icons.public_rounded,
+                                color: gpsColor,
+                                message: gpsMsg,
+                                showGpsRefresh: true,
+                              ),
+                      ),
+                      _StatusIconCell(
+                        icon: Icons.memory_rounded,
+                        iconColor: modelColor,
+                        pulse: isModelListening || isModelLoading,
+                        tooltip: 'Model Status',
+                        onTap: () => isModelError
+                            ? _openAlertsSheet(tokens)
+                            : widget.onShowTooltip(
+                                icon: Icons.memory_rounded,
+                                color: modelColor,
+                                message: modelMsg,
+                              ),
+                      ),
+                      _StatusIconCell(
+                        icon: Icons.storage_rounded,
+                        iconColor: storageColor,
+                        pulse: false,
+                        tooltip: 'Storage Status',
+                        onTap: () => storageLow
+                            ? _openAlertsSheet(tokens)
+                            : widget.onShowTooltip(
+                                icon: Icons.storage_rounded,
+                                color: storageColor,
+                                message: storageMsg,
+                              ),
+                      ),
+                      _StatusIconCell(
+                        icon: batteryIcon,
+                        iconColor: batteryColor,
+                        pulse: isCharging,
+                        tooltip: 'Battery Status',
+                        onTap: () => batteryNeedsAttention
+                            ? _openAlertsSheet(tokens)
+                            : widget.onShowTooltip(
+                                icon: batteryIcon,
+                                color: batteryColor,
+                                message: batteryMsg,
+                              ),
+                      ),
+                      _StatusIconCell(
+                        icon: davIcon,
+                        iconColor: davColor,
+                        pulse: _syncing,
+                        tooltip: 'WebDAV Status',
+                        onTap: () => davNeedsAttention
+                            ? _openAlertsSheet(tokens)
+                            : widget.onShowTooltip(
+                                icon: davIcon,
+                                color: davColor,
+                                message: davMsg,
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
-                _StatusIconCell(
-                  icon: Icons.memory_rounded,
-                  iconColor: modelColor,
-                  pulse: isModelListening || isModelLoading,
-                  tooltip: 'Model Status',
-                  onTap: () => isModelError
-                      ? _openAlertsSheet(tokens)
-                      : widget.onShowTooltip(
-                          icon: Icons.memory_rounded,
-                          color: modelColor,
-                          message: modelMsg,
-                        ),
-                ),
-                _StatusIconCell(
-                  icon: Icons.storage_rounded,
-                  iconColor: storageColor,
-                  pulse: false,
-                  tooltip: 'Storage Status',
-                  onTap: () => storageLow
-                      ? _openAlertsSheet(tokens)
-                      : widget.onShowTooltip(
-                          icon: Icons.storage_rounded,
-                          color: storageColor,
-                          message: storageMsg,
-                        ),
-                ),
-                _StatusIconCell(
-                  icon: batteryIcon,
-                  iconColor: batteryColor,
-                  pulse: isCharging,
-                  tooltip: 'Battery Status',
-                  onTap: () => batteryNeedsAttention
-                      ? _openAlertsSheet(tokens)
-                      : widget.onShowTooltip(
-                          icon: batteryIcon,
-                          color: batteryColor,
-                          message: batteryMsg,
-                        ),
-                ),
-                _StatusIconCell(
-                  icon: davIcon,
-                  iconColor: davColor,
-                  pulse: _syncing,
-                  tooltip: 'WebDAV Status',
-                  onTap: () => davNeedsAttention
-                      ? _openAlertsSheet(tokens)
-                      : widget.onShowTooltip(
-                          icon: davIcon,
-                          color: davColor,
-                          message: davMsg,
-                        ),
+                Divider(height: 1, color: tokens.border),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Consumer(
+                    builder: (context, ref, _) {
+                      final weatherAsync = ref.watch(weatherSnapshotProvider);
+                      final weather = weatherAsync.value;
+                      final isWeatherLoading =
+                          _refreshingWeather ||
+                          weatherAsync.isLoading ||
+                          weatherAsync.isRefreshing;
+                      return Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: WeatherSummaryLine.fromSnapshot(
+                              weather: settings.weatherEnabled ? weather : null,
+                              useMetricUnits: settings.useMetricUnits,
+                              tokens: tokens,
+                              expand: false,
+                              fallbackText: !settings.weatherEnabled
+                                  ? 'Weather disabled'
+                                  : 'Weather unavailable (Offline)',
+                            ),
+                          ),
+                          if (!settings.weatherEnabled) ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: 'Open Weather Lookup settings',
+                              child: InkWell(
+                                onTap: () {
+                                  ref
+                                      .read(settingsJumpProvider.notifier)
+                                      .jumpTo(SettingsJumpTarget.weatherLookup);
+                                  ref
+                                      .read(activeTabProvider.notifier)
+                                      .setTab(2);
+                                },
+                                borderRadius: BorderRadius.circular(999),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    Icons.refresh_rounded,
+                                    size: 15,
+                                    color: tokens.muted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ] else if (weather == null) ...[
+                            const SizedBox(width: 6),
+                            if (isWeatherLoading)
+                              SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.7,
+                                  color: tokens.accent,
+                                ),
+                              )
+                            else
+                              Tooltip(
+                                message: 'Refresh weather',
+                                child: InkWell(
+                                  onTap: () => _refreshWeather(hasCoords),
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Icons.refresh_rounded,
+                                      size: 15,
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
