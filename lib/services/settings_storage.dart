@@ -51,6 +51,7 @@ class SettingsStorage {
   static const _kNotifyUploadFail = 'notify_upload_fail';
   static const _kNotifyStorage = 'notify_storage_warning';
   static const _kNotifyOverheat = 'notify_overheating';
+  static const _kNotifyLowBattery = 'notify_low_battery';
 
   static const _kLastIdAt = 'last_identified_at';
   static const _kLastIdSpecies = 'last_identified_species';
@@ -204,6 +205,7 @@ class SettingsStorage {
       notifyUploadFailure: prefs.getBool(_kNotifyUploadFail) ?? false,
       notifyStorageWarning: prefs.getBool(_kNotifyStorage) ?? true,
       notifyOverheating: prefs.getBool(_kNotifyOverheat) ?? true,
+      notifyLowBattery: prefs.getBool(_kNotifyLowBattery) ?? true,
       lastIdentificationAt: lastIdMs == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(lastIdMs),
@@ -275,6 +277,7 @@ class SettingsStorage {
     await prefs.setBool(_kNotifyUploadFail, s.notifyUploadFailure);
     await prefs.setBool(_kNotifyStorage, s.notifyStorageWarning);
     await prefs.setBool(_kNotifyOverheat, s.notifyOverheating);
+    await prefs.setBool(_kNotifyLowBattery, s.notifyLowBattery);
   }
 
   static Future<ScheduleConfig> loadScheduleConfig() async {

@@ -574,10 +574,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       s.notifyUploadFailure,
       s.notifyStorageWarning,
       s.notifyOverheating,
+      s.notifyLowBattery,
     ].where((enabled) => enabled).length;
     if (count == 0) return 'All disabled';
-    if (count == 5) return 'All 5 enabled';
-    return '$count of 5 enabled';
+    if (count == 6) return 'All 6 enabled';
+    return '$count of 6 enabled';
   }
 
   Future<void> _showAlertsDialog(BuildContext context, ChehakTokens tokens) {
@@ -635,6 +636,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   value: s.notifyOverheating,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyOverheating: v),
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Low Battery Warning'),
+                  value: s.notifyLowBattery,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(notifyLowBattery: v),
                   ),
                 ),
               ],

@@ -105,6 +105,7 @@ class AppSettings {
   final bool notifyUploadFailure;
   final bool notifyStorageWarning;
   final bool notifyOverheating;
+  final bool notifyLowBattery;
 
   // 6. Health telemetry snapshot
   final DateTime? lastIdentificationAt;
@@ -147,6 +148,7 @@ class AppSettings {
     this.notifyUploadFailure = false,
     this.notifyStorageWarning = true,
     this.notifyOverheating = true,
+    this.notifyLowBattery = true,
     this.lastIdentificationAt,
     this.lastIdentifiedSpecies,
   });
@@ -203,6 +205,7 @@ class AppSettings {
     bool? notifyUploadFailure,
     bool? notifyStorageWarning,
     bool? notifyOverheating,
+    bool? notifyLowBattery,
     DateTime? lastIdentificationAt,
     String? lastIdentifiedSpecies,
   }) {
@@ -256,6 +259,7 @@ class AppSettings {
       notifyUploadFailure: notifyUploadFailure ?? this.notifyUploadFailure,
       notifyStorageWarning: notifyStorageWarning ?? this.notifyStorageWarning,
       notifyOverheating: notifyOverheating ?? this.notifyOverheating,
+      notifyLowBattery: notifyLowBattery ?? this.notifyLowBattery,
       lastIdentificationAt: lastIdentificationAt ?? this.lastIdentificationAt,
       lastIdentifiedSpecies:
           lastIdentifiedSpecies ?? this.lastIdentifiedSpecies,
