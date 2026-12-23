@@ -508,6 +508,61 @@ abstract final class WavUtils {
     }
     return out;
   }
+
+  /// Creates a peak-normalized temporary WAV copy for louder playback without
+  /// modifying the original scientific recording on disk.
+  /// Returns [sourcePath] unchanged for non-WAV files or already-loud audio.
+  static Future<String> prepareLoudPlaybackPath(String sourcePath) async {
+    if (!sourcePath.toLowerCase().endsWith('.wav')) return sourcePath;
+    final src = File(sourcePath);
+    if (!await src.exists()) return sourcePath;
+    final size = await src.length();
+    // Skip very large full-session WAVs (> 25 MB) to keep playback snappy.
+    if (size <= 44 || size > 25 * 1024 * 1024) return sourcePath;
+
+    final outPath =
+        '${Directory.systemTemp.path}/chehak_play_${src.uri.pathSegments.last}';
+    return Isolate.run(() {
+      final bytes = Uint8List.fromList(src.readAsBytesSync());
+      if (bytes.length <= 44) return sourcePath;
+      // Locate the 'data' chunk safely (handles standard and extended headers).
+      var dataOffset = 12;
+      var dataSize = 0;
+      while (dataOffset + 8 <= bytes.length) {
+        final id = String.fromCharCodes(bytes.sublist(dataOffset, dataOffset + 4));
+        final chunkLen = ByteData.sublistView(bytes, dataOffset + 4, dataOffset + 8)
+            .getUint32(0, Endian.little);
+        if (id == 'data') {
+          dataOffset += 8;
+          dataSize = math.min(chunkLen, bytes.length - dataOffset);
+          break;
+        }
+        dataOffset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
+      }
+      if (dataSize < 2) return sourcePath;
+
+      final pcm = ByteData.sublistView(bytes, dataOffset, dataOffset + dataSize);
+      final sampleCount = dataSize ~/ 2;
+      var peak = 0;
+      for (var i = 0; i < sampleCount; i++) {
+        final s = pcm.getInt16(i * 2, Endian.little).abs();
+        if (s > peak) peak = s;
+      }
+      // If virtually silent (< -50 dBFS) or already loud (> -3 dBFS), skip.
+      if (peak < 100 || peak > 23000) return sourcePath;
+
+      const targetPeak = 29500.0; // ~0.90 full scale
+      final gain = math.min(targetPeak / peak, 20.0); // cap at +26 dB
+      for (var i = 0; i < sampleCount; i++) {
+        final v = (pcm.getInt16(i * 2, Endian.little) * gain)
+            .round()
+            .clamp(-32768, 32767);
+        pcm.setInt16(i * 2, v, Endian.little);
+      }
+      File(outPath).writeAsBytesSync(bytes, flush: true);
+      return outPath;
+    });
+  }
 }
 
 class WavStreamWriter {

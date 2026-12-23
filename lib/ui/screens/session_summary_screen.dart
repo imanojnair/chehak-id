@@ -16,6 +16,7 @@ import '../../core/models/recording_session.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
 import '../../services/database_service.dart';
+import '../../services/wav_utils.dart';
 import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/detection_card.dart';
@@ -285,7 +286,11 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
       return;
     }
     setState(() => _playingId = d.id);
-    await _player.setFilePath(path);
+    await _player.setVolume(1.0);
+    final playPath = d.clipPath != null
+        ? await WavUtils.prepareLoudPlaybackPath(path)
+        : path;
+    await _player.setFilePath(playPath);
     if (d.clipPath == null) {
       await _player.seek(
         Duration(milliseconds: (d.offsetSeconds * 1000).round()),

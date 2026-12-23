@@ -37,6 +37,10 @@ class ChehakGlassBackdrop extends StatelessWidget {
     final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    if (isDark) {
+      return ColoredBox(color: tokens.bg, child: child);
+    }
+
     return Stack(
       fit: StackFit.passthrough,
       children: [
@@ -150,8 +154,9 @@ class GlassContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final blurEnabled = GlassEffectsScope.blurEnabledOf(context);
-    final baseFill = tintColor ?? tokens.glassFill;
+    final baseFill = tintColor ?? (isDark ? tokens.surface : tokens.glassFill);
     final topColor = Color.alphaBlend(
       tokens.glassHighlight.withValues(alpha: 0.25),
       baseFill,
@@ -160,21 +165,31 @@ class GlassContainer extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            topColor,
-            baseFill,
-          ],
-        ),
+        color: isDark ? baseFill : null,
+        gradient: isDark
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  topColor,
+                  baseFill,
+                ],
+              ),
         border: Border.all(
-          color: borderColor ?? tokens.glassBorder,
+          color: borderColor ?? (isDark ? tokens.border : tokens.glassBorder),
           width: borderWidth,
         ),
       ),
       child: child,
     );
+
+    if (isDark) {
+      return ClipRRect(
+        borderRadius: borderRadius,
+        child: surface,
+      );
+    }
 
     return Container(
       decoration: BoxDecoration(
