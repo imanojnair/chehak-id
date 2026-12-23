@@ -70,7 +70,7 @@ class RecordingSession {
       case SessionMode.live:
         return 'Live ID';
       case SessionMode.scheduled:
-        return 'AutoID';
+        return 'Auto ID';
       case SessionMode.file:
         return 'File Analysis';
     }

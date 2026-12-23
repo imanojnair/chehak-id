@@ -1502,7 +1502,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
             .where((c) => c.status == CycleStatus.completed)
             .length,
         failedCycles: allCycles
-            .where((c) => c.status != CycleStatus.completed)
+            .where((c) => c.status == CycleStatus.failed)
             .length,
         detectionCount: allDetections.length,
         uniqueSpeciesCount: uniqueSpecies,
@@ -1552,16 +1552,25 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
   }
 
   static String _describeSchedule(ScheduleConfig c, ResolvedScheduleWindow w) {
-    final cycleMin = (c.cycleDurationSeconds / 60).toStringAsFixed(1);
-    final restMin = (c.restDurationSeconds / 60).toStringAsFixed(1);
+    final onStr = _fmtScheduleSec(c.cycleDurationSeconds);
+    final offStr = c.restDurationSeconds == 0
+        ? 'no rest'
+        : '${_fmtScheduleSec(c.restDurationSeconds)} off';
     switch (c.scheduleType) {
       case ScheduleType.untilStopped:
-        return 'Until stopped • ${cycleMin}m listen / ${restMin}m rest';
+        return 'Until stopped • $onStr on / $offStr';
       case ScheduleType.sunriseSunset:
-        return 'Sunrise/Sunset • ${cycleMin}m listen / ${restMin}m rest';
+        return 'Sunrise/Sunset • $onStr on / $offStr';
       case ScheduleType.fixedPeriod:
-        return 'Fixed period • ${cycleMin}m listen / ${restMin}m rest';
+        return 'Fixed period • $onStr on / $offStr';
     }
+  }
+
+  static String _fmtScheduleSec(int seconds) {
+    if (seconds < 60) return '${seconds}s';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return s == 0 ? '${m}m' : '${m}m ${s}s';
   }
 }
 

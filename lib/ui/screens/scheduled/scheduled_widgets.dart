@@ -133,117 +133,212 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: badgeBg,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isListening) ...[
-                        _PulsingStatusDot(color: tokens.accent),
-                        const SizedBox(width: 7),
-                      ] else ...[
-                        Icon(icon, size: 15, color: badgeFg),
-                        const SizedBox(width: 6),
-                      ],
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(20, 20, 20, isWaiting ? 20 : 14),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isListening) ...[
+                            _PulsingStatusDot(color: tokens.accent),
+                            const SizedBox(width: 7),
+                          ] else ...[
+                            Icon(icon, size: 15, color: badgeFg),
+                            const SizedBox(width: 6),
+                          ],
+                          Text(
+                            badgeLabel,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: badgeFg,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      eyebrowLabel,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                        color: tokens.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _fmtCountdown(monitor.phaseRemaining),
+                      style: TextStyle(
+                        fontSize: 44,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.text,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        height: 1.0,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (isWaiting && startTargetLabel != null)
                       Text(
-                        badgeLabel,
+                        startTargetLabel,
                         style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: badgeFg,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.muted,
+                        ),
+                      )
+                    else if (!isWaiting && phaseProgress != null) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: phaseProgress,
+                          minHeight: 5,
+                          backgroundColor: tokens.surfaceTint,
+                          valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
                         ),
                       ),
                     ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  eyebrowLabel,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                    color: tokens.muted,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _fmtCountdown(monitor.phaseRemaining),
-                  style: TextStyle(
-                    fontSize: 44,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.text,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    height: 1.0,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (isWaiting && startTargetLabel != null)
-                  Text(
-                    startTargetLabel,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.muted,
-                    ),
-                  )
-                else if (!isWaiting) ...[
-                  Text(
-                    'Elapsed ${_fmtCountdown(monitor.totalElapsed)}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: tokens.muted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  if (phaseProgress != null) ...[
-                    const SizedBox(height: 12),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        value: phaseProgress,
-                        minHeight: 5,
-                        backgroundColor: tokens.surfaceTint,
-                        valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
+                    if (isWaiting) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        progressText,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.text,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 6),
+                      Text(
+                        syncLabel,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: syncIsError
+                              ? Theme.of(context).colorScheme.error
+                              : tokens.muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-                const SizedBox(height: 16),
-                Text(
-                  progressText,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.text,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  syncLabel,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: syncIsError
-                        ? Theme.of(context).colorScheme.error
-                        : tokens.muted,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              if (!isWaiting) ...[
+                Divider(height: 1, color: tokens.border),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.graphic_eq_rounded,
+                          size: 16,
+                          color: tokens.muted,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '${monitor.totalDetections} ${monitor.totalDetections == 1 ? "detection" : "detections"}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: tokens.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(
+                            '•',
+                            style: TextStyle(fontSize: 13, color: tokens.muted),
+                          ),
+                        ),
+                        MiniBirdIcon(color: tokens.muted),
+                        const SizedBox(width: 5),
+                        Text(
+                          '${monitor.uniqueSpecies} species',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: tokens.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(
+                            '•',
+                            style: TextStyle(fontSize: 13, color: tokens.muted),
+                          ),
+                        ),
+                        Icon(
+                          Icons.loop_rounded,
+                          size: 15,
+                          color: tokens.muted,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          plannedCycles != null
+                              ? '$cycleCount/$plannedCycles cycles'
+                              : 'Cycle $cycleCount',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: tokens.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(
+                            '•',
+                            style: TextStyle(fontSize: 13, color: tokens.muted),
+                          ),
+                        ),
+                        Icon(
+                          davConfigured
+                              ? Icons.cloud_done_outlined
+                              : Icons.cloud_off_outlined,
+                          size: 15,
+                          color: syncIsError
+                              ? Theme.of(context).colorScheme.error
+                              : tokens.muted,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          syncLabel,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: syncIsError
+                                ? Theme.of(context).colorScheme.error
+                                : tokens.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 14),

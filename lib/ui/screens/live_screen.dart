@@ -231,15 +231,13 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                 : Icon(Icons.public_rounded, size: 21, color: gpsColor),
           ),
           IconButton(
-            tooltip: 'BirdNET Model Status',
+            tooltip: 'Model Status',
             onPressed: () {
               final msg = live.inferenceStatus == 'Error'
-                  ? 'BirdNET Model Error: ${live.statusMessage ?? "Initialization failed"}'
+                  ? 'Model error: ${live.statusMessage ?? "Initialization failed"}'
                   : live.isStarting
-                  ? 'BirdNET+ V3.0.1 loading...'
-                  : (live.isListening
-                        ? 'BirdNET+ Global 12K V3.0.1 • Running'
-                        : 'BirdNET+ Global 12K V3.0.1');
+                  ? 'Model loading…'
+                  : (live.isListening ? 'Model running' : 'Model ready');
               _showFloatingTooltip(
                 icon: Icons.memory_rounded,
                 color: modelColor,
@@ -566,49 +564,52 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                       borderColor: Colors.white.withValues(alpha: 0.25),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 10,
+                        vertical: 8,
                       ),
-                      child: Row(
-                        children: [
-                          if (_floatingTooltipIcon != null) ...[
-                            Icon(
-                              _floatingTooltipIcon,
-                              size: 18,
-                              color: _floatingTooltipColor ?? Colors.white,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 32),
+                        child: Row(
+                          children: [
+                            if (_floatingTooltipIcon != null) ...[
+                              Icon(
+                                _floatingTooltipIcon,
+                                size: 18,
+                                color: _floatingTooltipColor ?? Colors.white,
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: Text(
+                                _floatingTooltipText!,
+                                style: TextStyle(
+                                  color: tokens.bg,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 8),
+                            if (_tooltipHasGpsRefresh)
+                              IconButton(
+                                tooltip: 'Refresh GPS',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                onPressed: () {
+                                  setState(() => _floatingTooltipText = null);
+                                  ref
+                                      .read(appSettingsProvider.notifier)
+                                      .refreshLocation();
+                                },
+                                icon: Icon(
+                                  Icons.refresh_rounded,
+                                  size: 20,
+                                  color: tokens.accentSoft,
+                                ),
+                              ),
                           ],
-                          Expanded(
-                            child: Text(
-                              _floatingTooltipText!,
-                              style: TextStyle(
-                                color: tokens.bg,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (_tooltipHasGpsRefresh)
-                            IconButton(
-                              tooltip: 'Refresh GPS',
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 32,
-                                minHeight: 32,
-                              ),
-                              onPressed: () {
-                                setState(() => _floatingTooltipText = null);
-                                ref
-                                    .read(appSettingsProvider.notifier)
-                                    .refreshLocation();
-                              },
-                              icon: Icon(
-                                Icons.refresh_rounded,
-                                size: 20,
-                                color: tokens.accentSoft,
-                              ),
-                            ),
-                        ],
+                        ),
                       ),
                     ),
                   ),

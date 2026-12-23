@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +15,8 @@ import '../../services/solar_calculator.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_bottom_sheet_frame.dart';
 import '../widgets/chehak_masthead.dart';
+import '../widgets/glass_surface.dart';
+import '../widgets/mini_bird_icon.dart';
 import '../widgets/weather_summary_line.dart';
 import 'session_summary_screen.dart';
 
@@ -29,18 +33,55 @@ class ScheduledScreen extends ConsumerStatefulWidget {
   ConsumerState<ScheduledScreen> createState() => _ScheduledScreenState();
 }
 
-class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
+class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
+    with SingleTickerProviderStateMixin {
   static const _listenSteps = [30, 60, 120, 300, 600, 900];
   static const _restSteps = [0, 30, 60, 120, 300, 600, 900, 1200, 1800];
 
   bool _refreshingGps = false;
   bool _starting = false;
   bool _batteryOptIgnored = true;
+  Timer? _tooltipTimer;
+  String? _floatingTooltipText;
+  IconData? _floatingTooltipIcon;
+  Color? _floatingTooltipColor;
+  bool _tooltipHasGpsRefresh = false;
+  late final AnimationController _blinkController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
 
   @override
   void initState() {
     super.initState();
     _checkBatteryOptimization();
+  }
+
+  @override
+  void dispose() {
+    _tooltipTimer?.cancel();
+    _blinkController.dispose();
+    super.dispose();
+  }
+
+  void _showFloatingTooltip({
+    required IconData icon,
+    required Color color,
+    required String message,
+    bool showGpsRefresh = false,
+  }) {
+    _tooltipTimer?.cancel();
+    setState(() {
+      _floatingTooltipIcon = icon;
+      _floatingTooltipColor = color;
+      _floatingTooltipText = message;
+      _tooltipHasGpsRefresh = showGpsRefresh;
+    });
+    _tooltipTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) {
+        setState(() => _floatingTooltipText = null);
+      }
+    });
   }
 
   Future<void> _checkBatteryOptimization() async {
@@ -1159,9 +1200,87 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
 
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
+    final isAcquiringGps = ref.watch(gpsAcquiringProvider) || _refreshingGps;
+    final isModelListening = monitor.phase == ScheduledPhase.listeningCycle;
+    final modelColor = _starting
+        ? tokens.mutedSoft.withValues(alpha: 0.55)
+        : (isModelListening ? const Color(0xFF0D6EFD) : tokens.mutedSoft);
+    final gpsColor = hasCoords
+        ? tokens.accent
+        : tokens.mutedSoft.withValues(alpha: 0.55);
+
+    final shouldBlink = isAcquiringGps || isModelListening;
+    if (shouldBlink && !_blinkController.isAnimating) {
+      _blinkController.repeat(reverse: true);
+    } else if (!shouldBlink && _blinkController.isAnimating) {
+      _blinkController.stop();
+      _blinkController.value = 1.0;
+    }
+
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: const ChehakMasthead(),
+      appBar: ChehakMasthead(
+        extraActions: [
+          IconButton(
+            tooltip: 'GPS Status',
+            onPressed: () {
+              final msg = hasCoords
+                  ? 'GPS Locked: ${settings.latitude!.toStringAsFixed(4)}, ${settings.longitude!.toStringAsFixed(4)}'
+                        '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
+                  : (isAcquiringGps
+                        ? 'Acquiring GPS lock...'
+                        : 'No GPS lock yet');
+              _showFloatingTooltip(
+                icon: Icons.public_rounded,
+                color: hasCoords ? tokens.accent : tokens.muted,
+                message: msg,
+                showGpsRefresh: true,
+              );
+            },
+            icon: isAcquiringGps
+                ? FadeTransition(
+                    opacity: Tween<double>(
+                      begin: 0.25,
+                      end: 1.0,
+                    ).animate(_blinkController),
+                    child: Icon(
+                      Icons.public_rounded,
+                      size: 21,
+                      color: hasCoords
+                          ? tokens.accent
+                          : const Color(0xFF2E9E5B),
+                    ),
+                  )
+                : Icon(Icons.public_rounded, size: 21, color: gpsColor),
+          ),
+          IconButton(
+            tooltip: 'Model Status',
+            onPressed: () {
+              final msg = _starting
+                  ? 'Model loading…'
+                  : (isModelListening ? 'Model running' : 'Model ready');
+              _showFloatingTooltip(
+                icon: Icons.memory_rounded,
+                color: modelColor,
+                message: msg,
+              );
+            },
+            icon: isModelListening
+                ? FadeTransition(
+                    opacity: Tween<double>(
+                      begin: 0.25,
+                      end: 1.0,
+                    ).animate(_blinkController),
+                    child: Icon(
+                      Icons.memory_rounded,
+                      size: 21,
+                      color: modelColor,
+                    ),
+                  )
+                : Icon(Icons.memory_rounded, size: 21, color: modelColor),
+          ),
+        ],
+      ),
       body: Stack(
           children: [
             ListView(
@@ -1202,17 +1321,11 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                 child: Row(
                   children: [
                     _PresetPill(
-                      label: 'Dawn Chorus',
-                      selected: activePreset == _AutoIdPreset.dawnChorus,
+                      label: 'Custom',
+                      trailingIcon: Icons.tune_rounded,
+                      selected: activePreset == _AutoIdPreset.custom,
                       tokens: tokens,
-                      onTap: () => _applyPreset(_AutoIdPreset.dawnChorus),
-                    ),
-                    const SizedBox(width: 8),
-                    _PresetPill(
-                      label: 'All Day',
-                      selected: activePreset == _AutoIdPreset.allDay,
-                      tokens: tokens,
-                      onTap: () => _applyPreset(_AutoIdPreset.allDay),
+                      onTap: () => _applyPreset(_AutoIdPreset.custom),
                     ),
                     const SizedBox(width: 8),
                     _PresetPill(
@@ -1223,11 +1336,17 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                     ),
                     const SizedBox(width: 8),
                     _PresetPill(
-                      label: 'Custom',
-                      trailingIcon: Icons.tune_rounded,
-                      selected: activePreset == _AutoIdPreset.custom,
+                      label: 'All Day',
+                      selected: activePreset == _AutoIdPreset.allDay,
                       tokens: tokens,
-                      onTap: () => _applyPreset(_AutoIdPreset.custom),
+                      onTap: () => _applyPreset(_AutoIdPreset.allDay),
+                    ),
+                    const SizedBox(width: 8),
+                    _PresetPill(
+                      label: 'Dawn Chorus',
+                      selected: activePreset == _AutoIdPreset.dawnChorus,
+                      tokens: tokens,
+                      onTap: () => _applyPreset(_AutoIdPreset.dawnChorus),
                     ),
                   ],
                 ),
@@ -1414,10 +1533,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                               ),
                             ],
                           ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Divider(height: 1, color: tokens.border),
-                          ),
+                          const SizedBox(height: 8),
                           Consumer(
                             builder: (context, ref, _) {
                               final weather = ref
@@ -1668,6 +1784,71 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen> {
                             ),
                     ),
             ),
+            if (_floatingTooltipText != null)
+              Positioned(
+                top: 8,
+                left: 16,
+                right: 16,
+                child: GestureDetector(
+                  onTap: () => setState(() => _floatingTooltipText = null),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: GlassContainer(
+                      blur: 20,
+                      borderRadius: BorderRadius.circular(16),
+                      tintColor: tokens.text.withValues(alpha: 0.78),
+                      borderColor: Colors.white.withValues(alpha: 0.25),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 32),
+                        child: Row(
+                          children: [
+                            if (_floatingTooltipIcon != null) ...[
+                              Icon(
+                                _floatingTooltipIcon,
+                                size: 18,
+                                color: _floatingTooltipColor ?? Colors.white,
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: Text(
+                                _floatingTooltipText!,
+                                style: TextStyle(
+                                  color: tokens.bg,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (_tooltipHasGpsRefresh)
+                              IconButton(
+                                tooltip: 'Refresh GPS',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                onPressed: () {
+                                  setState(() => _floatingTooltipText = null);
+                                  _refreshGps();
+                                },
+                                icon: Icon(
+                                  Icons.refresh_rounded,
+                                  size: 20,
+                                  color: tokens.accentSoft,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
     );

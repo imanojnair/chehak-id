@@ -762,6 +762,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         children: [
                           TextField(
                             controller: _observerController,
+                            style: TextStyle(fontSize: 13, color: tokens.text),
                             textCapitalization: TextCapitalization.words,
                             textInputAction: TextInputAction.done,
                             onChanged: (v) {
@@ -1348,6 +1349,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                         const SizedBox(height: 6),
                                         TextField(
                                           controller: _davUrlController,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: tokens.text,
+                                          ),
                                           keyboardType: TextInputType.url,
                                           autocorrect: false,
                                           enableSuggestions: false,
@@ -1399,6 +1404,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                         const SizedBox(height: 10),
                                         TextField(
                                           controller: _davFolderController,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: tokens.text,
+                                          ),
                                           keyboardType: TextInputType.url,
                                           autocorrect: false,
                                           enableSuggestions: false,
@@ -1420,6 +1429,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             Expanded(
                                               child: TextField(
                                                 controller: _davUserController,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  color: tokens.text,
+                                                ),
                                                 keyboardType: TextInputType.url,
                                                 autocorrect: false,
                                                 enableSuggestions: false,
@@ -1440,6 +1453,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             Expanded(
                                               child: TextField(
                                                 controller: _davPassController,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  color: tokens.text,
+                                                ),
                                                 obscureText: _obscurePassword,
                                                 autocorrect: false,
                                                 enableSuggestions: false,

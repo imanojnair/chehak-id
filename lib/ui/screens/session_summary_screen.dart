@@ -51,6 +51,8 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   bool _loading = true;
   bool _uploading = false;
   bool _metadataExpanded = false;
+  bool _cyclesExpanded = true;
+  bool _showAllCycles = false;
   bool _editingTitle = false;
   String? _playingId;
   TextEditingController? _titleController;
@@ -72,6 +74,178 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     } else {
       _load();
     }
+  }
+
+  String _cyclesSummaryLine() {
+    if (_cycles.isNotEmpty) {
+      final completed = _cycles
+          .where((c) => c.status == CycleStatus.completed)
+          .length;
+      final interrupted = _cycles
+          .where((c) => c.status == CycleStatus.interrupted)
+          .length;
+      final failed = _cycles.where((c) => c.status == CycleStatus.failed).length;
+      final parts = <String>['$completed completed'];
+      if (interrupted > 0) parts.add('$interrupted interrupted');
+      if (failed > 0) parts.add('$failed failed');
+      return parts.join(' • ');
+    }
+    final parts = <String>['${_session.completedCycles} completed'];
+    if (_session.failedCycles > 0) {
+      parts.add('${_session.failedCycles} failed');
+    }
+    return parts.join(' • ');
+  }
+
+  String _normalizeScheduleSummary(String raw) {
+    return raw.replaceAllMapped(
+      RegExp(r'(\d+(?:\.0)?)m listen / (\d+(?:\.0)?)m rest'),
+      (m) {
+        final on = m.group(1)!.replaceAll(RegExp(r'\.0$'), '');
+        final off = m.group(2)!.replaceAll(RegExp(r'\.0$'), '');
+        return off == '0' ? '${on}m on / no rest' : '${on}m on / ${off}m off';
+      },
+    );
+  }
+
+  Widget _buildCycleCard(
+    BuildContext context,
+    RecordingCycle c,
+    ChehakTokens tokens,
+  ) {
+    final startLabel = formatSessionTime(context, c.startedAt);
+    final endLabel =
+        c.endedAt != null ? formatSessionTime(context, c.endedAt!) : '—';
+    final durationLabel = c.endedAt != null
+        ? _formatDuration(c.endedAt!.difference(c.startedAt))
+        : '—';
+
+    final isInterrupted = c.status == CycleStatus.interrupted;
+    final isFailed = c.status == CycleStatus.failed;
+
+    final String syncLabel;
+    final Color syncColor;
+    if (_session.webdavUploadStatus == SessionUploadStatus.notUploaded &&
+        c.uploadStatus == CycleUploadStatus.pending) {
+      syncLabel = 'Local';
+      syncColor = tokens.mutedSoft;
+    } else {
+      switch (c.uploadStatus) {
+        case CycleUploadStatus.uploaded:
+          syncLabel = 'Synced';
+          syncColor = tokens.accentText;
+        case CycleUploadStatus.uploading:
+          syncLabel = 'Uploading';
+          syncColor = tokens.infoFg;
+        case CycleUploadStatus.failed:
+          syncLabel = 'Failed';
+          syncColor = tokens.dangerFg;
+        case CycleUploadStatus.pending:
+          syncLabel = 'Queued';
+          syncColor = tokens.infoFg;
+      }
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: isInterrupted
+                  ? tokens.warningBg
+                  : (isFailed ? tokens.dangerBg : tokens.accentSoft),
+              child: Text(
+                '#${c.cycleNumber}',
+                style: TextStyle(
+                  color: isInterrupted
+                      ? tokens.warningFg
+                      : (isFailed ? tokens.dangerFg : tokens.accentText),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '$startLabel – $endLabel',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (isInterrupted || isFailed) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isInterrupted
+                                ? tokens.warningBg
+                                : tokens.dangerBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            isInterrupted ? 'Interrupted' : 'Failed',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: isInterrupted
+                                  ? tokens.warningFg
+                                  : tokens.dangerFg,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$durationLabel • ${c.detectionCount} detections • ${c.uniqueSpeciesCount} species',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: tokens.muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        syncLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: syncColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -893,29 +1067,23 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                       ),
                                       if (_session.mode ==
                                           SessionMode.scheduled) ...[
-                                        _MetaRow(
-                                          'Active Listening',
-                                          _formatDuration(
-                                            Duration(
-                                              seconds: _session
-                                                  .activeListeningSeconds,
-                                            ),
-                                          ),
-                                        ),
-                                        _MetaRow(
-                                          'Completed Cycles',
-                                          '${_session.completedCycles}',
-                                        ),
-                                        _MetaRow(
-                                          'Failed Cycles',
-                                          '${_session.failedCycles}',
+                                        const SizedBox(height: 6),
+                                        _CompactMetadataLine(
+                                          icon: Icons.loop_rounded,
+                                          text: _cyclesSummaryLine(),
+                                          tokens: tokens,
                                         ),
                                       ],
-                                      if (_session.scheduleSummary != null)
-                                        _MetaRow(
-                                          'Schedule',
-                                          _session.scheduleSummary!,
+                                      if (_session.scheduleSummary != null) ...[
+                                        const SizedBox(height: 6),
+                                        _CompactMetadataLine(
+                                          icon: Icons.event_repeat_rounded,
+                                          text: _normalizeScheduleSummary(
+                                            _session.scheduleSummary!,
+                                          ),
+                                          tokens: tokens,
                                         ),
+                                      ],
                                     ],
                                   ),
                                 )
@@ -942,7 +1110,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         ),
                                         const SizedBox(width: 6),
                                         Text(
-                                          '$totalDetections ${totalDetections == 1 ? 'Detection' : 'Detections'}',
+                                          '$totalDetections ${totalDetections == 1 ? 'detection' : 'detections'}',
                                           style: TextStyle(
                                             fontSize: 13,
                                             fontWeight: FontWeight.w400,
@@ -965,7 +1133,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         ),
                                         const SizedBox(width: 5),
                                         Text(
-                                          '${speciesNames.length} Species',
+                                          '${speciesNames.length} species',
                                           style: TextStyle(
                                             fontSize: 13,
                                             fontWeight: FontWeight.w400,
@@ -1155,54 +1323,59 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                     ),
                   if (_cycles.isNotEmpty) ...[
                     const SizedBox(height: 16),
-                    Text(
-                      'Recording Cycles (${_cycles.length})',
-                      style: TextStyle(
-                        fontFamily: AppTheme.serifFont,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.text,
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () =>
+                          setState(() => _cyclesExpanded = !_cyclesExpanded),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Text(
+                              'Recording Cycles (${_cycles.length})',
+                              style: TextStyle(
+                                fontFamily: AppTheme.serifFont,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.text,
+                              ),
+                            ),
+                            const Spacer(),
+                            Icon(
+                              _cyclesExpanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 20,
+                              color: tokens.muted,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    ..._cycles.map((c) {
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          dense: true,
-                          leading: CircleAvatar(
-                            backgroundColor: tokens.accentSoft,
+                    if (_cyclesExpanded) ...[
+                      const SizedBox(height: 8),
+                      for (final c in (_showAllCycles
+                          ? _cycles
+                          : _cycles.take(5)))
+                        _buildCycleCard(context, c, tokens),
+                      if (_cycles.length > 5)
+                        Center(
+                          child: TextButton(
+                            onPressed: () => setState(
+                              () => _showAllCycles = !_showAllCycles,
+                            ),
                             child: Text(
-                              '#${c.cycleNumber}',
+                              _showAllCycles
+                                  ? 'Show fewer cycles'
+                                  : 'Show all ${_cycles.length} cycles',
                               style: TextStyle(
                                 color: tokens.accentText,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
-                          title: Text(
-                            '${formatSessionTimeWithSeconds(context, c.startedAt)} – '
-                            '${c.endedAt != null ? formatSessionTimeWithSeconds(context, c.endedAt!) : "—"}',
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            '${c.status.name.toUpperCase()} • ${c.detectionCount} detections • ${c.uniqueSpeciesCount} species',
-                          ),
-                          trailing: Text(
-                            c.uploadStatus.name.toUpperCase(),
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color:
-                                  c.uploadStatus == CycleUploadStatus.uploaded
-                                  ? tokens.accent
-                                  : tokens.mutedSoft,
-                            ),
-                          ),
                         ),
-                      );
-                    }),
+                    ],
                   ],
                 ],
               ),
@@ -1253,48 +1426,6 @@ class _CompactMetadataLine extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _MetaRow extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _MetaRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 112,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: tokens.mutedSoft,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 13,
-                color: tokens.text,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
