@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -40,8 +42,26 @@ class ListenStatusBar extends ConsumerStatefulWidget {
 }
 
 class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
+  Timer? _healthPollTimer;
   bool _syncing = false;
   bool _refreshingWeather = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _healthPollTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) {
+        if (mounted) ref.invalidate(deviceHealthProvider);
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _healthPollTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _syncNow(WebDavConfig dav) async {
     if (_syncing) return;
@@ -225,11 +245,14 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
                     iconColor: storageColor,
                     pulse: false,
                     tooltip: 'Storage Status',
-                    onTap: () => widget.onShowTooltip(
-                      icon: Icons.storage_rounded,
-                      color: storageColor,
-                      message: storageMsg,
-                    ),
+                    onTap: () {
+                      ref.invalidate(deviceHealthProvider);
+                      widget.onShowTooltip(
+                        icon: Icons.storage_rounded,
+                        color: storageColor,
+                        message: storageMsg,
+                      );
+                    },
                   ),
                   _StatusIconCell(
                     icon: batteryIcon,
@@ -240,11 +263,14 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
                         : 'Battery Status',
                     onTap: batteryOptOn
                         ? _requestBatteryUnrestricted
-                        : () => widget.onShowTooltip(
-                            icon: batteryIcon,
-                            color: batteryColor,
-                            message: batteryMsg,
-                          ),
+                        : () {
+                            ref.invalidate(deviceHealthProvider);
+                            widget.onShowTooltip(
+                              icon: batteryIcon,
+                              color: batteryColor,
+                              message: batteryMsg,
+                            );
+                          },
                   ),
                   _StatusIconCell(
                     icon: davIcon,

@@ -94,6 +94,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
     final liveCtrl = ref.read(liveControllerProvider.notifier);
     if (state == AppLifecycleState.resumed) {
       liveCtrl.setSpectrogramRenderingEnabled(true);
+      ref.invalidate(deviceHealthProvider);
       _checkPermissions();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
@@ -238,6 +239,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
         children: [
           Column(
             children: [
+              const SizedBox(height: 8),
               ListenStatusBar(
                 micDenied: _micDenied,
                 notificationsDenied: _notificationsDenied,
@@ -400,51 +402,74 @@ class _IdleStatusHub extends StatelessWidget {
             ),
           ),
           const Spacer(),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              backgroundColor: tokens.accent,
-              foregroundColor: Colors.white,
-              disabledBackgroundColor: startingLive
-                  ? tokens.accent.withValues(alpha: 0.85)
-                  : null,
-              disabledForegroundColor: startingLive ? Colors.white : null,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: startingLive ? null : onStartLive,
-            icon: startingLive
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.2,
-                      color: Colors.white,
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    backgroundColor: tokens.accent,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: startingLive
+                        ? tokens.accent.withValues(alpha: 0.85)
+                        : null,
+                    disabledForegroundColor: startingLive ? Colors.white : null,
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: startingLive ? null : onStartLive,
+                  icon: startingLive
+                      ? const SizedBox(
+                          width: 17,
+                          height: 17,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.mic_rounded, size: 19),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      startingLive ? 'Starting…' : 'Start Live ID',
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  )
-                : const Icon(Icons.mic_rounded, size: 20),
-            label: Text(
-              startingLive ? 'Starting…' : 'Start Live ID',
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(50),
-              foregroundColor: tokens.accentText,
-              side: BorderSide(color: tokens.accent.withValues(alpha: 0.45)),
-              backgroundColor: tokens.accentSoft.withValues(alpha: 0.45),
-              shape: const StadiumBorder(),
-            ),
-            onPressed: startingLive ? null : onScheduleAuto,
-            icon: const Icon(Icons.schedule_rounded, size: 19),
-            label: const Text(
-              'Schedule Auto ID',
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    foregroundColor: tokens.accentText,
+                    side: BorderSide(
+                      color: tokens.accent.withValues(alpha: 0.45),
+                    ),
+                    backgroundColor: tokens.accentSoft.withValues(alpha: 0.45),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: startingLive ? null : onScheduleAuto,
+                  icon: const Icon(Icons.schedule_rounded, size: 19),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Schedule Auto ID',
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
