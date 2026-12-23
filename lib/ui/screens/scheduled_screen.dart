@@ -27,7 +27,9 @@ enum _AutoIdPreset { dawnChorus, allDay, continuous, custom }
 enum _RhythmProfile { balanced, batterySaver, nonStop, custom }
 
 class ScheduledScreen extends ConsumerStatefulWidget {
-  const ScheduledScreen({super.key});
+  final bool embedded;
+
+  const ScheduledScreen({super.key, this.embedded = false});
 
   @override
   ConsumerState<ScheduledScreen> createState() => _ScheduledScreenState();
@@ -1219,7 +1221,9 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: ChehakMasthead(
+      appBar: widget.embedded
+          ? null
+          : ChehakMasthead(
         extraActions: [
           IconButton(
             tooltip: 'GPS Status',
@@ -1533,34 +1537,36 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          Consumer(
-                            builder: (context, ref, _) {
-                              final weather = ref
-                                  .watch(weatherSnapshotProvider)
-                                  .value;
-                              return WeatherSummaryLine.fromSnapshot(
-                                weather: settings.weatherEnabled
-                                    ? weather
-                                    : null,
-                                useMetricUnits: settings.useMetricUnits,
-                                tokens: tokens,
-                                fallbackText: !settings.weatherEnabled
-                                    ? 'Weather disabled'
-                                    : 'Weather unavailable',
-                              );
-                            },
-                          ),
+                          if (!widget.embedded) ...[
+                            const SizedBox(height: 8),
+                            Consumer(
+                              builder: (context, ref, _) {
+                                final weather = ref
+                                    .watch(weatherSnapshotProvider)
+                                    .value;
+                                return WeatherSummaryLine.fromSnapshot(
+                                  weather: settings.weatherEnabled
+                                      ? weather
+                                      : null,
+                                  useMetricUnits: settings.useMetricUnits,
+                                  tokens: tokens,
+                                  fallbackText: !settings.weatherEnabled
+                                      ? 'Weather disabled'
+                                      : 'Weather unavailable',
+                                );
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-
-              // Dedicated WebDAV Card
-              Card(
+              // Dedicated WebDAV Card (when configured, or standalone)
+              if (davConfigured || !widget.embedded) ...[
+                const SizedBox(height: 14),
+                Card(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
@@ -1644,7 +1650,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
                                 onPressed: () {
                                   ref
                                       .read(activeTabProvider.notifier)
-                                      .setTab(3);
+                                      .setTab(2);
                                   ref
                                       .read(settingsJumpProvider.notifier)
                                       .jumpTo(SettingsJumpTarget.webDav);
@@ -1664,6 +1670,7 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
                   ),
                 ),
               ),
+              ],
             ],
           ],
         ),

@@ -6,8 +6,7 @@ import 'core/models/app_settings.dart';
 import 'core/theme/app_theme.dart';
 import 'state/app_providers.dart';
 import 'ui/screens/history_screen.dart';
-import 'ui/screens/live_screen.dart';
-import 'ui/screens/scheduled_screen.dart';
+import 'ui/screens/listen_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/widgets/glass_surface.dart';
 
@@ -52,12 +51,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget _buildTab(int idx) {
     switch (idx) {
       case 0:
-        return const LiveScreen();
+        return const ListenScreen();
       case 1:
-        return const ScheduledScreen();
-      case 2:
         return const HistoryScreen();
-      case 3:
+      case 2:
         return const SettingsScreen();
       default:
         return const SizedBox.shrink();
@@ -91,7 +88,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           child: IndexedStack(
             index: index,
             children: List<Widget>.generate(
-              4,
+              3,
               (i) => _visitedTabs.contains(i)
                   ? _buildTab(i)
                   : const SizedBox.shrink(),
@@ -126,33 +123,26 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 child: Row(
                   children: [
                     _NavItem(
-                      label: 'Live ID',
+                      label: 'Identify',
                       selected: index == 0,
                       tokens: tokens,
                       onTap: () => selectTab(0),
-                    iconBuilder: (color) => _LiveWaveformMicIcon(color: color),
-                    ),
-                    _NavItem(
-                      label: 'Auto ID',
-                      selected: index == 1,
-                      tokens: tokens,
-                      onTap: () => selectTab(1),
-                    iconBuilder: (color) =>
-                        Icon(Icons.access_time_rounded, size: 23, color: color),
+                      iconBuilder: (color) =>
+                          _LiveWaveformMicIcon(color: color),
                     ),
                     _NavItem(
                       label: 'Field Log',
-                      selected: index == 2,
+                      selected: index == 1,
                       tokens: tokens,
-                      onTap: () => selectTab(2),
+                      onTap: () => selectTab(1),
                       iconBuilder: (color) =>
                           Icon(Icons.article_outlined, size: 23, color: color),
                     ),
                     _NavItem(
                       label: 'Settings',
-                      selected: index == 3,
+                      selected: index == 2,
                       tokens: tokens,
-                      onTap: () => selectTab(3),
+                      onTap: () => selectTab(2),
                       iconBuilder: (color) =>
                           Icon(Icons.settings_outlined, size: 23, color: color),
                     ),

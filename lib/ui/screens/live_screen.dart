@@ -17,7 +17,9 @@ import 'session_summary_screen.dart';
 import 'settings_screen.dart';
 
 class LiveScreen extends ConsumerStatefulWidget {
-  const LiveScreen({super.key});
+  final bool embedded;
+
+  const LiveScreen({super.key, this.embedded = false});
 
   @override
   ConsumerState<LiveScreen> createState() => _LiveScreenState();
@@ -196,7 +198,9 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: ChehakMasthead(
+      appBar: widget.embedded
+          ? null
+          : ChehakMasthead(
         extraActions: [
           IconButton(
             tooltip: 'GPS Status',
@@ -265,8 +269,9 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Compact single-line frosted weather pill
-                Padding(
+                // Compact single-line frosted weather pill (standalone only)
+                if (!widget.embedded)
+                  Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                   child: GlassContainer(
                     blur: 14,
@@ -299,7 +304,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                                 ref
                                     .read(settingsJumpProvider.notifier)
                                     .jumpTo(SettingsJumpTarget.weatherLookup);
-                                ref.read(activeTabProvider.notifier).setTab(3);
+                                ref.read(activeTabProvider.notifier).setTab(2);
                                 // Support standalone LiveScreen routes without HomeShell.
                                 if (context
                                         .findAncestorWidgetOfExactType<
@@ -356,7 +361,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 // Spectrogram card with bottom live metrics footer
                 if (settings.showSpectrogram || live.isListening) ...[
                   Padding(

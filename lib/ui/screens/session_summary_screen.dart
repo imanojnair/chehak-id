@@ -311,7 +311,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
           action: SnackBarAction(
             label: 'Settings',
             onPressed: () {
-              tabNotifier.setTab(3);
+              tabNotifier.setTab(2);
               jumpNotifier.jumpTo(SettingsJumpTarget.webDav);
               if (nav.canPop()) {
                 nav.pop();

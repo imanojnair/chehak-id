@@ -1,0 +1,892 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/app_settings.dart';
+import '../../core/models/bird_detection.dart';
+import '../../core/models/schedule_config.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/session_format.dart';
+import '../../services/solar_calculator.dart';
+import '../../state/app_providers.dart';
+import '../widgets/detection_card.dart';
+import '../widgets/mini_bird_icon.dart';
+import '../widgets/spectrogram_widget.dart';
+import 'session_summary_screen.dart';
+
+enum ActiveMonitorMode { live, auto }
+
+/// Shared 4-panel monitoring layout for both Live ID and Auto ID:
+/// (1) System Status is anchored above by ListenScreen.
+/// (2) Fixed-height Hero Card (Spectrogram for Live, Phase Countdown for Auto).
+/// (3) Scrollable DetectionCard list (or Armed summary when Auto ID is Waiting).
+/// (4) Docked bottom stop control (1-tap crimson for Live, hold-to-stop for Auto).
+class ActiveMonitoringScreen extends ConsumerStatefulWidget {
+  final ActiveMonitorMode mode;
+  final bool batteryOptIgnored;
+  final VoidCallback onFixBatteryOpt;
+
+  const ActiveMonitoringScreen({
+    super.key,
+    required this.mode,
+    required this.batteryOptIgnored,
+    required this.onFixBatteryOpt,
+  });
+
+  @override
+  ConsumerState<ActiveMonitoringScreen> createState() =>
+      _ActiveMonitoringScreenState();
+}
+
+class _ActiveMonitoringScreenState
+    extends ConsumerState<ActiveMonitoringScreen> {
+  static const double _heroBodyHeight = 196;
+
+  AudioPlayer? _player;
+  StreamSubscription<PlayerState>? _playerSub;
+  String? _playingId;
+
+  @override
+  void dispose() {
+    _playerSub?.cancel();
+    _player?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _togglePlayClip(String id, String? clipPath) async {
+    if (clipPath == null) return;
+    final existing = _player;
+    if (_playingId == id && existing != null) {
+      await existing.stop();
+      setState(() => _playingId = null);
+      return;
+    }
+    try {
+      final player = _player ??= AudioPlayer();
+      _playerSub ??= player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed && mounted) {
+          setState(() => _playingId = null);
+        }
+      });
+      setState(() => _playingId = id);
+      await player.setFilePath(clipPath);
+      await player.play();
+    } catch (_) {
+      if (mounted) setState(() => _playingId = null);
+    }
+  }
+
+  static String _fmtClock(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
+  static String _fmtSecShort(int seconds) {
+    if (seconds < 60) return '${seconds}s';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return s == 0 ? '${m}m' : '${m}m ${s}s';
+  }
+
+  int? _estimatePlannedCycles(ScheduleConfig cfg, AppSettings settings) {
+    Duration? windowDur;
+    final hasCoords = settings.latitude != null && settings.longitude != null;
+    if (cfg.scheduleType == ScheduleType.sunriseSunset && hasCoords) {
+      final w = SolarCalculator.resolveWindow(
+        cfg,
+        latitude: settings.latitude!,
+        longitude: settings.longitude!,
+      );
+      if (w.start != null && w.end != null) {
+        windowDur = w.end!.difference(w.start!);
+      }
+    } else if (cfg.scheduleType == ScheduleType.fixedPeriod) {
+      final start = cfg.fixedStart ?? DateTime.now();
+      final end = cfg.fixedEnd ?? start.add(const Duration(hours: 2));
+      if (end.isAfter(start)) windowDur = end.difference(start);
+    }
+    if (windowDur == null || windowDur <= Duration.zero) return null;
+    final total = cfg.cycleDurationSeconds + cfg.restDurationSeconds;
+    if (total <= 0) return null;
+    return (windowDur.inSeconds / total).ceil();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final settings =
+        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    if (widget.mode == ActiveMonitorMode.live) {
+      return _buildLive(context, tokens, settings, bottomInset);
+    }
+    return _buildAuto(context, tokens, settings, bottomInset);
+  }
+
+  Widget _buildLive(
+    BuildContext context,
+    ChehakTokens tokens,
+    AppSettings settings,
+    double bottomInset,
+  ) {
+    final live = ref.watch(liveControllerProvider);
+    final controller = ref.read(liveControllerProvider.notifier);
+
+    ref.listen<LiveListeningState>(liveControllerProvider, (prev, next) {
+      final completed = next.completedSessionToShow;
+      if (completed != null &&
+          prev?.completedSessionToShow?.id != completed.id &&
+          mounted) {
+        controller.clearCompletedSessionNavigation();
+        Navigator.of(context)
+            .push(
+              MaterialPageRoute(
+                builder: (_) => SessionSummaryScreen(session: completed),
+              ),
+            )
+            .then((_) {
+              if (mounted) controller.resetBoard();
+            });
+      }
+    });
+
+    final speciesCount = live.detections
+        .map((d) => d.scientificName)
+        .toSet()
+        .length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Panel 2: Fixed-height Hero Card (Spectrogram)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: _heroBodyHeight,
+                  width: double.infinity,
+                  child: RepaintBoundary(
+                    child: ScrollingSpectrogram(
+                      columns: live.spectrogramColumns,
+                      isListening: live.isListening,
+                      levelDb: live.levelDb,
+                    ),
+                  ),
+                ),
+                Divider(height: 1, color: tokens.border),
+                _HeroFooterBar(
+                  tokens: tokens,
+                  detections: live.detections.length,
+                  species: speciesCount,
+                  trailingIcon: Icons.schedule_rounded,
+                  trailingText: _fmtClock(live.elapsed),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Panel 3: Scrollable Detections
+        Expanded(
+          child: _DetectionsList(
+            detections: live.detections,
+            tokens: tokens,
+            geoFilterEnabled: settings.locationFilterMode != LocationFilterMode.off,
+            playingId: _playingId,
+            onPlay: live.isListening ? null : _togglePlayClip,
+            emptyText: live.isStarting
+                ? 'Preparing microphone and model…'
+                : 'Listening for bird calls…',
+          ),
+        ),
+
+        // Panel 4: Docked bottom Stop button (1-tap crimson)
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 12),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            onPressed: live.isStarting ? null : controller.stopListening,
+            icon: const Icon(Icons.stop_rounded, size: 22),
+            label: const Text(
+              'Stop Live ID',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAuto(
+    BuildContext context,
+    ChehakTokens tokens,
+    AppSettings settings,
+    double bottomInset,
+  ) {
+    final monitor = ref.watch(scheduledControllerProvider);
+    final controller = ref.read(scheduledControllerProvider.notifier);
+    final cfg =
+        ref.watch(scheduleConfigProvider).value ?? const ScheduleConfig();
+
+    ref.listen<ScheduledMonitorState>(scheduledControllerProvider, (prev, next) {
+      final completed = next.completedSessionToShow;
+      if (completed != null &&
+          prev?.completedSessionToShow?.id != completed.id &&
+          mounted) {
+        controller.clearCompletedSessionNavigation();
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SessionSummaryScreen(session: completed),
+          ),
+        );
+      }
+    });
+
+    final isWaiting = monitor.phase == ScheduledPhase.waitingWindow;
+    final isListening = monitor.phase == ScheduledPhase.listeningCycle;
+    final isResting = monitor.phase == ScheduledPhase.resting;
+    final plannedCycles = _estimatePlannedCycles(cfg, settings);
+    final cycleCount = monitor.cycles.length + (isListening ? 1 : 0);
+
+    final (String badgeLabel, Color badgeBg, Color badgeFg, IconData icon) =
+        switch (monitor.phase) {
+          ScheduledPhase.listeningCycle => (
+            'Listening',
+            tokens.accentSoft,
+            tokens.accentText,
+            Icons.mic_rounded,
+          ),
+          ScheduledPhase.resting => (
+            'Resting',
+            tokens.infoBg,
+            tokens.infoFg,
+            Icons.bedtime_outlined,
+          ),
+          ScheduledPhase.waitingWindow => (
+            'Waiting',
+            tokens.warningBg,
+            tokens.warningFg,
+            Icons.schedule_rounded,
+          ),
+          ScheduledPhase.finalizing => (
+            'Finalising',
+            tokens.infoBg,
+            tokens.infoFg,
+            Icons.cloud_upload_outlined,
+          ),
+          ScheduledPhase.idle => (
+            'Idle',
+            tokens.surfaceTint,
+            tokens.muted,
+            Icons.pause_rounded,
+          ),
+        };
+
+    final eyebrowLabel = switch (monitor.phase) {
+      ScheduledPhase.waitingWindow => 'STARTS IN',
+      ScheduledPhase.listeningCycle => 'CYCLE ENDS IN',
+      ScheduledPhase.resting => 'NEXT CYCLE IN',
+      ScheduledPhase.finalizing => 'FINALISING',
+      ScheduledPhase.idle => 'PAUSED',
+    };
+
+    String? startTargetLabel;
+    if (isWaiting && monitor.phaseRemaining > Duration.zero) {
+      final target = DateTime.now().add(monitor.phaseRemaining);
+      final today = sessionLocalDateKey(DateTime.now());
+      final targetDay = sessionLocalDateKey(target);
+      final diff = targetDay.difference(today).inDays;
+      final dayWord = diff == 0
+          ? 'Today'
+          : diff == 1
+          ? 'Tomorrow'
+          : DateFormat('d MMM').format(target);
+      startTargetLabel = '$dayWord at ${formatSessionTime(context, target)}';
+    }
+
+    double? phaseProgress;
+    if (isListening && cfg.cycleDurationSeconds > 0) {
+      final elapsed =
+          cfg.cycleDurationSeconds - monitor.phaseRemaining.inSeconds;
+      phaseProgress = (elapsed / cfg.cycleDurationSeconds).clamp(0.0, 1.0);
+    } else if (isResting && cfg.restDurationSeconds > 0) {
+      final elapsed = cfg.restDurationSeconds - monitor.phaseRemaining.inSeconds;
+      phaseProgress = (elapsed / cfg.restDurationSeconds).clamp(0.0, 1.0);
+    }
+
+    final rhythmShort =
+        '${_fmtSecShort(cfg.cycleDurationSeconds)} on / ${cfg.restDurationSeconds == 0 ? "no rest" : "${_fmtSecShort(cfg.restDurationSeconds)} off"}';
+    final hasCoords = settings.latitude != null && settings.longitude != null;
+    final locationLabel = hasCoords
+        ? '${settings.latitude!.toStringAsFixed(3)}, ${settings.longitude!.toStringAsFixed(3)}'
+              '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)}m)" : ""}'
+        : 'Location unavailable';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Panel 2: Fixed-height Hero Card (Phase Countdown, exact same footprint)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: _heroBodyHeight,
+                  width: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (isListening) ...[
+                                _PulsingDot(color: tokens.accent),
+                                const SizedBox(width: 7),
+                              ] else ...[
+                                Icon(icon, size: 14, color: badgeFg),
+                                const SizedBox(width: 6),
+                              ],
+                              Text(
+                                badgeLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: badgeFg,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          eyebrowLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                            color: tokens.muted,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _fmtClock(monitor.phaseRemaining),
+                          style: TextStyle(
+                            fontSize: 42,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            height: 1.05,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        if (isWaiting && startTargetLabel != null)
+                          Text(
+                            startTargetLabel,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.muted,
+                            ),
+                          )
+                        else if (phaseProgress != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: phaseProgress,
+                              minHeight: 5,
+                              backgroundColor: tokens.surfaceTint,
+                              valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                Divider(height: 1, color: tokens.border),
+                _HeroFooterBar(
+                  tokens: tokens,
+                  detections: monitor.totalDetections,
+                  species: monitor.uniqueSpecies,
+                  trailingIcon: Icons.loop_rounded,
+                  trailingText: plannedCycles != null
+                      ? 'Cycle $cycleCount/$plannedCycles'
+                      : 'Cycle $cycleCount',
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Panel 3: Scrollable Detections (or quiet Armed summary when Waiting)
+        Expanded(
+          child: isWaiting
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              switch (cfg.scheduleType) {
+                                ScheduleType.untilStopped =>
+                                  'Continuous Monitoring',
+                                ScheduleType.fixedPeriod => 'Fixed Schedule',
+                                ScheduleType.sunriseSunset =>
+                                  cfg.endSolarEvent == SolarEvent.sunset
+                                      ? 'All Day Monitoring'
+                                      : 'Dawn Chorus',
+                              },
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.text,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              rhythmShort,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: tokens.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.location_on_outlined,
+                                  size: 14,
+                                  color: tokens.muted,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    locationLabel,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: tokens.muted,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              : _DetectionsList(
+                  detections: monitor.recentDetections,
+                  tokens: tokens,
+                  geoFilterEnabled:
+                      settings.locationFilterMode != LocationFilterMode.off,
+                  playingId: _playingId,
+                  onPlay: isListening ? null : _togglePlayClip,
+                  emptyText: isResting
+                      ? 'Resting between cycles…'
+                      : 'Listening for bird calls…',
+                ),
+        ),
+
+        // Panel 4: Docked bottom note + Hold to stop Auto ID
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.batteryOptIgnored)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'Safe to lock screen — monitoring runs in the background.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: tokens.muted),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Material(
+                    color: tokens.warningBg,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: widget.onFixBatteryOpt,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.battery_alert_rounded,
+                              size: 16,
+                              color: tokens.warningIcon,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Battery optimization is on — tap to allow background runs',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.warningFg,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              _UnifiedHoldToStopButton(
+                tokens: tokens,
+                onConfirmed: controller.stopScheduledSession,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeroFooterBar extends StatelessWidget {
+  final ChehakTokens tokens;
+  final int detections;
+  final int species;
+  final IconData trailingIcon;
+  final String trailingText;
+
+  const _HeroFooterBar({
+    required this.tokens,
+    required this.detections,
+    required this.species,
+    required this.trailingIcon,
+    required this.trailingText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.graphic_eq_rounded, size: 16, color: tokens.muted),
+            const SizedBox(width: 5),
+            Text(
+              '$detections ${detections == 1 ? "detection" : "detections"}',
+              style: TextStyle(
+                fontSize: 13,
+                color: tokens.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Text(
+                '•',
+                style: TextStyle(fontSize: 13, color: tokens.muted),
+              ),
+            ),
+            MiniBirdIcon(color: tokens.muted),
+            const SizedBox(width: 5),
+            Text(
+              '$species species',
+              style: TextStyle(
+                fontSize: 13,
+                color: tokens.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Text(
+                '•',
+                style: TextStyle(fontSize: 13, color: tokens.muted),
+              ),
+            ),
+            Icon(trailingIcon, size: 15, color: tokens.muted),
+            const SizedBox(width: 5),
+            Text(
+              trailingText,
+              style: TextStyle(
+                fontSize: 13,
+                color: tokens.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetectionsList extends StatelessWidget {
+  final List<BirdDetection> detections;
+  final ChehakTokens tokens;
+  final bool geoFilterEnabled;
+  final String? playingId;
+  final void Function(String id, String? clipPath)? onPlay;
+  final String emptyText;
+
+  const _DetectionsList({
+    required this.detections,
+    required this.tokens,
+    required this.geoFilterEnabled,
+    required this.playingId,
+    required this.onPlay,
+    required this.emptyText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (detections.isEmpty) {
+      return Center(
+        child: Text(
+          emptyText,
+          style: TextStyle(fontSize: 13.5, color: tokens.mutedSoft),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+      itemCount: detections.length,
+      itemBuilder: (context, index) {
+        final d = detections[index];
+        return DetectionCard(
+          detection: d,
+          geoFilterEnabled: geoFilterEnabled,
+          isPlaying: playingId == d.id,
+          onPlay: (onPlay != null && d.clipPath != null)
+              ? () => onPlay!(d.id, d.clipPath)
+              : null,
+        );
+      },
+    );
+  }
+}
+
+class _PulsingDot extends StatefulWidget {
+  final Color color;
+
+  const _PulsingDot({required this.color});
+
+  @override
+  State<_PulsingDot> createState() => _PulsingDotState();
+}
+
+class _PulsingDotState extends State<_PulsingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 950),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.35, end: 1.0).animate(_ctrl),
+      child: Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
+      ),
+    );
+  }
+}
+
+class _UnifiedHoldToStopButton extends StatefulWidget {
+  final ChehakTokens tokens;
+  final VoidCallback onConfirmed;
+
+  const _UnifiedHoldToStopButton({
+    required this.tokens,
+    required this.onConfirmed,
+  });
+
+  @override
+  State<_UnifiedHoldToStopButton> createState() =>
+      _UnifiedHoldToStopButtonState();
+}
+
+class _UnifiedHoldToStopButtonState extends State<_UnifiedHoldToStopButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1500),
+  );
+  bool _triggered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed && !_triggered) {
+        _triggered = true;
+        HapticFeedback.mediumImpact();
+        widget.onConfirmed();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onHoldStart() {
+    if (_triggered) return;
+    _controller.forward();
+  }
+
+  void _onHoldEnd() {
+    if (_triggered) return;
+    _controller.reverse();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final baseBg = widget.tokens.dangerBg;
+    final dangerRed = widget.tokens.dangerFg;
+
+    Widget buildLabel(Color color) {
+      return Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.stop_rounded, color: color, size: 20),
+            const SizedBox(width: 8),
+            Text(
+              'Hold to stop Auto ID',
+              style: TextStyle(
+                color: color,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) => _onHoldStart(),
+      onPointerUp: (_) => _onHoldEnd(),
+      onPointerCancel: (_) => _onHoldEnd(),
+      child: Container(
+        height: 52,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: baseBg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: dangerRed.withValues(alpha: 0.65),
+            width: 1.5,
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final fullWidth = constraints.maxWidth;
+              return AnimatedBuilder(
+                animation: _controller,
+                builder: (context, _) {
+                  final fillWidth = fullWidth * _controller.value;
+                  return Stack(
+                    children: [
+                      Positioned.fill(child: buildLabel(dangerRed)),
+                      if (fillWidth > 0)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: fillWidth,
+                          child: ClipRect(
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              minWidth: fullWidth,
+                              maxWidth: fullWidth,
+                              minHeight: 52,
+                              maxHeight: 52,
+                              child: ColoredBox(
+                                color: dangerRed,
+                                child: SizedBox(
+                                  width: fullWidth,
+                                  height: 52,
+                                  child: buildLabel(Colors.white),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
