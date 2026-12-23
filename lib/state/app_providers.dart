@@ -217,16 +217,26 @@ final geoScoresProvider = FutureProvider<Float32List?>((ref) async {
   final week = ref.watch(
     appSettingsProvider.select((value) => value.value?.weekOverride),
   );
-  if (!(enabled ?? settings.geoFilterEnabled) ||
-      latitude == null ||
-      longitude == null) {
+  final lat = latitude ?? settings.latitude;
+  final lon = longitude ?? settings.longitude;
+  if (!(enabled ?? settings.geoFilterEnabled)) {
+    return null;
+  }
+  double? effectiveLat = lat;
+  double? effectiveLon = lon;
+  if (effectiveLat == null || effectiveLon == null) {
+    final loc = await LocationService().getCurrentLocation();
+    effectiveLat = loc?.latitude;
+    effectiveLon = loc?.longitude;
+  }
+  if (effectiveLat == null || effectiveLon == null) {
     return null;
   }
   final birdNet = ref.read(birdNetServiceProvider);
   return birdNet.computeGeoScores(
-    latitude: latitude,
-    longitude: longitude,
-    week: week,
+    latitude: effectiveLat,
+    longitude: effectiveLon,
+    week: week ?? settings.weekOverride,
   );
 });
 
@@ -893,7 +903,11 @@ class LiveController extends Notifier<LiveListeningState> {
         ordered[i] = _ringBuffer[(startIdx + i) % _ringCapacity];
       }
 
-      final geoScores = ref.read(geoScoresProvider).value;
+      final geoScores =
+          ref.read(geoScoresProvider).value ??
+          await ref
+              .read(geoScoresProvider.future)
+              .catchError((_) => null);
       final birdNet = ref.read(birdNetServiceProvider);
 
       final preds = await birdNet.predictSegment(
@@ -1386,7 +1400,11 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
         cycleNum++;
         final appSettings =
             ref.read(appSettingsProvider).value ?? const AppSettings();
-        final geoScores = ref.read(geoScoresProvider).value;
+        final geoScores =
+            ref.read(geoScoresProvider).value ??
+            await ref
+                .read(geoScoresProvider.future)
+                .catchError((_) => null);
 
         var cycleDuration = config.cycleDurationSeconds;
         if (window.end != null) {
@@ -1642,7 +1660,11 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
       final decoded = await _decoder.decodeTo32kMono(filePath);
       final settings =
           ref.read(appSettingsProvider).value ?? const AppSettings();
-      final geoScores = ref.read(geoScoresProvider).value;
+      final geoScores =
+          ref.read(geoScoresProvider).value ??
+          await ref
+              .read(geoScoresProvider.future)
+              .catchError((_) => null);
       final birdNet = ref.read(birdNetServiceProvider);
 
       final segLen =
