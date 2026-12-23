@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:intl/intl.dart';
@@ -56,6 +57,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   bool _showAllCycles = false;
   bool _editingTitle = false;
   String? _playingId;
+  StreamSubscription<PlayerState>? _playerStateSub;
   TextEditingController? _titleController;
   FocusNode? _titleFocusNode;
 
@@ -68,6 +70,13 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   void initState() {
     super.initState();
     _session = widget.session;
+    _playerStateSub = _player.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed &&
+          _playingId != null &&
+          mounted) {
+        setState(() => _playingId = null);
+      }
+    });
     if (widget.initialDetections != null || widget.initialCycles != null) {
       _detections = widget.initialDetections ?? const [];
       _cycles = widget.initialCycles ?? const [];
@@ -267,6 +276,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   void dispose() {
     _titleController?.dispose();
     _titleFocusNode?.dispose();
+    _playerStateSub?.cancel();
     _player.dispose();
     super.dispose();
   }

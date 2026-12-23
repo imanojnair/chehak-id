@@ -113,10 +113,10 @@ class DetectionCard extends StatelessWidget {
             if (onPlay != null)
               IconButton(
                 onPressed: onPlay,
-                tooltip: isPlaying ? 'Stop clip' : 'Play audio',
+                tooltip: isPlaying ? 'Pause audio' : 'Play audio',
                 icon: Icon(
                   isPlaying
-                      ? Icons.stop_circle_outlined
+                      ? Icons.pause_circle_outline_rounded
                       : Icons.play_circle_outline_rounded,
                   size: 30,
                   color: Theme.of(context).colorScheme.primary,
