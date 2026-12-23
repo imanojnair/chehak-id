@@ -301,7 +301,7 @@ class BirdNetService {
   /// single variable-length pass on BirdNET+ V3.0.1.
   Future<List<InferencePrediction>> predictSegment(
     Float32List segment32k, {
-    double threshold = 0.25,
+    double threshold = 0.30,
     double sensitivity = 0.0,
     Float32List? geoScores,
     LocationFilterMode locationFilterMode = LocationFilterMode.adaptive,

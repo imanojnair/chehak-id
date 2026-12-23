@@ -991,10 +991,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 'Confidence Threshold: ${(settings.confidenceThreshold * 100).round()}%',
                             tooltip: 'Detections below this score are hidden. Lower values surface more uncertain detections; higher values reduce false positives but may miss faint or distant calls.',
                             isDefault:
-                                (settings.confidenceThreshold - 0.25).abs() <
+                                (settings.confidenceThreshold - 0.30).abs() <
                                 0.001,
                             onReset: () => notifier.updateSettings(
-                              (s) => s.copyWith(confidenceThreshold: 0.25),
+                              (s) => s.copyWith(confidenceThreshold: 0.30),
                             ),
                           ),
                           Slider(

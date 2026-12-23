@@ -166,7 +166,7 @@ class SettingsStorage {
         1.0,
         6.0,
       ),
-      confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.25,
+      confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.30,
       sensitivity: (prefs.getDouble(_kSensitivityBias) ?? 0.0).clamp(-2.0, 2.0),
       inferenceRateHz: (prefs.getDouble(_kInferenceRate) ?? 0.5).clamp(
         0.5,
