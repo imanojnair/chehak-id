@@ -416,6 +416,7 @@ class LiveController extends Notifier<LiveListeningState> {
   static const int _captureSampleRate = 48000;
   static const int _ringCapacity = BirdNetService.sampleRate * 10;
   DateTime? _lastUiSpectrogramEmit;
+  bool _spectrogramRenderingEnabled = true;
   int _startupDiscardSamples = 0;
   final Float32List _ringBuffer = Float32List(_ringCapacity);
   int _ringWriteIndex = 0;
@@ -776,6 +777,14 @@ class LiveController extends Notifier<LiveListeningState> {
     }
   }
 
+  void setSpectrogramRenderingEnabled(bool enabled) {
+    if (_spectrogramRenderingEnabled == enabled) return;
+    _spectrogramRenderingEnabled = enabled;
+    if (enabled) {
+      _lastUiSpectrogramEmit = null;
+    }
+  }
+
   void resetBoard() {
     if (state.isListening || state.isStarting) return;
     _spectrogram.clear();
@@ -855,6 +864,8 @@ class LiveController extends Notifier<LiveListeningState> {
       _silentInputSince = null;
       _audioDiagnostic = null;
     }
+
+    if (!_spectrogramRenderingEnabled) return;
 
     _spectrogram.addSamples(cleanFloats);
 

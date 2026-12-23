@@ -91,8 +91,14 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final liveCtrl = ref.read(liveControllerProvider.notifier);
     if (state == AppLifecycleState.resumed) {
+      liveCtrl.setSpectrogramRenderingEnabled(true);
       _checkPermissions();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.inactive) {
+      liveCtrl.setSpectrogramRenderingEnabled(false);
     }
   }
 
