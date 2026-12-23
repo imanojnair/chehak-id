@@ -112,6 +112,7 @@ class SchedulerService {
     required bool Function() isStopRequested,
     Float32List? geoScores,
     void Function(Duration remaining)? onTick,
+    void Function(List<BirdDetection> cycleLiveDetections)? onLiveDetections,
   }) async {
     final cycleId = _uuid.v4();
     final cycleStart = DateTime.now();
@@ -162,6 +163,20 @@ class SchedulerService {
     StreamSubscription<Uint8List>? sub;
 
     const captureSampleRate = 48000;
+    final liveSegLen =
+        (appSettings.windowDurationSeconds.clamp(1.0, 6.0) *
+                BirdNetService.sampleRate)
+            .round();
+    final liveRing = Float32List(liveSegLen);
+    var liveWriteIdx = 0;
+    var liveFilled = 0;
+    var liveInferBusy = false;
+    var lastLiveInferAt = DateTime.fromMillisecondsSinceEpoch(0);
+    final liveIntervalMs =
+        (appSettings.windowDurationSeconds.clamp(1.0, 6.0) * 1000).round();
+    final liveDetections = <BirdDetection>[];
+    final lastLiveSpeciesAt = <int, DateTime>{};
+
     try {
       final recConfig = RecordConfig(
         encoder: AudioEncoder.pcm16bits,
@@ -186,11 +201,93 @@ class SchedulerService {
         if (wavWriter != null) {
           wavWrite = wavWrite.then((_) => wavWriter!.writePcm16(bytes));
         }
+        if (onLiveDetections != null && bytes.length >= 2) {
+          final fRaw = WavUtils.pcm16BytesToFloat32(bytes);
+          final f32 = captureSampleRate == BirdNetService.sampleRate
+              ? fRaw
+              : WavUtils.resampleLinear(
+                  fRaw,
+                  captureSampleRate,
+                  BirdNetService.sampleRate,
+                );
+          for (var i = 0; i < f32.length; i++) {
+            liveRing[liveWriteIdx] = f32[i];
+            liveWriteIdx = (liveWriteIdx + 1) % liveSegLen;
+            if (liveFilled < liveSegLen) liveFilled++;
+          }
+        }
       });
 
       for (var sec = durationSeconds; sec > 0; sec--) {
         if (isStopRequested()) break;
         onTick?.call(Duration(seconds: sec));
+        if (onLiveDetections != null &&
+            !liveInferBusy &&
+            liveFilled >= liveSegLen) {
+          final now = DateTime.now();
+          if (now.difference(lastLiveInferAt).inMilliseconds >=
+              liveIntervalMs) {
+            lastLiveInferAt = now;
+            liveInferBusy = true;
+            final ordered = Float32List(liveSegLen);
+            final tailLen = liveSegLen - liveWriteIdx;
+            ordered.setRange(0, tailLen, liveRing, liveWriteIdx);
+            ordered.setRange(tailLen, liveSegLen, liveRing, 0);
+            unawaited(
+              birdNet
+                  .predictSegment(
+                    ordered,
+                    threshold: appSettings.confidenceThreshold,
+                    sensitivity: appSettings.sensitivity,
+                    geoScores: geoScores,
+                    locationFilterMode: appSettings.locationFilterMode,
+                    excludedCategories: appSettings.excludedCategories,
+                    excludedSpecies: appSettings.excludedSpecies,
+                    maxResults: 5,
+                  )
+                  .then((preds) {
+                    if (preds.isEmpty) return;
+                    final ts = DateTime.now();
+                    final offsetSec =
+                        ts.difference(cycleStart).inMilliseconds / 1000.0;
+                    var added = false;
+                    for (final pred in preds) {
+                      final last = lastLiveSpeciesAt[pred.label.index];
+                      if (last != null && ts.difference(last).inSeconds < 3) {
+                        continue;
+                      }
+                      lastLiveSpeciesAt[pred.label.index] = ts;
+                      liveDetections.add(
+                        BirdDetection(
+                          id: 'live_${cycleId}_${pred.label.index}_${ts.millisecondsSinceEpoch}',
+                          sessionId: session.id,
+                          cycleId: cycleId,
+                          labelIndex: pred.label.index,
+                          scientificName: pred.label.scientificName,
+                          commonName: pred.label.commonName,
+                          confidence: pred.confidence,
+                          rawConfidence: pred.rawConfidence,
+                          geoScore: pred.geoScore,
+                          timestamp: ts,
+                          offsetSeconds: offsetSec,
+                          latitude: session.latitude,
+                          longitude: session.longitude,
+                          gpsAccuracyMeters: session.gpsAccuracyMeters,
+                        ),
+                      );
+                      added = true;
+                    }
+                    if (added) {
+                      onLiveDetections(
+                        List<BirdDetection>.unmodifiable(liveDetections),
+                      );
+                    }
+                  })
+                  .catchError((_) {})
+                  .whenComplete(() => liveInferBusy = false),
+            );
+          }
+        }
         await Future<void>.delayed(const Duration(seconds: 1));
       }
     } catch (e) {

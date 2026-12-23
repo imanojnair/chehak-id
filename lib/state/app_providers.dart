@@ -1403,6 +1403,11 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
           statusText: 'Cycle #$cycleNum active (listening & inferring)...',
         );
 
+        final priorDetections = await DatabaseService.instance
+            .getDetectionsForSession(session.id);
+        final priorSpecies = priorDetections
+            .map((d) => d.scientificName)
+            .toSet();
         final cycleStart = DateTime.now();
         final result = await SchedulerService.runSingleCycle(
           session: session,
@@ -1418,6 +1423,22 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
             state = state.copyWith(
               phaseRemaining: rem,
               totalElapsed: DateTime.now().difference(session.startedAt),
+            );
+          },
+          onLiveDetections: (cycleLive) {
+            if (_stopRequested) return;
+            final combinedSpecies = {
+              ...priorSpecies,
+              ...cycleLive.map((d) => d.scientificName),
+            };
+            final combinedRecent = <BirdDetection>[
+              ...cycleLive.reversed,
+              ...priorDetections.reversed,
+            ].take(20).toList();
+            state = state.copyWith(
+              totalDetections: priorDetections.length + cycleLive.length,
+              uniqueSpecies: combinedSpecies.length,
+              recentDetections: List.unmodifiable(combinedRecent),
             );
           },
         );
@@ -1438,7 +1459,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
               .where((c) => c.status == CycleStatus.completed)
               .length,
           failedCycles: cycles
-              .where((c) => c.status != CycleStatus.completed)
+              .where((c) => c.status == CycleStatus.failed)
               .length,
           detectionCount: allDetections.length,
           uniqueSpeciesCount: uniqueSpecies,
@@ -1453,7 +1474,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
           totalDetections: allDetections.length,
           uniqueSpecies: uniqueSpecies,
           recentDetections: List.unmodifiable(
-            allDetections.reversed.take(5).toList(),
+            allDetections.reversed.take(20).toList(),
           ),
           statusText: result.message,
         );
