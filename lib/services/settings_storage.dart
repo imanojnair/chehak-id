@@ -102,22 +102,22 @@ class SettingsStorage {
       orElse: () => AppLanguageOption.system,
     );
 
-    final audioSourceStr = prefs.getString(_kAudioSource) ?? 'mic';
+    final audioSourceStr = prefs.getString(_kAudioSource) ?? 'unprocessed';
     final audioSource = AudioSourceOption.values.firstWhere(
       (a) => a.name == audioSourceStr,
-      orElse: () => AudioSourceOption.mic,
+      orElse: () => AudioSourceOption.unprocessed,
     );
 
-    final recModeStr = prefs.getString(_kRecordingMode) ?? 'fullAndClips';
+    final recModeStr = prefs.getString(_kRecordingMode) ?? 'clipsOnly';
     final recordingMode = RecordingModeOption.values.firstWhere(
       (r) => r.name == recModeStr,
-      orElse: () => RecordingModeOption.fullAndClips,
+      orElse: () => RecordingModeOption.clipsOnly,
     );
 
-    final recFormatStr = prefs.getString(_kRecordingFormat) ?? 'wav';
+    final recFormatStr = prefs.getString(_kRecordingFormat) ?? 'flac';
     final recordingFormat = RecordingFormatOption.values.firstWhere(
       (f) => f.name == recFormatStr,
-      orElse: () => RecordingFormatOption.wav,
+      orElse: () => RecordingFormatOption.flac,
     );
 
     final delPolicyStr = prefs.getString(_kDeletionPolicy) ?? 'keepAll';
@@ -166,10 +166,10 @@ class SettingsStorage {
         1.0,
         6.0,
       ),
-      confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.30,
+      confidenceThreshold: prefs.getDouble(_kConfidence) ?? 0.50,
       sensitivity: (prefs.getDouble(_kSensitivityBias) ?? 0.0).clamp(-2.0, 2.0),
-      inferenceRateHz: (prefs.getDouble(_kInferenceRate) ?? 0.5).clamp(
-        0.5,
+      inferenceRateHz: (prefs.getDouble(_kInferenceRate) ?? 0.33).clamp(
+        0.33,
         4.0,
       ),
       locationFilterMode: locationFilterMode,
@@ -197,7 +197,7 @@ class SettingsStorage {
       weekOverride: prefs.getInt(_kWeekOverride),
       weatherEnabled: prefs.getBool(_kWeatherEnabled) ?? true,
       useMetricUnits: prefs.getBool(_kUseMetric) ?? true,
-      retentionDays: prefs.getInt(_kRetentionDays) ?? 90,
+      retentionDays: prefs.getInt(_kRetentionDays) ?? 30,
       deletionPolicy: deletionPolicy,
       notifyNewSpecies: prefs.getBool(_kNotifySpecies) ?? false,
       notifyMonitoringFailure: prefs.getBool(_kNotifyMonitorFail) ?? true,
@@ -416,7 +416,7 @@ class SettingsStorage {
           prefs.getString(_kDavFolder) ?? WebDavConfig.defaultRemoteFolder,
       username: prefs.getString(_kDavUser) ?? '',
       password: password,
-      wifiOnly: prefs.getBool(_kDavWifiOnly) ?? false,
+      wifiOnly: prefs.getBool(_kDavWifiOnly) ?? true,
       uploadAudio: prefs.getBool(_kDavUploadAudio) ?? true,
       uploadJson:
           prefs.getBool(_kDavUploadJson) ??
@@ -428,7 +428,7 @@ class SettingsStorage {
           true,
       packageAsChehakZip: prefs.getBool(_kDavZipBundle) ?? true,
       maxRetries: prefs.getInt(_kDavMaxRetries) ?? 3,
-      retryDelaySeconds: prefs.getInt(_kDavRetryDelay) ?? 10,
+      retryDelaySeconds: prefs.getInt(_kDavRetryDelay) ?? 30,
       lastSuccessAt: lastOkMs == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(lastOkMs),

@@ -991,10 +991,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 'Confidence Threshold: ${(settings.confidenceThreshold * 100).round()}%',
                             tooltip: 'Detections below this score are hidden. Lower values surface more uncertain detections; higher values reduce false positives but may miss faint or distant calls.',
                             isDefault:
-                                (settings.confidenceThreshold - 0.30).abs() <
+                                (settings.confidenceThreshold - 0.50).abs() <
                                 0.001,
                             onReset: () => notifier.updateSettings(
-                              (s) => s.copyWith(confidenceThreshold: 0.30),
+                              (s) => s.copyWith(confidenceThreshold: 0.50),
                             ),
                           ),
                           Slider(
@@ -1041,24 +1041,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           const SizedBox(height: 10),
                           _SettingTooltipHeader(
                             label:
-                                'Inference Rate: ${settings.inferenceRateHz.toStringAsFixed(1)}/s',
+                                'Inference Rate: ${settings.inferenceRateHz < 0.5 ? settings.inferenceRateHz.toStringAsFixed(2) : settings.inferenceRateHz.toStringAsFixed(1)}/s',
                             tooltip: 'How often BirdNET runs inference per second. Higher rates catch brief calls but use more battery and CPU. Lower rates are gentler on device but may miss short vocalizations.',
-                            isDefault: settings.inferenceRateHz == 0.5,
+                            isDefault:
+                                (settings.inferenceRateHz - 0.33).abs() < 0.01,
                             onReset: () => notifier.updateSettings(
-                              (s) => s.copyWith(inferenceRateHz: 0.5),
+                              (s) => s.copyWith(inferenceRateHz: 0.33),
                             ),
                           ),
                           Slider(
-                            min: 0.5,
+                            min: 0.33,
                             max: 4.0,
-                            divisions: 7,
-                            value: settings.inferenceRateHz.clamp(0.5, 4.0),
+                            divisions: 11,
+                            value: settings.inferenceRateHz.clamp(0.33, 4.0),
                             onChanged: (v) => notifier.updateSettings(
                               (s) => s.copyWith(inferenceRateHz: v),
                             ),
                           ),
                           _SliderScaleRow(
-                            leftLabel: '0.5/s (Battery)',
+                            leftLabel: '0.33/s (No overlap)',
                             rightLabel: '4.0/s (Fast)',
                             tokens: tokens,
                           ),
