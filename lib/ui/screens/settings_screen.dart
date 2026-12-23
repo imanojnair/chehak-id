@@ -668,8 +668,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   static String _audioSourceLabel(AudioSourceOption source) {
     return switch (source) {
-      AudioSourceOption.unprocessed =>
-        'Unprocessed (Recommended for Bioacoustics)',
+      AudioSourceOption.unprocessed => 'Unprocessed (Recommended)',
       AudioSourceOption.mic => 'Standard Mic',
       AudioSourceOption.camcorder => 'Camcorder Mic',
       AudioSourceOption.voiceRecognition => 'Voice Recognition',
@@ -1147,8 +1146,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _GlassSelectField<AudioSourceOption>(
-                            label: 'Android Microphone Source',
-                            dialogTitle: 'Android Microphone Source',
+                            label: 'Microphone Source',
+                            dialogTitle: 'Microphone Source',
                             value: settings.audioSource,
                             valueLabel: _audioSourceLabel(settings.audioSource),
                             tokens: tokens,

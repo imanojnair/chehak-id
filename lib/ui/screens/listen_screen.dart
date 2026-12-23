@@ -392,7 +392,7 @@ class _IdleStatusHub extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Start listening now or arm an unattended schedule.',
+                  'Start Live ID or Schedule an ID session',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13.5, color: tokens.muted),
                 ),
