@@ -137,27 +137,17 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     final isInterrupted = c.status == CycleStatus.interrupted;
     final isFailed = c.status == CycleStatus.failed;
 
-    final String syncLabel;
-    final Color syncColor;
+    final SessionUploadStatus cycleSyncStatus;
     if (_session.webdavUploadStatus == SessionUploadStatus.notUploaded &&
         c.uploadStatus == CycleUploadStatus.pending) {
-      syncLabel = 'Local';
-      syncColor = tokens.mutedSoft;
+      cycleSyncStatus = SessionUploadStatus.notUploaded;
     } else {
-      switch (c.uploadStatus) {
-        case CycleUploadStatus.uploaded:
-          syncLabel = 'Synced';
-          syncColor = tokens.accentText;
-        case CycleUploadStatus.uploading:
-          syncLabel = 'Uploading';
-          syncColor = tokens.infoFg;
-        case CycleUploadStatus.failed:
-          syncLabel = 'Failed';
-          syncColor = tokens.dangerFg;
-        case CycleUploadStatus.pending:
-          syncLabel = 'Queued';
-          syncColor = tokens.infoFg;
-      }
+      cycleSyncStatus = switch (c.uploadStatus) {
+        CycleUploadStatus.uploaded => SessionUploadStatus.uploaded,
+        CycleUploadStatus.uploading => SessionUploadStatus.uploading,
+        CycleUploadStatus.failed => SessionUploadStatus.failed,
+        CycleUploadStatus.pending => SessionUploadStatus.pending,
+      };
     }
 
     return Card(
@@ -187,62 +177,44 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                '$startLabel – $endLabel',
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.text,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (isInterrupted || isFailed) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: isInterrupted
-                                      ? tokens.warningBg
-                                      : tokens.dangerBg,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  isInterrupted ? 'Interrupted' : 'Failed',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: isInterrupted
-                                        ? tokens.warningFg
-                                        : tokens.dangerFg,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Text(
-                        syncLabel,
+                        '$startLabel – $endLabel',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 14.5,
                           fontWeight: FontWeight.w600,
-                          color: syncColor,
+                          color: tokens.text,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
+                      if (isInterrupted || isFailed)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isInterrupted
+                                ? tokens.warningBg
+                                : tokens.dangerBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            isInterrupted ? 'Interrupted' : 'Failed',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: isInterrupted
+                                  ? tokens.warningFg
+                                  : tokens.dangerFg,
+                            ),
+                          ),
+                        ),
+                      SessionSyncStatusBadge(status: cycleSyncStatus),
                     ],
                   ),
                   const SizedBox(height: 4),

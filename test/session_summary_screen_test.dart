@@ -8,6 +8,7 @@ import 'package:chehak_app/core/theme/app_theme.dart';
 import 'package:chehak_app/state/app_providers.dart';
 import 'package:chehak_app/ui/screens/session_summary_screen.dart';
 import 'package:chehak_app/ui/widgets/mini_bird_icon.dart';
+import 'package:chehak_app/ui/widgets/session_sync_status_badge.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -656,6 +657,98 @@ void main() {
     expect(find.text('1 species'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'cycle Local pill matches summary badge style and sits beside Interrupted',
+    (tester) async {
+      tester.view.physicalSize = const Size(430, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final startedAt = DateTime(2026, 12, 18, 20, 41, 12);
+      await _pumpSummary(
+        tester,
+        _session(mode: SessionMode.scheduled),
+        cycles: [
+          RecordingCycle(
+            id: 'c1',
+            sessionId: 's1',
+            cycleNumber: 1,
+            startedAt: startedAt,
+            endedAt: startedAt.add(const Duration(seconds: 5)),
+            status: CycleStatus.interrupted,
+            detectionCount: 1,
+            uniqueSpeciesCount: 1,
+            uploadStatus: CycleUploadStatus.pending,
+          ),
+        ],
+      );
+
+      final tokens = AppTheme.light().extension<ChehakTokens>()!;
+      final cycleCard = find.ancestor(
+        of: find.text('Interrupted'),
+        matching: find.byType(Card),
+      );
+      final cycleBadge = find.descendant(
+        of: cycleCard,
+        matching: find.byType(SessionSyncStatusBadge),
+      );
+      expect(cycleBadge, findsOneWidget);
+      expect(
+        tester.widget<SessionSyncStatusBadge>(cycleBadge).status,
+        SessionUploadStatus.notUploaded,
+      );
+      expect(
+        find.descendant(of: cycleBadge, matching: find.text('Local')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: cycleBadge,
+          matching: find.byIcon(Icons.cloud_off_outlined),
+        ),
+        findsOneWidget,
+      );
+
+      final cycleBadgeContainer = tester.widget<Container>(
+        find.descendant(
+          of: cycleBadge,
+          matching: find.byType(Container),
+        ),
+      );
+      final cycleBadgeColor =
+          (cycleBadgeContainer.decoration as BoxDecoration).color;
+      expect(cycleBadgeColor, tokens.warningBg);
+
+      final detailBadge = tester.widget<Container>(
+        find.byKey(const ValueKey('sync-status-pill')),
+      );
+      final detailBadgeColor =
+          (detailBadge.decoration as BoxDecoration).color;
+      expect(cycleBadgeColor, detailBadgeColor);
+
+      final cycleLocalText = tester.widget<Text>(
+        find.descendant(of: cycleBadge, matching: find.text('Local')),
+      );
+      expect(cycleLocalText.style?.color, tokens.warningFg);
+
+      final interruptedRect = tester.getRect(
+        find.ancestor(
+          of: find.text('Interrupted'),
+          matching: find.byType(Container),
+        ).first,
+      );
+      final localRect = tester.getRect(
+        find.descendant(
+          of: cycleBadge,
+          matching: find.byType(Container),
+        ),
+      );
+      expect(localRect.left, greaterThan(interruptedRect.right));
+      expect(localRect.left - interruptedRect.right, closeTo(8, 1));
+    },
+  );
 }
 
 Future<void> _pumpSummary(
