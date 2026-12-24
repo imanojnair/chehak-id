@@ -153,9 +153,9 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
   ) {
     if (cfg.scheduleType == ScheduleType.untilStopped) {
       return (
-        'CONTINUOUS',
-        'Until stopped',
-        'Runs continuously until you stop it',
+        null,
+        'Continuous',
+        'Starts immediately • Runs until stopped',
       );
     }
     if (cfg.scheduleType == ScheduleType.sunriseSunset) {
@@ -416,7 +416,7 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
     final total = _cfg.cycleDurationSeconds + _cfg.restDurationSeconds;
     final duty = total <= 0 ? 100 : ((_cfg.cycleDurationSeconds / total) * 100).round();
     final rhythmSub = (windowDuration == null || windowDuration <= Duration.zero)
-        ? '${total <= 0 ? 0 : (3600 / total).round()} cycles/hr'
+        ? '${total <= 0 ? 0 : ((_cfg.cycleDurationSeconds / total) * 60).round()} min listening/hr'
         : '~${_formatWindowShort(Duration(seconds: (windowDuration.inSeconds * (duty / 100)).round())).toLowerCase()} active listening';
     final startsNow = _startsImmediately(_cfg);
 

@@ -43,6 +43,18 @@ class WebDavSyncSummary {
   });
 }
 
+class WebDavAudioAsset {
+  final File file;
+  final String name;
+  final String mimeType;
+
+  const WebDavAudioAsset({
+    required this.file,
+    required this.name,
+    required this.mimeType,
+  });
+}
+
 class WebDavService {
   static const _uuid = Uuid();
   final http.Client _client;
@@ -162,6 +174,111 @@ class WebDavService {
     _ensuredDirectories.add(cacheKey);
   }
 
+  static String _audioMimeType(String path) {
+    switch (p.extension(path).toLowerCase()) {
+      case '.wav':
+        return 'audio/wav';
+      case '.flac':
+        return 'audio/flac';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
+  static String _audioExtension(String path) {
+    final ext = p.extension(path);
+    return ext.isEmpty ? '.wav' : ext;
+  }
+
+  Future<WebDavAudioAsset?> _primaryAudioAsset(
+    String? path,
+    String prefix,
+  ) async {
+    if (path == null || path.isEmpty) return null;
+    final file = File(path);
+    if (!await file.exists()) return null;
+    return WebDavAudioAsset(
+      file: file,
+      name: '$prefix${_audioExtension(path)}',
+      mimeType: _audioMimeType(path),
+    );
+  }
+
+  Future<List<WebDavAudioAsset>> _clipAudioAssets(
+    Iterable<BirdDetection> detections,
+    Set<String> seenPaths,
+  ) async {
+    final assets = <WebDavAudioAsset>[];
+    for (final detection in detections) {
+      final clipPath = detection.clipPath;
+      if (clipPath == null || clipPath.isEmpty) continue;
+      if (!seenPaths.add(clipPath)) continue;
+      final file = File(clipPath);
+      if (!await file.exists()) continue;
+      assets.add(
+        WebDavAudioAsset(
+          file: file,
+          name: p.basename(clipPath),
+          mimeType: _audioMimeType(clipPath),
+        ),
+      );
+    }
+    return assets;
+  }
+
+  /// Collects local audio for a scheduled cycle package. Uses the cycle's full
+  /// recording when present, otherwise falls back to detection clips.
+  Future<List<WebDavAudioAsset>> collectCycleAudioAssets({
+    required RecordingCycle cycle,
+    required List<BirdDetection> detections,
+    required String prefix,
+  }) async {
+    final primary = await _primaryAudioAsset(cycle.audioPath, prefix);
+    if (primary != null) return [primary];
+    return _clipAudioAssets(detections, <String>{});
+  }
+
+  /// Collects local audio for a session package. Uses the full session
+  /// recording when present, otherwise falls back to per-cycle recordings and
+  /// detection clips.
+  Future<List<WebDavAudioAsset>> collectSessionAudioAssets({
+    required RecordingSession session,
+    required List<BirdDetection> detections,
+    List<RecordingCycle>? cycles,
+    required String prefix,
+  }) async {
+    final primary = await _primaryAudioAsset(session.audioPath, prefix);
+    if (primary != null) return [primary];
+
+    final assets = <WebDavAudioAsset>[];
+    final seenPaths = <String>{};
+    final handledCycleIds = <String>{};
+
+    if (cycles != null && cycles.isNotEmpty) {
+      for (final cycle in cycles) {
+        handledCycleIds.add(cycle.id);
+        final cyclePrimary = await _primaryAudioAsset(
+          cycle.audioPath,
+          '${prefix}_cycle${cycle.cycleNumber}',
+        );
+        if (cyclePrimary != null) {
+          if (seenPaths.add(cyclePrimary.file.path)) {
+            assets.add(cyclePrimary);
+          }
+          continue;
+        }
+        final cycleDetections = detections.where((d) => d.cycleId == cycle.id);
+        assets.addAll(await _clipAudioAssets(cycleDetections, seenPaths));
+      }
+    }
+
+    final remainingDetections = detections.where(
+      (d) => d.cycleId == null || !handledCycleIds.contains(d.cycleId),
+    );
+    assets.addAll(await _clipAudioAssets(remainingDetections, seenPaths));
+    return assets;
+  }
+
   Future<void> uploadFile(
     WebDavConfig config,
     File localFile,
@@ -214,6 +331,13 @@ class WebDavService {
 
     final jsonText = db.buildJsonExport(session, cycleDetections, cycle: cycle);
     final tsvText = db.buildSelectionsTsv(session, cycleDetections);
+    final audioAssets = config.uploadAudio
+        ? await collectCycleAudioAssets(
+            cycle: cycle,
+            detections: cycleDetections,
+            prefix: baseName,
+          )
+        : const <WebDavAudioAsset>[];
 
     if (config.packageAsChehakZip) {
       final zipPath = p.join(exportDir.path, '$baseName.zip');
@@ -233,23 +357,8 @@ class WebDavService {
         );
       }
 
-      if (config.uploadAudio) {
-        if (cycle.audioPath != null && await File(cycle.audioPath!).exists()) {
-          final audioExt = p.extension(cycle.audioPath!);
-          final archiveExt = audioExt.isNotEmpty ? audioExt : '.wav';
-          await encoder.addFile(File(cycle.audioPath!), '$baseName$archiveExt');
-        } else {
-          final clipPaths = cycleDetections
-              .map((d) => d.clipPath)
-              .whereType<String>()
-              .toSet();
-          for (final cp in clipPaths) {
-            final f = File(cp);
-            if (await f.exists()) {
-              await encoder.addFile(f, p.basename(cp));
-            }
-          }
-        }
+      for (final asset in audioAssets) {
+        await encoder.addFile(asset.file, asset.name);
       }
       encoder.close();
 
@@ -269,7 +378,7 @@ class WebDavService {
         detections: cycleDetections,
         jsonText: jsonText,
         tsvText: tsvText,
-        audioPath: config.uploadAudio ? cycle.audioPath : null,
+        audioAssets: audioAssets,
         prefix: baseName,
         dateFolder: dateFolder,
         config: config,
@@ -345,11 +454,16 @@ class WebDavService {
         );
       }
 
-      if (config.uploadAudio &&
-          session.audioPath != null &&
-          await File(session.audioPath!).exists()) {
-        final ext = p.extension(session.audioPath!);
-        await encoder.addFile(File(session.audioPath!), '$prefix$ext');
+      if (config.uploadAudio) {
+        final audioAssets = await collectSessionAudioAssets(
+          session: session,
+          detections: detections,
+          cycles: cycles,
+          prefix: prefix,
+        );
+        for (final asset in audioAssets) {
+          await encoder.addFile(asset.file, asset.name);
+        }
       }
       encoder.close();
 
@@ -364,12 +478,20 @@ class WebDavService {
         ),
       );
     } else {
+      final audioAssets = config.uploadAudio
+          ? await collectSessionAudioAssets(
+              session: session,
+              detections: detections,
+              cycles: cycles,
+              prefix: prefix,
+            )
+          : const <WebDavAudioAsset>[];
       await _enqueueLooseFiles(
         session: session,
         detections: detections,
         jsonText: jsonText,
         tsvText: tsvText,
-        audioPath: config.uploadAudio ? session.audioPath : null,
+        audioAssets: audioAssets,
         prefix: prefix,
         dateFolder: dateFolder,
         config: config,
@@ -384,7 +506,7 @@ class WebDavService {
     required List<BirdDetection> detections,
     required String jsonText,
     required String tsvText,
-    required String? audioPath,
+    required List<WebDavAudioAsset> audioAssets,
     required String prefix,
     required String dateFolder,
     required WebDavConfig config,
@@ -437,21 +559,14 @@ class WebDavService {
       );
     }
 
-    if (config.uploadAudio &&
-        audioPath != null &&
-        await File(audioPath).exists()) {
-      final ext = p.extension(audioPath);
+    for (final asset in audioAssets) {
       await db.enqueueUpload(
         UploadQueueItem(
           id: _uuid.v4(),
           sessionId: session.id,
-          localPath: audioPath,
-          remotePath: '$dateFolder/$prefix$ext',
-          mimeType: switch (ext.toLowerCase()) {
-            '.wav' => 'audio/wav',
-            '.flac' => 'audio/flac',
-            _ => 'application/octet-stream',
-          },
+          localPath: asset.file.path,
+          remotePath: '$dateFolder/${asset.name}',
+          mimeType: asset.mimeType,
           createdAt: DateTime.now(),
         ),
       );

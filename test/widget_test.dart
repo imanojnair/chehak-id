@@ -20,7 +20,7 @@ import 'package:http/testing.dart';
 
 void main() {
   group('WavUtils', () {
-    test('round-trips PCM16 WAV and resamples 16kHz stereo to 48kHz mono', () {
+    test('streaming WAV primitives mix 16kHz stereo down and resample to 32kHz', () {
       const srcRate = 16000;
       const frames = 1600;
       final pcm = Uint8List(frames * 4);
@@ -38,10 +38,32 @@ void main() {
       );
       final wavBytes = Uint8List.fromList([...header, ...pcm]);
 
-      final decoded = WavUtils.decodeWavBytes(wavBytes);
-      expect(decoded.sampleRate, 32000);
-      expect(decoded.samples.length, 3200);
-      expect(decoded.durationSeconds, closeTo(0.1, 0.001));
+      final info = WavUtils.tryParseWavHeader(
+        wavBytes,
+        fileSize: wavBytes.length,
+      )!;
+      expect(info.sampleRate, srcRate);
+      expect(info.numChannels, 2);
+      expect(info.dataOffset, 44);
+      expect(info.totalFrames, frames);
+
+      final mono = WavUtils.decodeFramesToMono(
+        Uint8List.sublistView(wavBytes, info.dataOffset),
+        frames,
+        info,
+      );
+      expect(mono.length, frames);
+
+      final resampled = WavUtils.resampleLinear(
+        mono,
+        srcRate,
+        WavUtils.targetSampleRate,
+      );
+      expect(resampled.length, 3200);
+      expect(
+        resampled.length / WavUtils.targetSampleRate,
+        closeTo(0.1, 0.001),
+      );
     });
 
     test('encodes mono 16-bit PCM into valid RFC 9639 FLAC stream', () {

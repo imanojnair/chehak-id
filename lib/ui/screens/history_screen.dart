@@ -204,6 +204,8 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final selectedCount = selectedSessions.length;
     final allVisibleSelected =
         visibleSessions.isNotEmpty && selectedCount == visibleSessions.length;
+    final hasActiveFilters =
+        _typeFilter != _HistoryTypeFilter.all || _dateFilter.isActive;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -446,7 +448,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   final filtered = visibleSessions;
                   if (filtered.isEmpty) {
                     final isTrueEmpty = sessions.isEmpty;
-                    final emptyMessage = isTrueEmpty
+                    final showClearFilter = !isTrueEmpty && hasActiveFilters;
+                    final emptyMessage =
+                        isTrueEmpty || !hasActiveFilters
                         ? 'No sessions recorded yet.\nStart Live ID or Auto ID to build your field log.'
                         : (_dateFilter.isActive
                               ? 'No sessions found for ${_dateFilter.chipLabel}'
@@ -462,7 +466,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                               textAlign: TextAlign.center,
                               style: TextStyle(color: tokens.mutedSoft),
                             ),
-                            if (!isTrueEmpty) ...[
+                            if (showClearFilter) ...[
                               const SizedBox(height: 12),
                               OutlinedButton.icon(
                                 key: const ValueKey('empty-clear-filter-pill'),

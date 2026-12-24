@@ -360,7 +360,7 @@ class _IdleStatusHub extends StatelessWidget {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 12),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -394,7 +394,7 @@ class _IdleStatusHub extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Start Live ID or Schedule an ID session',
+                  'Start Live ID or schedule an Auto ID session',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13.5, color: tokens.muted),
                 ),

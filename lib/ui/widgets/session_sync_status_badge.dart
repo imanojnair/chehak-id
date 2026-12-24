@@ -16,12 +16,22 @@ class SessionSyncStatusBadge extends StatelessWidget {
   final SessionUploadStatus status;
   final bool isUploading;
   final bool compact;
+  final Key? containerKey;
+  final String? labelOverride;
+  final IconData? iconOverride;
+  final Color? backgroundColorOverride;
+  final Color? foregroundColorOverride;
 
   const SessionSyncStatusBadge({
     super.key,
     required this.status,
     this.isUploading = false,
     this.compact = false,
+    this.containerKey,
+    this.labelOverride,
+    this.iconOverride,
+    this.backgroundColorOverride,
+    this.foregroundColorOverride,
   });
 
   static String tooltipFor(
@@ -55,10 +65,10 @@ class SessionSyncStatusBadge extends StatelessWidget {
         isUploading ? SessionUploadStatus.uploading : status;
 
     final (
-      String label,
-      IconData icon,
-      Color bg,
-      Color fg,
+      String statusLabel,
+      IconData statusIcon,
+      Color statusBg,
+      Color statusFg,
     ) = switch (effectiveStatus) {
       SessionUploadStatus.uploaded => (
         'Synced',
@@ -98,8 +108,13 @@ class SessionSyncStatusBadge extends StatelessWidget {
       ),
     };
 
+    final label = labelOverride ?? statusLabel;
+    final icon = iconOverride ?? statusIcon;
+    final bg = backgroundColorOverride ?? statusBg;
+    final fg = foregroundColorOverride ?? statusFg;
     final showSpinner = effectiveStatus == SessionUploadStatus.uploading;
     return Container(
+      key: containerKey,
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 8 : 10,
         vertical: compact ? 3 : 4,

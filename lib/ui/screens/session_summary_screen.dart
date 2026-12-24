@@ -57,6 +57,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   bool _showAllCycles = false;
   bool _editingTitle = false;
   String? _playingId;
+  int _playbackRequest = 0;
   StreamSubscription<PlayerState>? _playerStateSub;
   TextEditingController? _titleController;
   FocusNode? _titleFocusNode;
@@ -94,7 +95,9 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
       final interrupted = _cycles
           .where((c) => c.status == CycleStatus.interrupted)
           .length;
-      final failed = _cycles.where((c) => c.status == CycleStatus.failed).length;
+      final failed = _cycles
+          .where((c) => c.status == CycleStatus.failed)
+          .length;
       final parts = <String>['$completed completed'];
       if (interrupted > 0) parts.add('$interrupted interrupted');
       if (failed > 0) parts.add('$failed failed');
@@ -124,8 +127,9 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     ChehakTokens tokens,
   ) {
     final startLabel = formatSessionTime(context, c.startedAt);
-    final endLabel =
-        c.endedAt != null ? formatSessionTime(context, c.endedAt!) : '—';
+    final endLabel = c.endedAt != null
+        ? formatSessionTime(context, c.endedAt!)
+        : '—';
     final durationLabel = c.endedAt != null
         ? _formatDuration(c.endedAt!.difference(c.startedAt))
         : '—';
@@ -185,57 +189,49 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                 children: [
                   Row(
                     children: [
-                      Flexible(
-                        child: Text(
-                          '$startLabel – $endLabel',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.text,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (isInterrupted || isFailed) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isInterrupted
-                                ? tokens.warningBg
-                                : tokens.dangerBg,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            isInterrupted ? 'Interrupted' : 'Failed',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: isInterrupted
-                                  ? tokens.warningFg
-                                  : tokens.dangerFg,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
                       Expanded(
-                        child: Text(
-                          '$durationLabel • ${c.detectionCount} detections • ${c.uniqueSpeciesCount} species',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: tokens.muted,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                          overflow: TextOverflow.ellipsis,
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '$startLabel – $endLabel',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.text,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (isInterrupted || isFailed) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isInterrupted
+                                      ? tokens.warningBg
+                                      : tokens.dangerBg,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  isInterrupted ? 'Interrupted' : 'Failed',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isInterrupted
+                                        ? tokens.warningFg
+                                        : tokens.dangerFg,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -248,6 +244,13 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 4),
+                  _SessionStatsLine(
+                    tokens: tokens,
+                    detections: c.detectionCount,
+                    species: c.uniqueSpeciesCount,
+                    duration: durationLabel,
                   ),
                 ],
               ),
@@ -282,31 +285,70 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   }
 
   Future<void> _playDetection(BirdDetection d) async {
+    final requestId = ++_playbackRequest;
     if (_playingId == d.id) {
-      await _player.stop();
+      try {
+        await _player.stop();
+      } catch (_) {}
+      if (!mounted || requestId != _playbackRequest) return;
       setState(() => _playingId = null);
       return;
     }
     final path = d.clipPath ?? _session.audioPath;
-    if (path == null || !await File(path).exists()) {
-      if (!mounted) return;
+    var fileExists = false;
+    if (path != null) {
+      try {
+        fileExists = await File(path).exists();
+      } catch (_) {
+        fileExists = false;
+      }
+    }
+    if (!mounted || requestId != _playbackRequest) return;
+    if (path == null || !fileExists) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Audio recording not available locally.')),
       );
       return;
     }
     setState(() => _playingId = d.id);
-    await _player.setVolume(1.0);
-    final playPath = d.clipPath != null
-        ? await WavUtils.prepareLoudPlaybackPath(path)
-        : path;
-    await _player.setFilePath(playPath);
-    if (d.clipPath == null) {
-      await _player.seek(
-        Duration(milliseconds: (d.offsetSeconds * 1000).round()),
+    try {
+      await _player.setVolume(1.0);
+      var playPath = path;
+      if (d.clipPath != null) {
+        String? tempDirPath;
+        if (path.toLowerCase().endsWith('.wav')) {
+          try {
+            tempDirPath = (await getTemporaryDirectory()).path;
+          } catch (_) {}
+        }
+        playPath = await WavUtils.prepareLoudPlaybackPath(
+          path,
+          tempDirectoryPath: tempDirPath,
+        );
+      }
+      if (!mounted || requestId != _playbackRequest) return;
+      await _player.setFilePath(playPath);
+      if (!mounted || requestId != _playbackRequest) return;
+      if (d.clipPath == null) {
+        await _player.seek(
+          Duration(milliseconds: (d.offsetSeconds * 1000).round()),
+        );
+        if (!mounted || requestId != _playbackRequest) return;
+      }
+      await _player.play();
+      if (mounted && requestId == _playbackRequest && _playingId == d.id) {
+        setState(() => _playingId = null);
+      }
+    } catch (_) {
+      try {
+        await _player.stop();
+      } catch (_) {}
+      if (!mounted || requestId != _playbackRequest) return;
+      setState(() => _playingId = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to play audio clip.')),
       );
     }
-    await _player.play();
   }
 
   Future<void> _uploadToWebDav() async {
@@ -566,7 +608,6 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     return '$date • $startTime–$endTime';
   }
 
-
   String _gpsDisplayValue() {
     if (_session.latitude == null || _session.longitude == null) {
       return 'GPS unavailable';
@@ -610,11 +651,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
               children: [
-                Icon(
-                  Icons.location_on_outlined,
-                  size: 15,
-                  color: tokens.muted,
-                ),
+                Icon(Icons.location_on_outlined, size: 15, color: tokens.muted),
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
@@ -857,7 +894,8 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                 button: true,
                                 expanded: _metadataExpanded,
                                 label: 'Session title ${_session.title}',
-                                hint: 'Tap to expand or collapse session details',
+                                hint:
+                                    'Tap to expand or collapse session details',
                                 child: InkWell(
                                   key: const ValueKey(
                                     'session-summary-title-toggle',
@@ -905,7 +943,8 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                       : ListView(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
                           children: [
-                            if (_session.status == SessionStatus.interrupted) ...[
+                            if (_session.status ==
+                                SessionStatus.interrupted) ...[
                               Container(
                                 padding: const EdgeInsets.all(14),
                                 margin: const EdgeInsets.only(bottom: 14),
@@ -913,7 +952,9 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                   color: tokens.warningBg,
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
-                                    color: tokens.warningIcon.withValues(alpha: 0.45),
+                                    color: tokens.warningIcon.withValues(
+                                      alpha: 0.45,
+                                    ),
                                   ),
                                 ),
                                 child: Row(
@@ -971,6 +1012,10 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                                   _SessionSyncStatePill(
                                                     status: _session
                                                         .webdavUploadStatus,
+                                                    uploading: _uploading,
+                                                    onPressed: _uploading
+                                                        ? null
+                                                        : _uploadToWebDav,
                                                   ),
                                                 ],
                                               ),
@@ -1029,325 +1074,162 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                       ],
                                     ),
                                   ),
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 180),
-                          alignment: Alignment.topCenter,
-                          curve: Curves.easeInOut,
-                          child: _metadataExpanded
-                              ? Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    14,
-                                    0,
-                                    14,
-                                    12,
+                                  AnimatedSize(
+                                    duration: const Duration(milliseconds: 180),
+                                    alignment: Alignment.topCenter,
+                                    curve: Curves.easeInOut,
+                                    child: _metadataExpanded
+                                        ? Padding(
+                                            padding: const EdgeInsets.fromLTRB(
+                                              14,
+                                              0,
+                                              14,
+                                              12,
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                _CompactMetadataLine(
+                                                  key: const ValueKey(
+                                                    'session-summary-observer',
+                                                  ),
+                                                  icon: Icons
+                                                      .person_outline_rounded,
+                                                  text:
+                                                      'Observer: ${_session.observerName.trim().isEmpty ? 'Not recorded' : _session.observerName}',
+                                                  tokens: tokens,
+                                                ),
+                                                const SizedBox(height: 6),
+                                                _CompactMetadataLine(
+                                                  key: const ValueKey(
+                                                    'session-summary-date-time-line',
+                                                  ),
+                                                  text: _metadataDateTime(),
+                                                  tokens: tokens,
+                                                  icon: Icons
+                                                      .calendar_month_rounded,
+                                                ),
+                                                const SizedBox(height: 6),
+                                                _gpsMetadata(tokens),
+                                                const SizedBox(height: 6),
+                                                WeatherSummaryLine(
+                                                  semanticsKey: const ValueKey(
+                                                    'session-weather-inline',
+                                                  ),
+                                                  contentKey: const ValueKey(
+                                                    'session-weather-content',
+                                                  ),
+                                                  condition: weatherCondition,
+                                                  temperature: temperature,
+                                                  wind: wind,
+                                                  rain: rain,
+                                                  clouds: clouds,
+                                                  tokens: tokens,
+                                                ),
+                                                if (_session.mode ==
+                                                    SessionMode.scheduled) ...[
+                                                  const SizedBox(height: 6),
+                                                  _CompactMetadataLine(
+                                                    icon: Icons.loop_rounded,
+                                                    text: _cyclesSummaryLine(),
+                                                    tokens: tokens,
+                                                  ),
+                                                ],
+                                                if (_session.scheduleSummary !=
+                                                    null) ...[
+                                                  const SizedBox(height: 6),
+                                                  _CompactMetadataLine(
+                                                    icon: Icons
+                                                        .event_repeat_rounded,
+                                                    text:
+                                                        _normalizeScheduleSummary(
+                                                          _session
+                                                              .scheduleSummary!,
+                                                        ),
+                                                    tokens: tokens,
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          )
+                                        : const SizedBox.shrink(),
                                   ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      _CompactMetadataLine(
-                                        key: const ValueKey(
-                                          'session-summary-observer',
-                                        ),
-                                        icon: Icons.person_outline_rounded,
-                                        text:
-                                            'Observer: ${_session.observerName.trim().isEmpty ? 'Not recorded' : _session.observerName}',
-                                        tokens: tokens,
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      8,
+                                      14,
+                                      14,
+                                    ),
+                                    child: Align(
+                                      key: const ValueKey(
+                                        'session-summary-bottom-row',
                                       ),
-                                      const SizedBox(height: 6),
-                                      _CompactMetadataLine(
-                                        key: const ValueKey(
-                                          'session-summary-date-time-line',
+                                      alignment: Alignment.centerLeft,
+                                      child: _SessionStatsLine(
+                                        wrapKey: const ValueKey(
+                                          'session-summary-counts',
                                         ),
-                                        text: _metadataDateTime(),
                                         tokens: tokens,
-                                        icon: Icons.calendar_month_rounded,
+                                        detections: totalDetections,
+                                        species: speciesNames.length,
+                                        duration: _formatDuration(
+                                          _session.duration,
+                                        ),
+                                        speciesIconKey: const ValueKey(
+                                          'session-summary-species-icon',
+                                        ),
+                                        durationKey: const ValueKey(
+                                          'session-summary-duration',
+                                        ),
                                       ),
-                                      const SizedBox(height: 6),
-                                      _gpsMetadata(tokens),
-                                      const SizedBox(height: 6),
-                                      WeatherSummaryLine(
-                                        semanticsKey: const ValueKey(
-                                          'session-weather-inline',
-                                        ),
-                                        contentKey: const ValueKey(
-                                          'session-weather-content',
-                                        ),
-                                        condition: weatherCondition,
-                                        temperature: temperature,
-                                        wind: wind,
-                                        rain: rain,
-                                        clouds: clouds,
-                                        tokens: tokens,
-                                      ),
-                                      if (_session.mode ==
-                                          SessionMode.scheduled) ...[
-                                        const SizedBox(height: 6),
-                                        _CompactMetadataLine(
-                                          icon: Icons.loop_rounded,
-                                          text: _cyclesSummaryLine(),
-                                          tokens: tokens,
-                                        ),
-                                      ],
-                                      if (_session.scheduleSummary != null) ...[
-                                        const SizedBox(height: 6),
-                                        _CompactMetadataLine(
-                                          icon: Icons.event_repeat_rounded,
-                                          text: _normalizeScheduleSummary(
-                                            _session.scheduleSummary!,
-                                          ),
-                                          tokens: tokens,
-                                        ),
-                                      ],
-                                    ],
+                                    ),
                                   ),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final counts = Align(
-                                alignment: Alignment.centerLeft,
-                                child: Wrap(
-                                  key: const ValueKey('session-summary-counts'),
-                                  spacing: 12,
-                                  runSpacing: 4,
-                                  children: [
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.graphic_eq_rounded,
-                                          size: 15,
-                                          color: tokens.muted,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          '$totalDetections ${totalDetections == 1 ? 'detection' : 'detections'}',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w400,
-                                            color: tokens.text,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        MiniBirdIcon(
-                                          key: const ValueKey(
-                                            'session-summary-species-icon',
-                                          ),
-                                          color: tokens.muted,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          '${speciesNames.length} species',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w400,
-                                            color: tokens.text,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.schedule_rounded,
-                                          size: 15,
-                                          color: tokens.muted,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          _formatDuration(_session.duration),
-                                          key: const ValueKey(
-                                            'session-summary-duration',
-                                          ),
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w400,
-                                            color: tokens.text,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              );
-                              final uploadStatus = _UploadStatusPill(
-                                status: _session.webdavUploadStatus,
-                                uploading: _uploading,
-                                onPressed: _uploading ? null : _uploadToWebDav,
-                              );
-                              if (constraints.maxWidth < 280) {
-                                return Column(
-                                  key: const ValueKey(
-                                    'session-summary-bottom-row',
-                                  ),
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    counts,
-                                    const SizedBox(height: 8),
-                                    Align(
-                                      alignment: Alignment.centerRight,
-                                      child: uploadStatus,
-                                    ),
-                                  ],
-                                );
-                              }
-                              return Row(
-                                key: const ValueKey(
-                                  'session-summary-bottom-row',
-                                ),
-                                children: [
-                                  Expanded(child: counts),
-                                  const SizedBox(width: 8),
-                                  uploadStatus,
                                 ],
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_session.status == SessionStatus.interrupted) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: tokens.warningBg,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: tokens.warningIcon.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.warning_amber_rounded,
-                            color: tokens.warningIcon,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'This session was interrupted before normal completion.',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: tokens.warningFg,
                               ),
                             ),
-                          ),
-                          TextButton(
-                            onPressed: _recoverSession,
-                            child: const Text('Finalise'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  Text(
-                    'Identifications (${_detections.length})',
-                    style: TextStyle(
-                      fontFamily: AppTheme.serifFont,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.text,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (_detections.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
+                            if (_session.status ==
+                                SessionStatus.interrupted) ...[
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: BoxDecoration(
+                                  color: tokens.warningBg,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: tokens.warningIcon.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.warning_amber_rounded,
+                                      color: tokens.warningIcon,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'This session was interrupted before normal completion.',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: tokens.warningFg,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _recoverSession,
+                                      child: const Text('Finalise'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 16),
                             Text(
-                              'No bird calls met the confidence threshold in this session.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: tokens.mutedSoft),
-                            ),
-                            const SizedBox(height: 12),
-                            OutlinedButton.icon(
-                              key: const ValueKey('delete-empty-session-btn'),
-                              onPressed: _deleteSession,
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                size: 17,
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                              label: Text(
-                                'Delete empty session',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                side: BorderSide(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.error.withValues(alpha: 0.4),
-                                ),
-                                shape: const StadiumBorder(),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 8,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  else
-                    ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _detections.length,
-                      itemBuilder: (context, index) {
-                        final d = _detections[index];
-                        return DetectionCard(
-                          detection: d,
-                          geoFilterEnabled: settings.geoFilterEnabled,
-                          showOffset: true,
-                          isPlaying: _playingId == d.id,
-                          onPlay:
-                              (d.clipPath != null || _session.audioPath != null)
-                              ? () => _playDetection(d)
-                              : null,
-                        );
-                      },
-                    ),
-                  if (_cycles.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () =>
-                          setState(() => _cyclesExpanded = !_cyclesExpanded),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          children: [
-                            Text(
-                              'Recording Cycles (${_cycles.length})',
+                              'Identifications (${_detections.length})',
                               style: TextStyle(
                                 fontFamily: AppTheme.serifFont,
                                 fontSize: 17,
@@ -1355,45 +1237,143 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                 color: tokens.text,
                               ),
                             ),
-                            const Spacer(),
-                            Icon(
-                              _cyclesExpanded
-                                  ? Icons.expand_less_rounded
-                                  : Icons.expand_more_rounded,
-                              size: 20,
-                              color: tokens.muted,
-                            ),
+                            const SizedBox(height: 8),
+                            if (_detections.isEmpty)
+                              Card(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'No bird calls met the confidence threshold in this session.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: tokens.mutedSoft,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'delete-empty-session-btn',
+                                        ),
+                                        onPressed: _deleteSession,
+                                        icon: Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 17,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error,
+                                        ),
+                                        label: Text(
+                                          'Delete empty session',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .error,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          side: BorderSide(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .error
+                                                .withValues(alpha: 0.4),
+                                          ),
+                                          shape: const StadiumBorder(),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 8,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else
+                              ListView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: _detections.length,
+                                itemBuilder: (context, index) {
+                                  final d = _detections[index];
+                                  return DetectionCard(
+                                    detection: d,
+                                    geoFilterEnabled: settings.geoFilterEnabled,
+                                    showOffset: true,
+                                    isPlaying: _playingId == d.id,
+                                    onPlay:
+                                        (d.clipPath != null ||
+                                            _session.audioPath != null)
+                                        ? () => _playDetection(d)
+                                        : null,
+                                  );
+                                },
+                              ),
+                            if (_cycles.isNotEmpty) ...[
+                              const SizedBox(height: 16),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(
+                                  () => _cyclesExpanded = !_cyclesExpanded,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Text(
+                                        'Recording Cycles (${_cycles.length})',
+                                        style: TextStyle(
+                                          fontFamily: AppTheme.serifFont,
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700,
+                                          color: tokens.text,
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      Icon(
+                                        _cyclesExpanded
+                                            ? Icons.expand_less_rounded
+                                            : Icons.expand_more_rounded,
+                                        size: 20,
+                                        color: tokens.muted,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              if (_cyclesExpanded) ...[
+                                const SizedBox(height: 8),
+                                for (final c
+                                    in (_showAllCycles
+                                        ? _cycles
+                                        : _cycles.take(5)))
+                                  _buildCycleCard(context, c, tokens),
+                                if (_cycles.length > 5)
+                                  Center(
+                                    child: TextButton(
+                                      onPressed: () => setState(
+                                        () => _showAllCycles = !_showAllCycles,
+                                      ),
+                                      child: Text(
+                                        _showAllCycles
+                                            ? 'Show fewer cycles'
+                                            : 'Show all ${_cycles.length} cycles',
+                                        style: TextStyle(
+                                          color: tokens.accentText,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ],
                           ],
                         ),
-                      ),
-                    ),
-                    if (_cyclesExpanded) ...[
-                      const SizedBox(height: 8),
-                      for (final c in (_showAllCycles
-                          ? _cycles
-                          : _cycles.take(5)))
-                        _buildCycleCard(context, c, tokens),
-                      if (_cycles.length > 5)
-                        Center(
-                          child: TextButton(
-                            onPressed: () => setState(
-                              () => _showAllCycles = !_showAllCycles,
-                            ),
-                            child: Text(
-                              _showAllCycles
-                                  ? 'Show fewer cycles'
-                                  : 'Show all ${_cycles.length} cycles',
-                              style: TextStyle(
-                                color: tokens.accentText,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ],
-                ],
-              ),
                 ),
               ],
             ),
@@ -1404,6 +1384,70 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   }
 
   static String _formatDuration(Duration d) => formatSessionDuration(d);
+}
+
+class _SessionStatsLine extends StatelessWidget {
+  final ChehakTokens tokens;
+  final int detections;
+  final int species;
+  final String duration;
+  final Key? wrapKey;
+  final Key? speciesIconKey;
+  final Key? durationKey;
+
+  const _SessionStatsLine({
+    required this.tokens,
+    required this.detections,
+    required this.species,
+    required this.duration,
+    this.wrapKey,
+    this.speciesIconKey,
+    this.durationKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final textStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w400,
+      color: tokens.text,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Wrap(
+      key: wrapKey,
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.graphic_eq_rounded, size: 15, color: tokens.muted),
+            const SizedBox(width: 6),
+            Text(
+              '$detections ${detections == 1 ? 'detection' : 'detections'}',
+              style: textStyle,
+            ),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MiniBirdIcon(key: speciesIconKey, color: tokens.muted),
+            const SizedBox(width: 5),
+            Text('$species species', style: textStyle),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.schedule_rounded, size: 15, color: tokens.muted),
+            const SizedBox(width: 6),
+            Text(duration, key: durationKey, style: textStyle),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 class _CompactMetadataLine extends StatelessWidget {
@@ -1445,115 +1489,102 @@ class _CompactMetadataLine extends StatelessWidget {
   }
 }
 
-class _UploadStatusPill extends StatelessWidget {
+class _SessionSyncStatePill extends StatelessWidget {
   final SessionUploadStatus status;
   final bool uploading;
   final VoidCallback? onPressed;
 
-  const _UploadStatusPill({
+  const _SessionSyncStatePill({
     required this.status,
-    required this.uploading,
-    required this.onPressed,
+    this.uploading = false,
+    this.onPressed,
   });
 
   @override
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final isSynced = status == SessionUploadStatus.uploaded;
+    final effectiveStatus = uploading ? SessionUploadStatus.uploading : status;
+    final isLocal = effectiveStatus == SessionUploadStatus.notUploaded;
+    final isSynced = effectiveStatus == SessionUploadStatus.uploaded;
+    final isUploading = effectiveStatus == SessionUploadStatus.uploading;
+    final canUpload = !isSynced && !isUploading && onPressed != null;
+
+    final badge = SessionSyncStatusBadge(
+      key: const ValueKey('session-sync-state-pill'),
+      containerKey: const ValueKey('sync-status-pill'),
+      status: effectiveStatus,
+    );
+
+    if (isLocal) {
+      final syncBadge = SessionSyncStatusBadge(
+        key: const ValueKey('session-sync-action-pill'),
+        containerKey: const ValueKey('sync-action-pill'),
+        status: SessionUploadStatus.notUploaded,
+        labelOverride: 'Sync',
+        iconOverride: Icons.cloud_upload_outlined,
+        backgroundColorOverride: tokens.accent,
+        foregroundColorOverride: Colors.white,
+      );
+      return Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          Semantics(
+            container: true,
+            excludeSemantics: true,
+            label: 'Local session (not uploaded)',
+            child: Tooltip(
+              message: SessionSyncStatusBadge.tooltipFor(
+                SessionUploadStatus.notUploaded,
+              ),
+              child: badge,
+            ),
+          ),
+          Semantics(
+            button: true,
+            enabled: canUpload,
+            label: 'Upload to WebDAV',
+            hint: 'Upload this session to WebDAV',
+            child: Tooltip(
+              message: 'Upload to WebDAV',
+              child: InkWell(
+                key: const ValueKey('session-upload-pill'),
+                onTap: canUpload ? onPressed : null,
+                borderRadius: BorderRadius.circular(999),
+                child: syncBadge,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     if (isSynced) {
       return Semantics(
         container: true,
         excludeSemantics: true,
         label: 'Synced to WebDAV',
         value: 'Synced',
-        child: Tooltip(
-          message: 'Synced to WebDAV',
-          child: Container(
-            key: const ValueKey('sync-status-pill'),
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-            decoration: BoxDecoration(
-              color: tokens.accentSoft,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Icon(
-              Icons.cloud_done_outlined,
-              size: 15,
-              color: tokens.accentText,
-            ),
-          ),
-        ),
+        child: Tooltip(message: 'Synced to WebDAV', child: badge),
       );
     }
 
-    final label = uploading ? 'Uploading…' : 'Upload';
     return Semantics(
       button: true,
-      enabled: !uploading && onPressed != null,
+      enabled: canUpload,
       label: 'Upload to WebDAV',
-      value: uploading ? 'Uploading' : null,
+      value: isUploading ? 'Uploading' : null,
       hint: 'Upload this session to WebDAV',
       child: Tooltip(
         message: 'Upload to WebDAV',
         child: InkWell(
           key: const ValueKey('session-upload-pill'),
-          onTap: uploading ? null : onPressed,
+          onTap: canUpload ? onPressed : null,
           borderRadius: BorderRadius.circular(999),
-          child: Container(
-            key: const ValueKey('sync-status-pill'),
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-            decoration: BoxDecoration(
-              color: tokens.accent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (uploading)
-                  const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                else
-                  const Icon(
-                    Icons.cloud_upload_outlined,
-                    size: 14,
-                    color: Colors.white,
-                  ),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: badge,
         ),
       ),
-    );
-  }
-}
-
-class _SessionSyncStatePill extends StatelessWidget {
-  final SessionUploadStatus status;
-
-  const _SessionSyncStatePill({required this.status});
-
-  @override
-  Widget build(BuildContext context) {
-    return SessionSyncStatusBadge(
-      key: const ValueKey('session-sync-state-pill'),
-      status: status,
     );
   }
 }
@@ -1631,10 +1662,7 @@ class _SessionActionTile extends StatelessWidget {
                   const SizedBox(height: 1),
                   Text(
                     subtitle,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                    ),
+                    style: TextStyle(fontSize: 12.5, color: subtitleColor),
                   ),
                 ],
               ),

@@ -1,5 +1,6 @@
 import 'package:chehak_app/core/models/app_settings.dart';
 import 'package:chehak_app/core/models/bird_detection.dart';
+import 'package:chehak_app/core/models/recording_cycle.dart';
 import 'package:chehak_app/core/models/recording_session.dart';
 import 'package:chehak_app/core/models/weather_snapshot.dart';
 import 'package:chehak_app/core/models/webdav_config.dart';
@@ -47,8 +48,16 @@ void main() {
       expect(find.text('00:29'), findsOneWidget);
       expect(find.text('Details'), findsOneWidget);
       expect(find.text('Local'), findsOneWidget);
-      expect(find.text('Upload'), findsOneWidget);
+      expect(find.text('Sync'), findsOneWidget);
+      expect(find.text('Upload'), findsNothing);
       expect(find.text('Upload to WebDAV'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('session-sync-state-pill')),
+          matching: find.byIcon(Icons.cloud_off_outlined),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('session-upload-pill')),
@@ -97,7 +106,17 @@ void main() {
       final uploadPillRect = tester.getRect(
         find.byKey(const ValueKey('session-upload-pill')),
       );
+      expect(uploadPillRect.top, closeTo(syncStatePillRect.top, 1));
+      expect(uploadPillRect.left, greaterThan(syncStatePillRect.right));
       final uploadPillColor =
+          (tester
+                      .widget<Container>(
+                        find.byKey(const ValueKey('sync-action-pill')),
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .color;
+      final localPillColor =
           (tester
                       .widget<Container>(
                         find.byKey(const ValueKey('sync-status-pill')),
@@ -117,6 +136,10 @@ void main() {
         uploadPillColor,
         AppTheme.light().extension<ChehakTokens>()!.accent,
       );
+      expect(
+        localPillColor,
+        AppTheme.light().extension<ChehakTokens>()!.warningBg,
+      );
       expect(uploadPillColor, isNot(modePillColor));
       expect(find.byKey(const ValueKey('session-upload-button')), findsNothing);
 
@@ -132,9 +155,14 @@ void main() {
       final bottomRowRect = tester.getRect(
         find.byKey(const ValueKey('session-summary-bottom-row')),
       );
-      expect(countsRect.right, lessThan(uploadPillRect.left));
-      expect(uploadPillRect.right, closeTo(bottomRowRect.right, 1));
-      expect(countsRect.center.dy, closeTo(uploadPillRect.center.dy, 2));
+      expect(countsRect.right, lessThanOrEqualTo(bottomRowRect.right));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('session-summary-bottom-row')),
+          matching: find.byKey(const ValueKey('session-upload-pill')),
+        ),
+        findsNothing,
+      );
       for (final stat in ['2 Detections', '1 Species']) {
         final textFinder = find.text(stat);
         final text = tester.widget<Text>(textFinder);
@@ -319,7 +347,7 @@ void main() {
         matching: find.text('Live ID'),
       ),
     );
-    final uploadText = tester.widget<Text>(find.text('Upload'));
+    final uploadText = tester.widget<Text>(find.text('Sync'));
     expect(modeText.style!.fontSize, uploadText.style!.fontSize);
     expect(modeText.style!.fontWeight, uploadText.style!.fontWeight);
   });
@@ -373,13 +401,21 @@ void main() {
     expect(find.text('Local only'), findsNothing);
     expect(find.text('Upload to WebDAV'), findsNothing);
     expect(find.text('Re-upload to WebDAV'), findsNothing);
-    final bottomRowRect = tester.getRect(
-      find.byKey(const ValueKey('session-summary-bottom-row')),
+    final syncStatePillRect = tester.getRect(
+      find.byKey(const ValueKey('session-sync-state-pill')),
     );
     final syncedPillRect = tester.getRect(
       find.byKey(const ValueKey('sync-status-pill')),
     );
-    expect(syncedPillRect.right, closeTo(bottomRowRect.right, 1));
+    expect(syncedPillRect.right, closeTo(syncStatePillRect.right, 1));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('session-summary-bottom-row')),
+        matching: find.byKey(const ValueKey('sync-status-pill')),
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('session-upload-pill')), findsNothing);
     final syncColor =
         (tester
                     .widget<Container>(
@@ -587,11 +623,45 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('auto id cycle cards reuse the session summary stats line', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final startedAt = DateTime(2026, 12, 18, 20, 41, 12);
+    await _pumpSummary(
+      tester,
+      _session(mode: SessionMode.scheduled),
+      cycles: [
+        RecordingCycle(
+          id: 'c1',
+          sessionId: 's1',
+          cycleNumber: 1,
+          startedAt: startedAt,
+          endedAt: startedAt.add(const Duration(seconds: 5)),
+          status: CycleStatus.completed,
+          detectionCount: 1,
+          uniqueSpeciesCount: 1,
+        ),
+      ],
+    );
+
+    expect(find.text('Recording Cycles (1)'), findsOneWidget);
+    expect(find.text('1 detection'), findsOneWidget);
+    expect(find.text('00:05'), findsOneWidget);
+    expect(find.text('1 species'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _pumpSummary(
   WidgetTester tester,
   RecordingSession session, {
+  List<RecordingCycle> cycles = const [],
   Future<void> Function(RecordingSession)? onSessionSaved,
 }) async {
   await tester.pumpWidget(
@@ -605,7 +675,7 @@ Future<void> _pumpSummary(
         home: SessionSummaryScreen(
           session: session,
           initialDetections: [_detection('d1'), _detection('d2')],
-          initialCycles: const [],
+          initialCycles: cycles,
           onSessionSaved: onSessionSaved,
         ),
       ),
@@ -616,6 +686,7 @@ Future<void> _pumpSummary(
 
 RecordingSession _session({
   String title = 'Morning Walk',
+  SessionMode mode = SessionMode.live,
   SessionUploadStatus uploadStatus = SessionUploadStatus.notUploaded,
   bool withoutWeather = false,
   bool withoutCloudCover = false,
@@ -624,7 +695,7 @@ RecordingSession _session({
 }) {
   return RecordingSession(
     id: 's1',
-    mode: SessionMode.live,
+    mode: mode,
     title: title,
     observerName: 'Riley',
     startedAt: DateTime(2026, 12, 18, 20, 41, 12),

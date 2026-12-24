@@ -284,9 +284,9 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
   ) {
     if (cfg.scheduleType == ScheduleType.untilStopped) {
       return (
-        'CONTINUOUS',
-        'Until stopped',
-        'Runs continuously until you stop it',
+        null,
+        'Continuous',
+        'Starts immediately • Runs until stopped',
       );
     }
     if (cfg.scheduleType == ScheduleType.sunriseSunset) {
@@ -388,8 +388,10 @@ class _ScheduledScreenState extends ConsumerState<ScheduledScreen>
 
     final title = '$name ($onStr on / $offStr)';
     if (windowDuration == null || windowDuration <= Duration.zero) {
-      final cyclesPerHr = total <= 0 ? 0 : (3600 / total).round();
-      return (title, '$cyclesPerHr cycles/hr');
+      final minutesPerHour = total <= 0
+          ? 0
+          : ((cfg.cycleDurationSeconds / total) * 60).round();
+      return (title, '$minutesPerHour min listening/hr');
     }
     final activeSeconds = (windowDuration.inSeconds * (duty / 100)).round();
     final activeLabel = _formatWindowShort(Duration(seconds: activeSeconds))

@@ -358,4 +358,91 @@ void main() {
       expect(find.text('Noon Survey'), findsNothing);
     },
   );
+
+  testWidgets(
+    'HistoryScreen hides the clear filter pill and avoids filter copy when no filters are active',
+    (tester) async {
+      final fakeNotifier = _FakeSessionsNotifier([
+        RecordingSession(
+          id: 's1',
+          mode: SessionMode.live,
+          title: 'Morning Walk',
+          startedAt: DateTime(2026, 12, 17, 6, 0),
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sessionsProvider.overrideWith(() => fakeNotifier)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const HistoryScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Swipe away the only session without applying any filters. The
+      // dismissed session is still in the provider until the undo window ends.
+      await tester.drag(find.text('Morning Walk'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Morning Walk'), findsNothing);
+      expect(
+        find.text(
+          'No sessions recorded yet.\nStart Live ID or Auto ID to build your field log.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('No sessions match the selected filters.'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('empty-clear-filter-pill')),
+        findsNothing,
+      );
+
+      // Restore via Undo so the pending delete is cleared before teardown.
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Morning Walk'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'HistoryScreen keeps the clear filter pill when a filter is active',
+    (tester) async {
+      final fakeNotifier = _FakeSessionsNotifier([
+        RecordingSession(
+          id: 's1',
+          mode: SessionMode.scheduled,
+          title: 'Evening Walk',
+          startedAt: DateTime(2026, 12, 17, 18, 0),
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sessionsProvider.overrideWith(() => fakeNotifier)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const HistoryScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Live ID'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('No sessions match the selected filters.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('empty-clear-filter-pill')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('empty-clear-filter-pill')));
+      await tester.pumpAndSettle();
+      expect(find.text('Evening Walk'), findsOneWidget);
+    },
+  );
 }

@@ -21,6 +21,7 @@ import '../core/models/weather_snapshot.dart';
 import '../core/models/webdav_config.dart';
 import '../core/utils/session_format.dart';
 import '../services/audio_decoder_service.dart';
+import '../services/audio_worker_service.dart';
 import '../services/birdnet_service.dart';
 import '../services/database_service.dart';
 import '../services/device_health_service.dart';
@@ -30,7 +31,6 @@ import '../services/scheduler_service.dart';
 import '../services/settings_storage.dart';
 import '../services/solar_calculator.dart';
 import '../services/spectrogram_service.dart';
-import '../services/wav_utils.dart';
 import '../services/weather_service.dart';
 import '../services/webdav_service.dart';
 
@@ -41,6 +41,15 @@ final birdNetServiceProvider = Provider<BirdNetService>((ref) {
   ref.onDispose(() {
     service.dispose();
   });
+  return service;
+});
+
+/// Long-lived audio worker isolate: owns all capture DSP (conversion,
+/// resampling, DC removal, ring buffer, WAV/FLAC I/O, spectrogram FFT) and
+/// block-wise file decoding, keeping the UI isolate jank- and OOM-free.
+final audioWorkerProvider = Provider<AudioWorkerService>((ref) {
+  final service = AudioWorkerService();
+  ref.onDispose(service.shutdown);
   return service;
 });
 
@@ -408,22 +417,16 @@ final liveControllerProvider =
 class LiveController extends Notifier<LiveListeningState> {
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _audioSub;
+  StreamSubscription<AudioWorkerLevels>? _levelsSub;
   Timer? _inferenceTimer;
   Timer? _clockTimer;
 
-  final SpectrogramProcessor _spectrogram = SpectrogramProcessor();
-  // Hold up to 10s in ring buffer so pre/post buffers & custom clip durations work cleanly.
+  AudioWorkerService get _worker => ref.read(audioWorkerProvider);
+
   static const int _captureSampleRate = 48000;
-  static const int _ringCapacity = BirdNetService.sampleRate * 10;
-  DateTime? _lastUiSpectrogramEmit;
   bool _spectrogramRenderingEnabled = true;
-  int _startupDiscardSamples = 0;
-  final Float32List _ringBuffer = Float32List(_ringCapacity);
-  int _ringWriteIndex = 0;
-  int _samplesFilled = 0;
   bool _inferencing = false;
   double _activeInferenceRateHz = 1.0;
-  DateTime? _silentInputSince;
   DateTime? _lastAudioChunkAt;
   DateTime? _lastAudioSamplesAt;
   bool _fallbackAttempted = false;
@@ -431,9 +434,12 @@ class LiveController extends Notifier<LiveListeningState> {
   AudioSourceOption _activeAudioSource = AudioSourceOption.mic;
   String? _audioDiagnostic;
 
-  WavStreamWriter? _sessionWav;
+  // UI-side state fed by throttled worker-isolate deltas (level + new
+  // spectrogram columns). No per-sample DSP happens on this isolate.
+  final List<Float32List> _liveColumns = <Float32List>[];
+  int _workerSilentForMs = 0;
+
   String? _sessionWavPath;
-  Future<void> _sessionWavWrite = Future<void>.value();
   DateTime? _sessionStartTime;
   String? _sessionId;
   String _sessionTitle = 'Live ID';
@@ -480,12 +486,8 @@ class LiveController extends Notifier<LiveListeningState> {
   }) async {
     if (state.isListening || state.isStarting) return;
 
-    _spectrogram.clear();
-    _lastUiSpectrogramEmit = null;
-    _startupDiscardSamples = (BirdNetService.sampleRate * 0.15).round();
-    _ringWriteIndex = 0;
-    _samplesFilled = 0;
-    _silentInputSince = null;
+    _liveColumns.clear();
+    _workerSilentForMs = 0;
 
     state = state.copyWith(
       isStarting: true,
@@ -539,18 +541,9 @@ class LiveController extends Notifier<LiveListeningState> {
           recordingsDir.path,
           'live_${now.millisecondsSinceEpoch}.wav',
         );
-        _sessionWav = await WavUtils.openWavStream(
-          _sessionWavPath!,
-          sampleRate: BirdNetService.sampleRate,
-        );
-        _sessionWavWrite = Future<void>.value();
       } else {
-        _sessionWav = null;
         _sessionWavPath = null;
       }
-      _spectrogram.clear();
-      _ringWriteIndex = 0;
-      _samplesFilled = 0;
       _lastSavedSpeciesTime.clear();
       _seenSpeciesInSession.clear();
 
@@ -615,6 +608,22 @@ class LiveController extends Notifier<LiveListeningState> {
         ),
       );
 
+      // Start the worker-isolate capture session before any mic chunk can
+      // arrive: DSP, ring buffer, WAV streaming and spectrogram FFT all live
+      // there, not on the UI isolate.
+      await _worker.ensureStarted();
+      await _worker.startSession(
+        AudioWorkerSession(
+          wavPath: _sessionWavPath,
+          captureSampleRate: _captureSampleRate,
+          targetSampleRate: BirdNetService.sampleRate,
+          // Discard initial ~150 ms mic power-on transient / DC pop.
+          startupDiscardSamples: (BirdNetService.sampleRate * 0.15).round(),
+          spectrogramEnabled: _spectrogramRenderingEnabled,
+        ),
+      );
+      _levelsSub = _worker.levelEvents.listen(_onWorkerLevels);
+
       _recorder = AudioRecorder();
       _activeAudioSource = settings.audioSource;
       _fallbackAttempted = false;
@@ -645,9 +654,7 @@ class LiveController extends Notifier<LiveListeningState> {
         final noSamples =
             _lastAudioSamplesAt == null ||
             now.difference(_lastAudioSamplesAt!) >= const Duration(seconds: 3);
-        final silentFor = _silentInputSince == null
-            ? Duration.zero
-            : now.difference(_silentInputSince!);
+        final silentFor = Duration(milliseconds: _workerSilentForMs);
         if (noSamples || silentFor >= const Duration(seconds: 3)) {
           if (_activeAudioSource != AudioSourceOption.mic) {
             unawaited(_switchToStandardMic(settings));
@@ -656,7 +663,7 @@ class LiveController extends Notifier<LiveListeningState> {
                 ? 'Microphone stream is not delivering audio samples'
                 : 'Mic silent. Check Input & Permissions';
           }
-        } else if (_silentInputSince == null) {
+        } else if (_workerSilentForMs == 0) {
           _audioDiagnostic = null;
         }
         state = state.copyWith(
@@ -764,7 +771,7 @@ class LiveController extends Notifier<LiveListeningState> {
       _activeAudioSource = AudioSourceOption.mic;
       _lastAudioChunkAt = DateTime.now();
       _lastAudioSamplesAt = _lastAudioChunkAt;
-      _silentInputSince = null;
+      _workerSilentForMs = 0;
       _listenToAudio(stream, settings);
     } catch (error) {
       _audioDiagnostic = 'Could not start standard microphone: $error';
@@ -780,111 +787,57 @@ class LiveController extends Notifier<LiveListeningState> {
   void setSpectrogramRenderingEnabled(bool enabled) {
     if (_spectrogramRenderingEnabled == enabled) return;
     _spectrogramRenderingEnabled = enabled;
-    if (enabled) {
-      _lastUiSpectrogramEmit = null;
-    }
+    // While rendering is off (e.g. app backgrounded), the worker suppresses
+    // spectrogram/level publishing so hidden screens are not rebuilt.
+    unawaited(_worker.setSpectrogramEnabled(enabled));
   }
 
   void resetBoard() {
     if (state.isListening || state.isStarting) return;
-    _spectrogram.clear();
+    _liveColumns.clear();
     state = const LiveListeningState();
   }
 
   void _onAudioChunk(Uint8List pcmBytes) {
     if (!state.isListening || state.isPaused || _sessionId == null) return;
     _lastAudioChunkAt = DateTime.now();
+    _lastAudioSamplesAt = _lastAudioChunkAt;
+    // Forward the raw chunk only. PCM→float conversion, 48k→32k resampling,
+    // DC removal, ring buffer, WAV I/O and spectrogram FFT all run in the
+    // audio worker isolate; deltas come back through [_onWorkerLevels].
+    _worker.ingest(pcmBytes);
+  }
 
-    final rawFloats = WavUtils.pcm16BytesToFloat32(pcmBytes);
-    if (rawFloats.isEmpty) return;
-    _lastAudioSamplesAt = DateTime.now();
-    final floats = _captureSampleRate == BirdNetService.sampleRate
-        ? rawFloats
-        : WavUtils.resampleLinear(
-            rawFloats,
-            _captureSampleRate,
-            BirdNetService.sampleRate,
+  void _onWorkerLevels(AudioWorkerLevels event) {
+    if (_sessionId == null || !state.isListening) return;
+    _workerSilentForMs = event.silentForMs;
+
+    if (_spectrogramRenderingEnabled && event.columns.isNotEmpty) {
+      if (event.fullSnapshot) {
+        _liveColumns
+          ..clear()
+          ..addAll(event.columns);
+      } else {
+        _liveColumns.addAll(event.columns);
+        if (_liveColumns.length > SpectrogramProcessor.maxHistoryColumns) {
+          _liveColumns.removeRange(
+            0,
+            _liveColumns.length - SpectrogramProcessor.maxHistoryColumns,
           );
-    if (floats.isEmpty) return;
-
-    // Discard initial ~150 ms mic power-on transient / DC pop.
-    var startOffset = 0;
-    if (_startupDiscardSamples > 0) {
-      if (floats.length <= _startupDiscardSamples) {
-        _startupDiscardSamples -= floats.length;
-        return;
-      }
-      startOffset = _startupDiscardSamples;
-      _startupDiscardSamples = 0;
-    }
-
-    final activeFloats = startOffset == 0
-        ? floats
-        : Float32List.sublistView(floats, startOffset);
-    if (activeFloats.isEmpty) return;
-
-    // Remove per-chunk DC offset so hardware bias never paints fake low-freq bars.
-    double mean = 0.0;
-    for (var i = 0; i < activeFloats.length; i++) {
-      mean += activeFloats[i];
-    }
-    mean /= activeFloats.length;
-    final cleanFloats = Float32List(activeFloats.length);
-    for (var i = 0; i < activeFloats.length; i++) {
-      cleanFloats[i] = activeFloats[i] - mean;
-    }
-
-    if (_sessionWav != null) {
-      final pcm = WavUtils.float32ToPcm16Bytes(cleanFloats);
-      _sessionWavWrite = _sessionWavWrite.then(
-        (_) => _sessionWav!.writePcm16(pcm),
-      );
-    }
-
-    double sumSq = 0.0;
-    for (var i = 0; i < cleanFloats.length; i++) {
-      final s = cleanFloats[i];
-      sumSq += s * s;
-      _ringBuffer[_ringWriteIndex] = s;
-      _ringWriteIndex = (_ringWriteIndex + 1) % _ringCapacity;
-      if (_samplesFilled < _ringCapacity) {
-        _samplesFilled++;
+        }
       }
     }
 
-    final rms = math.sqrt(sumSq / cleanFloats.length);
-    final db = (20.0 * math.log(math.max(rms, 1e-4)) / math.ln10).clamp(
-      -80.0,
-      0.0,
+    final silentFor = Duration(milliseconds: event.silentForMs);
+    state = state.copyWith(
+      levelDb: event.levelDb,
+      spectrogramColumns: List.unmodifiable(_liveColumns),
+      statusMessage:
+          _audioDiagnostic ??
+          (silentFor >= const Duration(seconds: 3)
+              ? 'Mic silent. Check Input & Permissions'
+              : state.statusMessage),
     );
-    final now = DateTime.now();
-    if (db <= -65.0) {
-      _silentInputSince ??= now;
-    } else {
-      _silentInputSince = null;
-      _audioDiagnostic = null;
-    }
-
-    if (!_spectrogramRenderingEnabled) return;
-
-    _spectrogram.addSamples(cleanFloats);
-
-    if (_lastUiSpectrogramEmit == null ||
-        now.difference(_lastUiSpectrogramEmit!).inMilliseconds >= 50) {
-      _lastUiSpectrogramEmit = now;
-      final silentFor = _silentInputSince == null
-          ? Duration.zero
-          : now.difference(_silentInputSince!);
-      state = state.copyWith(
-        levelDb: db,
-        spectrogramColumns: _spectrogram.columns,
-        statusMessage:
-            _audioDiagnostic ??
-            (silentFor >= const Duration(seconds: 3)
-                ? 'Mic silent. Check Input & Permissions'
-                : state.statusMessage),
-      );
-    }
   }
 
   Future<void> _runWindowInference() async {
@@ -897,22 +850,17 @@ class LiveController extends Notifier<LiveListeningState> {
         (settings.windowDurationSeconds.clamp(1.0, 6.0) *
                 BirdNetService.sampleRate)
             .round();
-    if (_samplesFilled < windowSamples) {
-      return;
-    }
 
     final activeSessionId = _sessionId;
     if (activeSessionId == null) return;
 
     _inferencing = true;
     try {
-      // Extract the configured analysis window for BirdNET inference
-      final ordered = Float32List(windowSamples);
-      final startIdx =
-          (_ringWriteIndex - windowSamples + _ringCapacity) % _ringCapacity;
-      for (var i = 0; i < windowSamples; i++) {
-        ordered[i] = _ringBuffer[(startIdx + i) % _ringCapacity];
-      }
+      // The worker isolate owns the ring buffer and returns the ordered
+      // analysis window (null until enough samples have arrived).
+      final ordered = await _worker.requestWindow(windowSamples);
+      if (ordered == null) return;
+      if (!state.isListening || _sessionId != activeSessionId) return;
 
       final geoScores =
           ref.read(geoScoresProvider).value ??
@@ -946,30 +894,20 @@ class LiveController extends Notifier<LiveListeningState> {
           return last == null || now.difference(last).inSeconds >= 3;
         });
         if (hasNewDetection) {
-          final clipSec = settings.clipDurationSeconds
-              .clamp(3, 10)
-              .clamp(3, _samplesFilled ~/ BirdNetService.sampleRate);
-          final clipSamplesLen = math.min(
-            _samplesFilled,
-            clipSec * BirdNetService.sampleRate,
-          );
-          final clipBuf = Float32List(clipSamplesLen);
-          final clipStartIdx =
-              (_ringWriteIndex - clipSamplesLen + _ringCapacity) %
-              _ringCapacity;
-          for (var i = 0; i < clipSamplesLen; i++) {
-            clipBuf[i] = _ringBuffer[(clipStartIdx + i) % _ringCapacity];
-          }
+          final clipSec = settings.clipDurationSeconds.clamp(3, 10);
           final docsDir = await getApplicationDocumentsDirectory();
           sharedClipPath = p.join(
             docsDir.path,
             'clips',
             '${activeSessionId}_${now.millisecondsSinceEpoch}${settings.recordingFormat.fileExtension}',
           );
-          await WavUtils.writeFloat32Audio(
-            sharedClipPath,
-            clipBuf,
-            format: settings.recordingFormat,
+          // The worker isolate extracts the clip from its ring buffer and
+          // encodes WAV/FLAC off the UI thread; the ring caps the length at
+          // whatever has been captured so far.
+          await _worker.writeClip(
+            path: sharedClipPath,
+            flac: settings.recordingFormat == RecordingFormatOption.flac,
+            samples: clipSec * BirdNetService.sampleRate,
           );
         }
       }
@@ -1024,9 +962,7 @@ class LiveController extends Notifier<LiveListeningState> {
       if (!state.isListening || _sessionId != activeSessionId) return;
 
       final updatedList = [...newlySaved, ...state.detections];
-      final silentFor = _silentInputSince == null
-          ? Duration.zero
-          : DateTime.now().difference(_silentInputSince!);
+      final silentFor = Duration(milliseconds: _workerSilentForMs);
       state = state.copyWith(
         latestWindowPredictions: preds,
         detections: updatedList,
@@ -1079,14 +1015,15 @@ class LiveController extends Notifier<LiveListeningState> {
     _inferenceTimer = null;
     _clockTimer?.cancel();
     _clockTimer = null;
-    _spectrogram.clear();
-    _ringWriteIndex = 0;
-    _samplesFilled = 0;
     _lastSavedSpeciesTime.clear();
     _seenSpeciesInSession.clear();
+    _liveColumns.clear();
+    _workerSilentForMs = 0;
 
     state = const LiveListeningState();
 
+    await _levelsSub?.cancel();
+    _levelsSub = null;
     await _audioSub?.cancel();
     _audioSub = null;
 
@@ -1103,33 +1040,28 @@ class LiveController extends Notifier<LiveListeningState> {
     } catch (_) {}
 
     final settings = ref.read(appSettingsProvider).value ?? const AppSettings();
-    await _sessionWavWrite;
-    final wavStream = _sessionWav;
-    _sessionWav = null;
+    // The worker finalizes the session WAV (streamed writes + in-place header
+    // patch); FLAC conversion is streamed block-by-block in the worker too,
+    // so no full-session buffer is ever materialized on the UI isolate.
+    await _worker.endSession();
     final wavPath = _sessionWavPath;
     _sessionWavPath = null;
-    _sessionWavWrite = Future<void>.value();
 
     RecordingSession? finalSession;
     if (sessionId != null && startTime != null) {
       String? audioPath;
       if (settings.recordingMode == RecordingModeOption.fullAndClips &&
-          wavStream != null &&
           wavPath != null) {
-        await wavStream.close();
         if (settings.recordingFormat == RecordingFormatOption.wav) {
           audioPath = wavPath;
         } else {
-          final wavBytes = await File(wavPath).readAsBytes();
-          final pcmBytes = Uint8List.sublistView(wavBytes, 44);
           audioPath = p.join(
             p.dirname(wavPath),
             'live_${startTime.millisecondsSinceEpoch}.flac',
           );
-          await WavUtils.writePcm16AsFlac(
-            audioPath,
-            pcmBytes,
-            sampleRate: BirdNetService.sampleRate,
+          await _worker.convertWavToFlac(
+            wavPath: wavPath,
+            flacPath: audioPath,
           );
           await File(wavPath).delete();
         }
@@ -1165,14 +1097,6 @@ class LiveController extends Notifier<LiveListeningState> {
       await DatabaseService.instance.upsertSession(finalSession);
     }
 
-    _spectrogram.clear();
-    _ringWriteIndex = 0;
-    _samplesFilled = 0;
-    _lastSavedSpeciesTime.clear();
-    _seenSpeciesInSession.clear();
-    _sessionId = null;
-    _sessionStartTime = null;
-
     state = LiveListeningState(completedSessionToShow: finalSession);
 
     await ref.read(sessionsProvider.notifier).refresh();
@@ -1181,9 +1105,16 @@ class LiveController extends Notifier<LiveListeningState> {
 
   void _cleanupResources() {
     _audioSub?.cancel();
+    _levelsSub?.cancel();
     _inferenceTimer?.cancel();
     _clockTimer?.cancel();
     _recorder?.dispose();
+    // Best effort: finalize an in-flight session WAV so its header is
+    // patched (the worker isolate may be torn down right after this).
+    if (_sessionId != null) {
+      _sessionId = null;
+      unawaited(_worker.endSession().catchError((_) => 0));
+    }
   }
 }
 
@@ -1443,6 +1374,7 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
           cycleNumber: cycleNum,
           durationSeconds: cycleDuration,
           birdNet: birdNet,
+          audioWorker: ref.read(audioWorkerProvider),
           appSettings: appSettings,
           autoUploadWebdav: config.autoUploadWebdav,
           isStopRequested: () =>
@@ -1652,7 +1584,10 @@ final fileAnalysisProvider =
     );
 
 class FileAnalysisController extends Notifier<FileAnalysisState> {
-  final _decoder = AudioDecoderService();
+  /// Bound on file-analysis input so on-device scan time stays sane. Audio is
+  /// processed in blocks streamed by the worker isolate (never fully decoded
+  /// into RAM), so memory stays flat regardless of file length.
+  static const int maxInputSeconds = 3 * 60 * 60;
 
   @override
   FileAnalysisState build() => const FileAnalysisState();
@@ -1668,7 +1603,7 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
 
     try {
       await ref.read(birdNetInitProvider.future);
-      final decoded = await _decoder.decodeTo32kMono(filePath);
+      final decoder = AudioDecoderService(ref.read(audioWorkerProvider));
       final settings =
           ref.read(appSettingsProvider).value ?? const AppSettings();
       final geoScores =
@@ -1691,65 +1626,95 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
         segLen - overlapSamples,
       );
 
-      final samples = decoded.samples;
-      final totalSteps = samples.length <= segLen
-          ? 1
-          : ((samples.length - segLen) / hopSamples).floor() + 1;
-
       final sessionId = _uuid.v4();
       final now = DateTime.now();
       final detections = <BirdDetection>[];
 
-      for (var step = 0; step < totalSteps; step++) {
-        final start = step * hopSamples;
-        final end = math.min(start + segLen, samples.length);
-        final chunk = Float32List(segLen);
-        chunk.setRange(0, end - start, samples, start);
-
-        final preds = await birdNet.predictSegment(
-          chunk,
-          threshold: settings.confidenceThreshold,
-          sensitivity: settings.sensitivity,
-          geoScores: geoScores,
-          locationFilterMode: settings.locationFilterMode,
-          excludedCategories: settings.excludedCategories,
-          excludedSpecies: settings.excludedSpecies,
-          maxResults: 5,
-        );
-
-        final offsetSec = start / BirdNetService.sampleRate;
-        for (final pred in preds) {
-          detections.add(
-            BirdDetection(
-              id: _uuid.v4(),
-              sessionId: sessionId,
-              labelIndex: pred.label.index,
-              scientificName: pred.label.scientificName,
-              commonName: pred.label.commonName,
-              confidence: pred.confidence,
-              rawConfidence: pred.rawConfidence,
-              geoScore: pred.geoScore,
-              timestamp: now.add(
-                Duration(milliseconds: (offsetSec * 1000).round()),
-              ),
-              offsetSeconds: offsetSec,
-              latitude: settings.latitude,
-              longitude: settings.longitude,
-              gpsAccuracyMeters: settings.gpsAccuracyMeters,
-            ),
-          );
-        }
-
-        if (step % 10 == 0 || step + 1 == totalSteps) {
+      // The file is streamed window-by-window from the worker isolate; the
+      // full decoded sample buffer never exists (hours of 32 kHz float data
+      // would be hundreds of MB).
+      final source = await decoder.openStream(filePath);
+      final durationSeconds = source.durationSeconds;
+      final totalSamples = source.totalSamples;
+      try {
+        if (durationSeconds > maxInputSeconds) {
+          final hours = (maxInputSeconds / 3600).toStringAsFixed(0);
           state = FileAnalysisState(
-            isAnalyzing: true,
-            progress: 0.1 + 0.9 * ((step + 1) / totalSteps),
+            isAnalyzing: false,
+            progress: 0.0,
             fileName: fileName,
             filePath: filePath,
-            durationSeconds: decoded.durationSeconds,
-            detections: List.unmodifiable(detections),
+            error:
+                'File is too long for on-device analysis (max $hours hours). '
+                'Trim or split the recording and try again.',
           );
+          return;
         }
+
+        final totalSteps = totalSamples <= segLen
+            ? 1
+            : ((totalSamples - segLen) / hopSamples).floor() + 1;
+
+        for (var step = 0; step < totalSteps; step++) {
+          final start = step * hopSamples;
+          final end = math.min(start + segLen, totalSamples);
+          // Pull one window at a time; zero-pad the final partial window,
+          // matching the historical whole-file decoder behaviour.
+          final chunk = Float32List(segLen);
+          if (end > start) {
+            final raw = await source.readRange(start, end - start);
+            if (raw.isNotEmpty) {
+              chunk.setRange(0, math.min(raw.length, segLen), raw);
+            }
+          }
+
+          final preds = await birdNet.predictSegment(
+            chunk,
+            threshold: settings.confidenceThreshold,
+            sensitivity: settings.sensitivity,
+            geoScores: geoScores,
+            locationFilterMode: settings.locationFilterMode,
+            excludedCategories: settings.excludedCategories,
+            excludedSpecies: settings.excludedSpecies,
+            maxResults: 5,
+          );
+
+          final offsetSec = start / BirdNetService.sampleRate;
+          for (final pred in preds) {
+            detections.add(
+              BirdDetection(
+                id: _uuid.v4(),
+                sessionId: sessionId,
+                labelIndex: pred.label.index,
+                scientificName: pred.label.scientificName,
+                commonName: pred.label.commonName,
+                confidence: pred.confidence,
+                rawConfidence: pred.rawConfidence,
+                geoScore: pred.geoScore,
+                timestamp: now.add(
+                  Duration(milliseconds: (offsetSec * 1000).round()),
+                ),
+                offsetSeconds: offsetSec,
+                latitude: settings.latitude,
+                longitude: settings.longitude,
+                gpsAccuracyMeters: settings.gpsAccuracyMeters,
+              ),
+            );
+          }
+
+          if (step % 10 == 0 || step + 1 == totalSteps) {
+            state = FileAnalysisState(
+              isAnalyzing: true,
+              progress: 0.1 + 0.9 * ((step + 1) / totalSteps),
+              fileName: fileName,
+              filePath: filePath,
+              durationSeconds: durationSeconds,
+              detections: List.unmodifiable(detections),
+            );
+          }
+        }
+      } finally {
+        await source.dispose();
       }
 
       final uniqueSpecies = detections
@@ -1764,8 +1729,8 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
         status: SessionStatus.completed,
         startedAt: now,
         endedAt: DateTime.now(),
-        totalElapsedSeconds: decoded.durationSeconds.round(),
-        activeListeningSeconds: decoded.durationSeconds.round(),
+        totalElapsedSeconds: durationSeconds.round(),
+        activeListeningSeconds: durationSeconds.round(),
         latitude: settings.latitude,
         longitude: settings.longitude,
         gpsAccuracyMeters: settings.gpsAccuracyMeters,
@@ -1788,7 +1753,7 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
         progress: 1.0,
         fileName: fileName,
         filePath: filePath,
-        durationSeconds: decoded.durationSeconds,
+        durationSeconds: durationSeconds,
         session: session,
         detections: detections,
       );

@@ -121,7 +121,14 @@ void main() {
       await tester.tap(find.text('Continuous'));
       await tester.pumpAndSettle();
       expect(find.text('Start Auto ID'), findsOneWidget);
-      expect(find.text('Until stopped'), findsOneWidget);
+      expect(
+        find.text('Starts immediately • Runs until stopped'),
+        findsOneWidget,
+      );
+      expect(find.text('Until stopped'), findsNothing);
+      expect(find.text('CONTINUOUS'), findsNothing);
+      expect(find.text('30 min listening/hr'), findsOneWidget);
+      expect(find.textContaining('cycles/hr'), findsNothing);
     },
   );
 

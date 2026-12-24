@@ -241,14 +241,14 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
                     ),
                   ),
                   _StatusIconCell(
-                    icon: Icons.storage_rounded,
+                    icon: Icons.sd_storage_rounded,
                     iconColor: storageColor,
                     pulse: false,
                     tooltip: 'Storage Status',
                     onTap: () {
                       ref.invalidate(deviceHealthProvider);
                       widget.onShowTooltip(
-                        icon: Icons.storage_rounded,
+                        icon: Icons.sd_storage_rounded,
                         color: storageColor,
                         message: storageMsg,
                       );

@@ -19,9 +19,8 @@ import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
@@ -198,71 +197,78 @@ class MainActivity : FlutterActivity() {
         codec.configure(format, null, null, 0)
         codec.start()
 
-        val pcmOut = ByteArrayOutputStream()
+        val outFile = File(outputPath)
+        outFile.parentFile?.mkdirs()
         val bufferInfo = MediaCodec.BufferInfo()
         var sawInputEOS = false
         var sawOutputEOS = false
+        var pcmSize = 0L
 
-        try {
-            while (!sawOutputEOS) {
-                if (!sawInputEOS) {
-                    val inputIdx = codec.dequeueInputBuffer(10_000)
-                    if (inputIdx >= 0) {
-                        val inputBuf = codec.getInputBuffer(inputIdx)!!
-                        val sampleSize = extractor.readSampleData(inputBuf, 0)
-                        if (sampleSize < 0) {
-                            codec.queueInputBuffer(
-                                inputIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            )
-                            sawInputEOS = true
-                        } else {
-                            codec.queueInputBuffer(
-                                inputIdx, 0, sampleSize, extractor.sampleTime, 0
-                            )
-                            extractor.advance()
+        // Stream decoded PCM straight to disk (placeholder header first,
+        // patched once decoding finishes) so long files never accumulate in
+        // heap memory.
+        RandomAccessFile(outFile, "rw").use { raf ->
+            raf.write(ByteArray(44))
+            try {
+                while (!sawOutputEOS) {
+                    if (!sawInputEOS) {
+                        val inputIdx = codec.dequeueInputBuffer(10_000)
+                        if (inputIdx >= 0) {
+                            val inputBuf = codec.getInputBuffer(inputIdx)!!
+                            val sampleSize = extractor.readSampleData(inputBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(
+                                    inputIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                sawInputEOS = true
+                            } else {
+                                codec.queueInputBuffer(
+                                    inputIdx, 0, sampleSize, extractor.sampleTime, 0
+                                )
+                                extractor.advance()
+                            }
+                        }
+                    }
+
+                    val outputIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
+                    if (outputIdx >= 0) {
+                        val outBuf = codec.getOutputBuffer(outputIdx)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val chunk = ByteArray(bufferInfo.size)
+                            outBuf.get(chunk)
+                            if (channelCount <= 1) {
+                                raf.write(chunk)
+                            } else {
+                                raf.write(mixMono(chunk, channelCount))
+                            }
+                        }
+                        codec.releaseOutputBuffer(outputIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            sawOutputEOS = true
+                        }
+                    } else if (outputIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val newFormat = codec.outputFormat
+                        if (newFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (newFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channelCount = newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
                     }
                 }
-
-                val outputIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
-                if (outputIdx >= 0) {
-                    val outBuf = codec.getOutputBuffer(outputIdx)
-                    if (outBuf != null && bufferInfo.size > 0) {
-                        outBuf.position(bufferInfo.offset)
-                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        val chunk = ByteArray(bufferInfo.size)
-                        outBuf.get(chunk)
-                        writeMonoSamples(chunk, channelCount, pcmOut)
-                    }
-                    codec.releaseOutputBuffer(outputIdx, false)
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        sawOutputEOS = true
-                    }
-                } else if (outputIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val newFormat = codec.outputFormat
-                    if (newFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                        sampleRate = newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    }
-                    if (newFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        channelCount = newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    }
-                }
+            } finally {
+                codec.stop()
+                codec.release()
+                extractor.release()
             }
-        } finally {
-            codec.stop()
-            codec.release()
-            extractor.release()
+            pcmSize = raf.length() - 44
+            raf.seek(0)
+            raf.write(buildWavHeaderBytes(pcmSize, sampleRate))
         }
 
-        val monoBytes = pcmOut.toByteArray()
-        val outFile = File(outputPath)
-        outFile.parentFile?.mkdirs()
-        FileOutputStream(outFile).use { fos ->
-            writeWavHeader(fos, monoBytes.size, sampleRate, 1, 16)
-            fos.write(monoBytes)
-        }
-
-        val sampleCount = monoBytes.size / 2
+        val sampleCount = (pcmSize / 2).toInt()
         val durationMs = (sampleCount * 1000L) / sampleRate
         return mapOf(
             "outputPath" to outputPath,
@@ -272,11 +278,7 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun writeMonoSamples(chunk: ByteArray, channels: Int, out: ByteArrayOutputStream) {
-        if (channels <= 1) {
-            out.write(chunk)
-            return
-        }
+    private fun mixMono(chunk: ByteArray, channels: Int): ByteArray {
         val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
         val monoBuf = ByteArray(chunk.size / channels)
         var outPos = 0
@@ -292,32 +294,26 @@ class MainActivity : FlutterActivity() {
             monoBuf[outPos++] = ((avg.toInt() shr 8) and 0xFF).toByte()
             pos += frameBytes
         }
-        out.write(monoBuf, 0, outPos)
+        return if (outPos == monoBuf.size) monoBuf else monoBuf.copyOf(outPos)
     }
 
-    private fun writeWavHeader(
-        out: FileOutputStream,
-        pcmDataSize: Int,
-        sampleRate: Int,
-        channels: Int,
-        bitsPerSample: Int,
-    ) {
-        val byteRate = sampleRate * channels * bitsPerSample / 8
+    private fun buildWavHeaderBytes(pcmDataSize: Long, sampleRate: Int): ByteArray {
+        val byteRate = sampleRate * 1 * 16 / 8
         val totalDataLen = pcmDataSize + 36
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
         header.put("RIFF".toByteArray(Charsets.US_ASCII))
-        header.putInt(totalDataLen)
+        header.putInt(totalDataLen.toInt())
         header.put("WAVE".toByteArray(Charsets.US_ASCII))
         header.put("fmt ".toByteArray(Charsets.US_ASCII))
         header.putInt(16)
         header.putShort(1.toShort())
-        header.putShort(channels.toShort())
+        header.putShort(1.toShort())
         header.putInt(sampleRate)
         header.putInt(byteRate)
-        header.putShort((channels * bitsPerSample / 8).toShort())
-        header.putShort(bitsPerSample.toShort())
+        header.putShort((1 * 16 / 8).toShort())
+        header.putShort(16.toShort())
         header.put("data".toByteArray(Charsets.US_ASCII))
-        header.putInt(pcmDataSize)
-        out.write(header.array())
+        header.putInt(pcmDataSize.toInt())
+        return header.array()
     }
 }

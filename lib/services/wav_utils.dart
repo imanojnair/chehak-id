@@ -5,16 +5,34 @@ import 'dart:typed_data';
 
 import '../core/models/app_settings.dart';
 
-class DecodedAudio {
-  final Float32List samples;
+/// Parsed `fmt `/`data` chunk metadata of a WAV file.
+///
+/// Lets streaming decoders (file analysis, FLAC conversion) work from the
+/// file directly instead of loading the whole payload into memory.
+class WavHeaderInfo {
+  final int audioFormat;
+  final int numChannels;
   final int sampleRate;
-  final double durationSeconds;
+  final int bitsPerSample;
 
-  const DecodedAudio({
-    required this.samples,
+  /// Byte offset of the `data` chunk payload.
+  final int dataOffset;
+
+  /// Payload size in bytes, clamped to the file size when known.
+  final int dataLength;
+
+  const WavHeaderInfo({
+    required this.audioFormat,
+    required this.numChannels,
     required this.sampleRate,
-    required this.durationSeconds,
+    required this.bitsPerSample,
+    required this.dataOffset,
+    required this.dataLength,
   });
+
+  int get frameSize => (bitsPerSample ~/ 8) * numChannels;
+
+  int get totalFrames => frameSize <= 0 ? 0 : dataLength ~/ frameSize;
 }
 
 abstract final class WavUtils {
@@ -108,114 +126,36 @@ abstract final class WavUtils {
   }
 
   /// Encodes mono little-endian 16-bit PCM bytes into an RFC 9639 lossless FLAC stream.
+  ///
+  /// For long recordings prefer [FlacFrameBuilder], which produces identical
+  /// frames incrementally so encoding can be streamed block-by-block.
   static Uint8List encodePcm16AsFlac(
     Uint8List pcmBytes, {
     int sampleRate = targetSampleRate,
   }) {
-    const int fixedBlockSize = 4096;
-    const int bitsPerSample = 16;
-    const int channels = 1;
     final totalSamples = pcmBytes.length ~/ 2;
-    final nominalBlockSize = totalSamples == 0
-        ? 16
-        : math.max(16, math.min(fixedBlockSize, totalSamples));
-
+    final builder = FlacFrameBuilder(
+      sampleRate: sampleRate,
+      totalSamples: totalSamples,
+    );
     final out = BytesBuilder(copy: false);
-    // "fLaC" stream marker + last-metadata-block STREAMINFO (34 bytes).
-    out.add(const [0x66, 0x4C, 0x61, 0x43, 0x80, 0x00, 0x00, 0x22]);
+    out.add(builder.headerBytes());
 
-    final streamInfo = Uint8List(34);
-    final siData = ByteData.view(streamInfo.buffer);
-    siData.setUint16(0, nominalBlockSize, Endian.big);
-    siData.setUint16(2, nominalBlockSize, Endian.big);
-    // Bytes 4..9 = 0 (minFrameSize/maxFrameSize unknown).
-    streamInfo[10] = (sampleRate >> 12) & 0xFF;
-    streamInfo[11] = (sampleRate >> 4) & 0xFF;
-    streamInfo[12] =
-        ((sampleRate & 0xF) << 4) |
-        (((channels - 1) & 0x7) << 1) |
-        (((bitsPerSample - 1) >> 4) & 0x1);
-    streamInfo[13] =
-        (((bitsPerSample - 1) & 0xF) << 4) | ((totalSamples >> 32) & 0xF);
-    streamInfo[14] = (totalSamples >> 24) & 0xFF;
-    streamInfo[15] = (totalSamples >> 16) & 0xFF;
-    streamInfo[16] = (totalSamples >> 8) & 0xFF;
-    streamInfo[17] = totalSamples & 0xFF;
-    // Bytes 18..33 remain zero (uncomputed MD5 per RFC 9639).
-    out.add(streamInfo);
-
-    final sampleRateCode = sampleRate == 32000
-        ? 0x07
-        : (sampleRate == 48000 ? 0x0A : 0x00);
     var sampleOffset = 0;
     var frameIndex = 0;
-
     while (sampleOffset < totalSamples) {
       final blockSamples = math.min(
-        fixedBlockSize,
+        FlacFrameBuilder.fixedBlockSize,
         totalSamples - sampleOffset,
       );
-      final frame = BytesBuilder(copy: false);
-
-      // Frame sync (14 bits) + reserved (0) + fixed blocking strategy (0).
-      frame.addByte(0xFF);
-      frame.addByte(0xF8);
-
-      final isStandard4096 = blockSamples == fixedBlockSize;
-      final blockSizeCode = isStandard4096 ? 0x0C : 0x07;
-      frame.addByte((blockSizeCode << 4) | sampleRateCode);
-      // Mono (0000) + 16-bit (100) + reserved (0).
-      frame.addByte(0x08);
-
-      _writeFlacUtf8Int(frame, frameIndex);
-      if (!isStandard4096) {
-        final bsMinusOne = blockSamples - 1;
-        frame.addByte((bsMinusOne >> 8) & 0xFF);
-        frame.addByte(bsMinusOne & 0xFF);
-      }
-
-      final headerBytes = frame.toBytes();
-      final crc8 = _crc8Flac(headerBytes);
-      final frameWithCrc = BytesBuilder(copy: false);
-      frameWithCrc.add(headerBytes);
-      frameWithCrc.addByte(crc8);
-
-      final byteOffset = sampleOffset * 2;
-      final firstLo = pcmBytes[byteOffset];
-      final firstHi = pcmBytes[byteOffset + 1];
-      var allEqual = true;
-      for (var i = 1; i < blockSamples; i++) {
-        final idx = byteOffset + i * 2;
-        if (pcmBytes[idx] != firstLo || pcmBytes[idx + 1] != firstHi) {
-          allEqual = false;
-          break;
-        }
-      }
-
-      if (allEqual) {
-        // CONSTANT subframe (type 0) + 1 big-endian int16 sample.
-        frameWithCrc.addByte(0x00);
-        frameWithCrc.addByte(firstHi);
-        frameWithCrc.addByte(firstLo);
-      } else {
-        // VERBATIM subframe (type 1 => header byte 0x02) + big-endian samples.
-        frameWithCrc.addByte(0x02);
-        final payload = Uint8List(blockSamples * 2);
-        for (var i = 0; i < blockSamples; i++) {
-          final src = byteOffset + i * 2;
-          final dst = i * 2;
-          payload[dst] = pcmBytes[src + 1];
-          payload[dst + 1] = pcmBytes[src];
-        }
-        frameWithCrc.add(payload);
-      }
-
-      final preFooter = frameWithCrc.toBytes();
-      final crc16 = _crc16Flac(preFooter);
-      out.add(preFooter);
-      out.addByte((crc16 >> 8) & 0xFF);
-      out.addByte(crc16 & 0xFF);
-
+      out.add(
+        builder.buildFrame(
+          frameIndex,
+          blockSamples,
+          pcmBytes,
+          sampleOffset * 2,
+        ),
+      );
       sampleOffset += blockSamples;
       frameIndex++;
     }
@@ -379,88 +319,105 @@ abstract final class WavUtils {
     return out;
   }
 
-  /// Parses a WAV file (PCM 8/16/24/32 or IEEE Float32), mixes down to mono,
-  /// and resamples to [targetSampleRate] (48,000 Hz) if needed.
-  static DecodedAudio decodeWavBytes(
-    Uint8List bytes, {
-    int desiredSampleRate = targetSampleRate,
-  }) {
-    if (bytes.length < 44) {
-      throw const FormatException('File is too small to be a valid WAV file.');
+  /// Parses a WAV header (`fmt `/`data` chunks) from the first bytes of a file.
+  ///
+  /// Returns `null` when the prefix is too short to decide, so callers can
+  /// read more bytes and retry; throws [FormatException] for definitively
+  /// invalid files. [fileSize], when known, clamps the `data` chunk size and
+  /// allows reporting a missing data chunk.
+  static WavHeaderInfo? tryParseWavHeader(Uint8List prefix, {int? fileSize}) {
+    if (prefix.length < 12) {
+      if (fileSize != null && fileSize < 12) {
+        throw const FormatException(
+          'File is too small to be a valid WAV file.',
+        );
+      }
+      return null;
     }
-    final bd = ByteData.sublistView(bytes);
-    final riff = String.fromCharCodes(bytes.sublist(0, 4));
-    final wave = String.fromCharCodes(bytes.sublist(8, 12));
+    final riff = String.fromCharCodes(prefix.sublist(0, 4));
+    final wave = String.fromCharCodes(prefix.sublist(8, 12));
     if (riff != 'RIFF' || wave != 'WAVE') {
       throw const FormatException('Invalid WAV header (missing RIFF/WAVE).');
     }
 
+    final bd = ByteData.sublistView(prefix);
     int offset = 12;
     int audioFormat = 1;
     int numChannels = 1;
     int sampleRate = 32000;
     int bitsPerSample = 16;
-    int? dataOffset;
-    int dataLength = 0;
 
-    while (offset + 8 <= bytes.length) {
-      final chunkId = String.fromCharCodes(bytes.sublist(offset, offset + 4));
+    while (offset + 8 <= prefix.length) {
+      final chunkId = String.fromCharCodes(prefix.sublist(offset, offset + 4));
       final chunkSize = bd.getUint32(offset + 4, Endian.little);
       final payloadStart = offset + 8;
 
-      if (chunkId == 'fmt ' && payloadStart + 16 <= bytes.length) {
+      if (chunkId == 'fmt ' && payloadStart + 16 <= prefix.length) {
         audioFormat = bd.getUint16(payloadStart, Endian.little);
         numChannels = bd.getUint16(payloadStart + 2, Endian.little);
         sampleRate = bd.getUint32(payloadStart + 4, Endian.little);
         bitsPerSample = bd.getUint16(payloadStart + 14, Endian.little);
       } else if (chunkId == 'data') {
-        dataOffset = payloadStart;
-        dataLength = math.min(chunkSize, bytes.length - payloadStart);
-        break;
+        if (numChannels <= 0 || sampleRate <= 0) {
+          throw const FormatException(
+            'Invalid WAV channel count or sample rate.',
+          );
+        }
+        final dataLength = fileSize == null
+            ? chunkSize
+            : math.min(chunkSize, fileSize - payloadStart);
+        return WavHeaderInfo(
+          audioFormat: audioFormat,
+          numChannels: numChannels,
+          sampleRate: sampleRate,
+          bitsPerSample: bitsPerSample,
+          dataOffset: payloadStart,
+          dataLength: dataLength,
+        );
       }
 
-      // Chunks are word-aligned (even byte boundary)
-      offset = payloadStart + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      // Chunks are word-aligned (even byte boundary); a chunk extending past
+      // the prefix means more bytes are needed to continue the walk.
+      final nextOffset = payloadStart + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      if (nextOffset > prefix.length) return null;
+      offset = nextOffset;
     }
 
-    if (dataOffset == null || dataLength <= 0) {
+    if (fileSize != null && prefix.length >= fileSize) {
       throw const FormatException('WAV file contains no audio data chunk.');
     }
-    if (numChannels <= 0 || sampleRate <= 0) {
-      throw const FormatException('Invalid WAV channel count or sample rate.');
-    }
-
-    final bytesPerSample = bitsPerSample ~/ 8;
-    final frameSize = bytesPerSample * numChannels;
-    if (frameSize <= 0) {
-      throw const FormatException('Unsupported WAV bit depth.');
-    }
-
-    final frameCount = dataLength ~/ frameSize;
-    final mono = Float32List(frameCount);
-
-    for (var i = 0; i < frameCount; i++) {
-      double sum = 0.0;
-      final frameStart = dataOffset + i * frameSize;
-      for (var c = 0; c < numChannels; c++) {
-        final samplePos = frameStart + c * bytesPerSample;
-        sum += _readSample(bd, samplePos, audioFormat, bitsPerSample);
-      }
-      mono[i] = sum / numChannels;
-    }
-
-    final resampled = sampleRate == desiredSampleRate
-        ? mono
-        : resampleLinear(mono, sampleRate, desiredSampleRate);
-
-    return DecodedAudio(
-      samples: resampled,
-      sampleRate: desiredSampleRate,
-      durationSeconds: resampled.length / desiredSampleRate,
-    );
+    return null;
   }
 
-  static double _readSample(
+  /// Decodes [frameCount] interleaved WAV frames into mono normalized float32
+  /// samples (per-frame channel average), matching the historical whole-file
+  /// decoder semantics.
+  static Float32List decodeFramesToMono(
+    Uint8List bytes,
+    int frameCount,
+    WavHeaderInfo header,
+  ) {
+    final bd = ByteData.sublistView(bytes);
+    final out = Float32List(frameCount);
+    final bytesPerSample = header.bitsPerSample ~/ 8;
+    for (var i = 0; i < frameCount; i++) {
+      double sum = 0.0;
+      final frameStart = i * header.frameSize;
+      for (var c = 0; c < header.numChannels; c++) {
+        sum += readSampleValue(
+          bd,
+          frameStart + c * bytesPerSample,
+          header.audioFormat,
+          header.bitsPerSample,
+        );
+      }
+      out[i] = sum / header.numChannels;
+    }
+    return out;
+  }
+
+  /// Reads one normalized float32 sample (PCM 8/16/24/32 or IEEE Float32).
+  static double readSampleValue(
     ByteData bd,
     int pos,
     int audioFormat,
@@ -511,57 +468,231 @@ abstract final class WavUtils {
 
   /// Creates a peak-normalized temporary WAV copy for louder playback without
   /// modifying the original scientific recording on disk.
-  /// Returns [sourcePath] unchanged for non-WAV files or already-loud audio.
-  static Future<String> prepareLoudPlaybackPath(String sourcePath) async {
+  /// Returns [sourcePath] unchanged for non-WAV files, already-loud audio, or
+  /// when the temporary copy cannot be written.
+  static Future<String> prepareLoudPlaybackPath(
+    String sourcePath, {
+    String? tempDirectoryPath,
+  }) async {
     if (!sourcePath.toLowerCase().endsWith('.wav')) return sourcePath;
-    final src = File(sourcePath);
-    if (!await src.exists()) return sourcePath;
-    final size = await src.length();
-    // Skip very large full-session WAVs (> 25 MB) to keep playback snappy.
-    if (size <= 44 || size > 25 * 1024 * 1024) return sourcePath;
+    try {
+      final src = File(sourcePath);
+      if (!await src.exists()) return sourcePath;
+      final size = await src.length();
+      // Skip very large full-session WAVs (> 25 MB) to keep playback snappy.
+      if (size <= 44 || size > 25 * 1024 * 1024) return sourcePath;
 
-    final outPath =
-        '${Directory.systemTemp.path}/chehak_play_${src.uri.pathSegments.last}';
-    return Isolate.run(() {
-      final bytes = Uint8List.fromList(src.readAsBytesSync());
-      if (bytes.length <= 44) return sourcePath;
-      // Locate the 'data' chunk safely (handles standard and extended headers).
-      var dataOffset = 12;
-      var dataSize = 0;
-      while (dataOffset + 8 <= bytes.length) {
-        final id = String.fromCharCodes(bytes.sublist(dataOffset, dataOffset + 4));
-        final chunkLen = ByteData.sublistView(bytes, dataOffset + 4, dataOffset + 8)
-            .getUint32(0, Endian.little);
-        if (id == 'data') {
-          dataOffset += 8;
-          dataSize = math.min(chunkLen, bytes.length - dataOffset);
-          break;
+      final tempDir = tempDirectoryPath ?? Directory.systemTemp.path;
+      final outPath =
+          '$tempDir${Platform.pathSeparator}chehak_play_${src.uri.pathSegments.last}';
+      return await Isolate.run(() {
+        try {
+          final bytes = Uint8List.fromList(src.readAsBytesSync());
+          if (bytes.length <= 44) return sourcePath;
+          // Locate the 'data' chunk safely (handles standard and extended headers).
+          var dataOffset = 12;
+          var dataSize = 0;
+          while (dataOffset + 8 <= bytes.length) {
+            final id = String.fromCharCodes(
+              bytes.sublist(dataOffset, dataOffset + 4),
+            );
+            final chunkLen = ByteData.sublistView(
+              bytes,
+              dataOffset + 4,
+              dataOffset + 8,
+            ).getUint32(0, Endian.little);
+            if (id == 'data') {
+              dataOffset += 8;
+              dataSize = math.min(chunkLen, bytes.length - dataOffset);
+              break;
+            }
+            dataOffset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
+          }
+          if (dataSize < 2) return sourcePath;
+
+          final pcm = ByteData.sublistView(
+            bytes,
+            dataOffset,
+            dataOffset + dataSize,
+          );
+          final sampleCount = dataSize ~/ 2;
+          var peak = 0;
+          for (var i = 0; i < sampleCount; i++) {
+            final s = pcm.getInt16(i * 2, Endian.little).abs();
+            if (s > peak) peak = s;
+          }
+          // If virtually silent (< -50 dBFS) or already loud (> -3 dBFS), skip.
+          if (peak < 100 || peak > 23000) return sourcePath;
+
+          const targetPeak = 29500.0; // ~0.90 full scale
+          final gain = math.min(targetPeak / peak, 20.0); // cap at +26 dB
+          for (var i = 0; i < sampleCount; i++) {
+            final v = (pcm.getInt16(i * 2, Endian.little) * gain)
+                .round()
+                .clamp(-32768, 32767);
+            pcm.setInt16(i * 2, v, Endian.little);
+          }
+          final out = File(outPath);
+          out.parent.createSync(recursive: true);
+          out.writeAsBytesSync(bytes, flush: true);
+          return outPath;
+        } catch (_) {
+          return sourcePath;
         }
-        dataOffset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
-      }
-      if (dataSize < 2) return sourcePath;
+      });
+    } catch (_) {
+      return sourcePath;
+    }
+  }
+}
 
-      final pcm = ByteData.sublistView(bytes, dataOffset, dataOffset + dataSize);
-      final sampleCount = dataSize ~/ 2;
-      var peak = 0;
-      for (var i = 0; i < sampleCount; i++) {
-        final s = pcm.getInt16(i * 2, Endian.little).abs();
-        if (s > peak) peak = s;
-      }
-      // If virtually silent (< -50 dBFS) or already loud (> -3 dBFS), skip.
-      if (peak < 100 || peak > 23000) return sourcePath;
+/// Incremental FLAC frame builder for mono 16-bit PCM.
+///
+/// Produces byte-identical output to [WavUtils.encodePcm16AsFlac] but lets
+/// callers stream long recordings block-by-block (capture WAV, ring buffer,
+/// worker isolate) without materializing the whole encoded file in RAM.
+class FlacFrameBuilder {
+  FlacFrameBuilder({required this.sampleRate, required int totalSamples})
+    : _totalSamples = totalSamples {
+    if (totalSamples <= fixedBlockSize) {
+      minBlockSize = math.max(16, totalSamples);
+      maxBlockSize = math.max(16, totalSamples);
+    } else {
+      maxBlockSize = fixedBlockSize;
+      final remainder = totalSamples % fixedBlockSize;
+      final lastBlockSize = remainder == 0 ? fixedBlockSize : remainder;
+      minBlockSize = math.max(16, lastBlockSize);
+    }
+  }
 
-      const targetPeak = 29500.0; // ~0.90 full scale
-      final gain = math.min(targetPeak / peak, 20.0); // cap at +26 dB
-      for (var i = 0; i < sampleCount; i++) {
-        final v = (pcm.getInt16(i * 2, Endian.little) * gain)
-            .round()
-            .clamp(-32768, 32767);
-        pcm.setInt16(i * 2, v, Endian.little);
+  static const int fixedBlockSize = 4096;
+
+  static const Map<int, int> _sampleRateCodes = {
+    88200: 0x01,
+    176400: 0x02,
+    192000: 0x03,
+    8000: 0x04,
+    16000: 0x05,
+    22050: 0x06,
+    24000: 0x07,
+    32000: 0x08,
+    44100: 0x09,
+    48000: 0x0A,
+    96000: 0x0B,
+  };
+
+  final int sampleRate;
+  final int _totalSamples;
+
+  /// Block-size range advertised in STREAMINFO (same rules the historical
+  /// whole-file encoder used).
+  late final int minBlockSize;
+  late final int maxBlockSize;
+
+  /// "fLaC" stream marker + STREAMINFO metadata block.
+  Uint8List headerBytes() {
+    const int bitsPerSample = 16;
+    const int channels = 1;
+
+    final out = BytesBuilder(copy: false);
+    // "fLaC" stream marker + last-metadata-block STREAMINFO (34 bytes).
+    out.add(const [0x66, 0x4C, 0x61, 0x43, 0x80, 0x00, 0x00, 0x22]);
+
+    final streamInfo = Uint8List(34);
+    final siData = ByteData.view(streamInfo.buffer);
+    siData.setUint16(0, minBlockSize, Endian.big);
+    siData.setUint16(2, maxBlockSize, Endian.big);
+    // Bytes 4..9 = 0 (minFrameSize/maxFrameSize unknown).
+    streamInfo[10] = (sampleRate >> 12) & 0xFF;
+    streamInfo[11] = (sampleRate >> 4) & 0xFF;
+    streamInfo[12] =
+        ((sampleRate & 0xF) << 4) |
+        (((channels - 1) & 0x7) << 1) |
+        (((bitsPerSample - 1) >> 4) & 0x1);
+    streamInfo[13] =
+        (((bitsPerSample - 1) & 0xF) << 4) | ((_totalSamples >> 32) & 0xF);
+    streamInfo[14] = (_totalSamples >> 24) & 0xFF;
+    streamInfo[15] = (_totalSamples >> 16) & 0xFF;
+    streamInfo[16] = (_totalSamples >> 8) & 0xFF;
+    streamInfo[17] = _totalSamples & 0xFF;
+    // Bytes 18..33 remain zero (uncomputed MD5 per RFC 9639).
+    out.add(streamInfo);
+    return out.toBytes();
+  }
+
+  /// Builds one complete frame (header, CRC-8, subframe, CRC-16 footer).
+  ///
+  /// [pcmBytes] holds little-endian PCM16 samples; [byteOffset] points at the
+  /// first sample of the block and [blockSamples] is the block length.
+  Uint8List buildFrame(
+    int frameIndex,
+    int blockSamples,
+    Uint8List pcmBytes,
+    int byteOffset,
+  ) {
+    final frame = BytesBuilder(copy: false);
+
+    // Frame sync (14 bits) + reserved (0) + fixed blocking strategy (0).
+    frame.addByte(0xFF);
+    frame.addByte(0xF8);
+
+    final sampleRateCode = _sampleRateCodes[sampleRate] ?? 0x00;
+
+    final isStandard4096 = blockSamples == fixedBlockSize;
+    final blockSizeCode = isStandard4096 ? 0x0C : 0x07;
+    frame.addByte((blockSizeCode << 4) | sampleRateCode);
+    // Mono (0000) + 16-bit (100) + reserved (0).
+    frame.addByte(0x08);
+
+    WavUtils._writeFlacUtf8Int(frame, frameIndex);
+    if (!isStandard4096) {
+      final bsMinusOne = blockSamples - 1;
+      frame.addByte((bsMinusOne >> 8) & 0xFF);
+      frame.addByte(bsMinusOne & 0xFF);
+    }
+
+    final headerBytes = frame.toBytes();
+    final crc8 = WavUtils._crc8Flac(headerBytes);
+    final frameWithCrc = BytesBuilder(copy: false);
+    frameWithCrc.add(headerBytes);
+    frameWithCrc.addByte(crc8);
+
+    final firstLo = pcmBytes[byteOffset];
+    final firstHi = pcmBytes[byteOffset + 1];
+    var allEqual = true;
+    for (var i = 1; i < blockSamples; i++) {
+      final idx = byteOffset + i * 2;
+      if (pcmBytes[idx] != firstLo || pcmBytes[idx + 1] != firstHi) {
+        allEqual = false;
+        break;
       }
-      File(outPath).writeAsBytesSync(bytes, flush: true);
-      return outPath;
-    });
+    }
+
+    if (allEqual) {
+      // CONSTANT subframe (type 0) + 1 big-endian int16 sample.
+      frameWithCrc.addByte(0x00);
+      frameWithCrc.addByte(firstHi);
+      frameWithCrc.addByte(firstLo);
+    } else {
+      // VERBATIM subframe (type 1 => header byte 0x02) + big-endian samples.
+      frameWithCrc.addByte(0x02);
+      final payload = Uint8List(blockSamples * 2);
+      for (var i = 0; i < blockSamples; i++) {
+        final src = byteOffset + i * 2;
+        final dst = i * 2;
+        payload[dst] = pcmBytes[src + 1];
+        payload[dst + 1] = pcmBytes[src];
+      }
+      frameWithCrc.add(payload);
+    }
+
+    final preFooter = frameWithCrc.toBytes();
+    final crc16 = WavUtils._crc16Flac(preFooter);
+    final out = BytesBuilder(copy: false);
+    out.add(preFooter);
+    out.addByte((crc16 >> 8) & 0xFF);
+    out.addByte(crc16 & 0xFF);
+    return out.toBytes();
   }
 }
 
@@ -573,6 +704,9 @@ class WavStreamWriter {
   bool _closed = false;
 
   WavStreamWriter(this.file, this.raf, this.sampleRate);
+
+  /// PCM16 data bytes written so far (excludes the 44-byte header).
+  int get dataBytes => _dataLength;
 
   Future<void> writePcm16(Uint8List pcmBytes) async {
     if (_closed || pcmBytes.isEmpty) return;

@@ -23,6 +23,10 @@ class SpectrogramProcessor {
     maxHistoryColumns,
   );
 
+  /// Optional callback invoked with each newly produced column. Workers use
+  /// it to publish spectrogram deltas instead of full history snapshots.
+  void Function(Float32List column)? onColumn;
+
   List<Float32List> get columns => _columns.toList(growable: false);
 
   void clear() {
@@ -74,5 +78,6 @@ class SpectrogramProcessor {
       _columns.removeFirst();
     }
     _columns.addLast(column);
+    onColumn?.call(column);
   }
 }
