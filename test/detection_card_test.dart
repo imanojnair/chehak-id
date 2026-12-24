@@ -29,7 +29,7 @@ void main() {
               find.byKey(const ValueKey('detection-overall-score-badge')),
             )
             .width,
-        56,
+        52,
       );
       expect(
         tester
@@ -37,7 +37,7 @@ void main() {
               find.byKey(const ValueKey('detection-overall-score-badge')),
             )
             .height,
-        48,
+        52,
       );
     },
   );

@@ -45,13 +45,13 @@ class DetectionCard extends StatelessWidget {
           children: [
             Container(
               key: const ValueKey('detection-overall-score-badge'),
-              width: 56,
-              height: 48,
+              width: 52,
+              height: 52,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: badgeColor.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: badgeColor.withValues(alpha: 0.65)),
+                color: badgeColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: badgeColor.withValues(alpha: 0.22)),
               ),
               child: Text(
                 '$pct%',
