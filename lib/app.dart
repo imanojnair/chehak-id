@@ -127,24 +127,34 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       selected: index == 0,
                       tokens: tokens,
                       onTap: () => selectTab(0),
-                      iconBuilder: (color) =>
-                          _LiveWaveformMicIcon(color: color),
+                      iconBuilder: (color, selected) =>
+                          _LiveWaveformMicIcon(color: color, filled: selected),
                     ),
                     _NavItem(
                       label: 'Field Log',
                       selected: index == 1,
                       tokens: tokens,
                       onTap: () => selectTab(1),
-                      iconBuilder: (color) =>
-                          Icon(Icons.article_outlined, size: 23, color: color),
+                      iconBuilder: (color, selected) => Icon(
+                        selected
+                            ? Icons.article_rounded
+                            : Icons.article_outlined,
+                        size: 23,
+                        color: color,
+                      ),
                     ),
                     _NavItem(
                       label: 'Settings',
                       selected: index == 2,
                       tokens: tokens,
                       onTap: () => selectTab(2),
-                      iconBuilder: (color) =>
-                          Icon(Icons.settings_outlined, size: 23, color: color),
+                      iconBuilder: (color, selected) => Icon(
+                        selected
+                            ? Icons.settings_rounded
+                            : Icons.settings_outlined,
+                        size: 23,
+                        color: color,
+                      ),
                     ),
                   ],
                 ),
@@ -162,7 +172,7 @@ class _NavItem extends StatelessWidget {
   final bool selected;
   final ChehakTokens tokens;
   final VoidCallback onTap;
-  final Widget Function(Color color) iconBuilder;
+  final Widget Function(Color color, bool selected) iconBuilder;
 
   const _NavItem({
     required this.label,
@@ -176,6 +186,9 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final iconColor = selected ? tokens.accent : tokens.mutedSoft;
     final labelColor = selected ? tokens.text : tokens.mutedSoft;
+    final activeFill = Theme.of(context).brightness == Brightness.dark
+        ? tokens.accentSoft
+        : const Color(0xFFDCECE1);
 
     return Expanded(
       child: InkWell(
@@ -188,22 +201,14 @@ class _NavItem extends StatelessWidget {
           curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            color: selected
-                ? tokens.accentSoft.withValues(alpha: 0.68)
-                : Colors.transparent,
-            border: selected
-                ? Border.all(
-                    color: tokens.accent.withValues(alpha: 0.24),
-                    width: 0.9,
-                  )
-                : null,
+            color: selected ? activeFill : Colors.transparent,
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               SizedBox(
                 height: 24,
-                child: Center(child: iconBuilder(iconColor)),
+                child: Center(child: iconBuilder(iconColor, selected)),
               ),
               const SizedBox(height: 3),
               Text(
@@ -228,8 +233,9 @@ class _NavItem extends StatelessWidget {
 /// Custom mic + symmetric soundwave bars icon matching the Live ID tab artwork.
 class _LiveWaveformMicIcon extends StatelessWidget {
   final Color color;
+  final bool filled;
 
-  const _LiveWaveformMicIcon({required this.color});
+  const _LiveWaveformMicIcon({required this.color, this.filled = true});
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +247,11 @@ class _LiveWaveformMicIcon extends StatelessWidget {
         const SizedBox(width: 2),
         _waveBar(12, color),
         const SizedBox(width: 1),
-        Icon(Icons.mic_rounded, size: 22, color: color),
+        Icon(
+          filled ? Icons.mic_rounded : Icons.mic_none_rounded,
+          size: 22,
+          color: color,
+        ),
         const SizedBox(width: 1),
         _waveBar(12, color),
         const SizedBox(width: 2),
