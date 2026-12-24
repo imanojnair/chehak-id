@@ -300,6 +300,13 @@ class _ActiveMonitoringScreenState
 
     final rhythmShort =
         '${_fmtSecShort(cfg.cycleDurationSeconds)} on / ${cfg.restDurationSeconds == 0 ? "no rest" : "${_fmtSecShort(cfg.restDurationSeconds)} off"}';
+    final scheduleLabel = switch (cfg.scheduleType) {
+      ScheduleType.untilStopped => 'Continuous',
+      ScheduleType.fixedPeriod => 'Fixed window',
+      ScheduleType.sunriseSunset =>
+        cfg.endSolarEvent == SolarEvent.sunset ? 'All Day' : 'Dawn Chorus',
+    };
+    final planCaption = '$scheduleLabel • $rhythmShort';
     final hasCoords = settings.latitude != null && settings.longitude != null;
     final locationLabel = hasCoords
         ? '${settings.latitude!.toStringAsFixed(3)}, ${settings.longitude!.toStringAsFixed(3)}'
@@ -309,98 +316,106 @@ class _ActiveMonitoringScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Panel 2: Fixed-height Hero Card (Phase Countdown, exact same footprint)
+        // Panel 2: Compact Hero Card (Phase Countdown)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: Card(
             clipBehavior: Clip.antiAlias,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
-                  height: _heroBodyHeight,
-                  width: double.infinity,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 16,
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: badgeBg,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (isListening) ...[
-                                _PulsingDot(color: tokens.accent),
-                                const SizedBox(width: 7),
-                              ] else ...[
-                                Icon(icon, size: 14, color: badgeFg),
-                                const SizedBox(width: 6),
-                              ],
-                              Text(
-                                badgeLabel,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: badgeFg,
-                                ),
-                              ),
-                            ],
-                          ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
                         ),
-                        const SizedBox(height: 14),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isListening) ...[
+                              _PulsingDot(color: tokens.accent),
+                              const SizedBox(width: 7),
+                            ] else ...[
+                              Icon(icon, size: 14, color: badgeFg),
+                              const SizedBox(width: 6),
+                            ],
+                            Text(
+                              badgeLabel,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: badgeFg,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 9),
+                      Text(
+                        eyebrowLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                          color: tokens.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _fmtClock(monitor.phaseRemaining),
+                        style: TextStyle(
+                          fontSize: 42,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.text,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          height: 1.0,
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      if (isWaiting && startTargetLabel != null)
                         Text(
-                          eyebrowLabel,
+                          startTargetLabel,
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
                             color: tokens.muted,
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _fmtClock(monitor.phaseRemaining),
-                          style: TextStyle(
-                            fontSize: 42,
-                            fontWeight: FontWeight.w700,
-                            color: tokens.text,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            height: 1.05,
+                        )
+                      else if (phaseProgress != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: phaseProgress,
+                            minHeight: 5,
+                            backgroundColor: tokens.borderStrong,
+                            valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        if (isWaiting && startTargetLabel != null)
-                          Text(
-                            startTargetLabel,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: tokens.muted,
-                            ),
-                          )
-                        else if (phaseProgress != null)
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: phaseProgress,
-                              minHeight: 5,
-                              backgroundColor: tokens.surfaceTint,
-                              valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
-                            ),
-                          ),
-                      ],
-                    ),
+                      const SizedBox(height: 6),
+                      Text(
+                        planCaption,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Divider(height: 1, color: tokens.border),
@@ -412,6 +427,7 @@ class _ActiveMonitoringScreenState
                   trailingText: plannedCycles != null
                       ? 'Cycle $cycleCount/$plannedCycles'
                       : 'Cycle $cycleCount',
+                  verticalPadding: 7,
                 ),
               ],
             ),
@@ -570,6 +586,7 @@ class _HeroFooterBar extends StatelessWidget {
   final int species;
   final IconData trailingIcon;
   final String trailingText;
+  final double verticalPadding;
 
   const _HeroFooterBar({
     required this.tokens,
@@ -577,12 +594,13 @@ class _HeroFooterBar extends StatelessWidget {
     required this.species,
     required this.trailingIcon,
     required this.trailingText,
+    this.verticalPadding = 11,
   });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: verticalPadding),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Row(

@@ -1,0 +1,138 @@
+import 'package:chehak_app/core/models/app_settings.dart';
+import 'package:chehak_app/core/models/schedule_config.dart';
+import 'package:chehak_app/core/theme/app_theme.dart';
+import 'package:chehak_app/state/app_providers.dart';
+import 'package:chehak_app/ui/screens/active_monitoring_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _FakeScheduleConfigNotifier extends ScheduleConfigNotifier {
+  final ScheduleConfig current;
+  _FakeScheduleConfigNotifier(this.current);
+
+  @override
+  Future<ScheduleConfig> build() async => current;
+}
+
+class _FakeAppSettingsNotifier extends AppSettingsNotifier {
+  final AppSettings current;
+  _FakeAppSettingsNotifier(this.current);
+
+  @override
+  Future<AppSettings> build() async => current;
+}
+
+class _FakeScheduledController extends ScheduledController {
+  final ScheduledMonitorState current;
+  _FakeScheduledController(this.current);
+
+  @override
+  ScheduledMonitorState build() => current;
+}
+
+void main() {
+  testWidgets(
+    'Active Auto ID compacts the hero card, adds the plan caption, and darkens the progress track',
+    (tester) async {
+      const cfg = ScheduleConfig(
+        scheduleType: ScheduleType.untilStopped,
+        cycleDurationSeconds: 300,
+        restDurationSeconds: 300,
+      );
+      const state = ScheduledMonitorState(
+        phase: ScheduledPhase.listeningCycle,
+        phaseRemaining: Duration(minutes: 4, seconds: 22),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleConfigProvider.overrideWith(
+              () => _FakeScheduleConfigNotifier(cfg),
+            ),
+            appSettingsProvider.overrideWith(
+              () => _FakeAppSettingsNotifier(const AppSettings()),
+            ),
+            scheduledControllerProvider.overrideWith(
+              () => _FakeScheduledController(state),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ActiveMonitoringScreen(
+                mode: ActiveMonitorMode.auto,
+                batteryOptIgnored: true,
+                onFixBatteryOpt: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Listening'), findsOneWidget);
+      expect(find.text('CYCLE ENDS IN'), findsOneWidget);
+      expect(find.text('04:22'), findsOneWidget);
+      expect(find.text('Continuous • 5m on / 5m off'), findsOneWidget);
+      expect(find.text('Cycle 1'), findsOneWidget);
+
+      final progress = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progress.backgroundColor, ChehakTokens.light.borderStrong);
+
+      // The old fixed 196dp body + footer + outer padding measured ~235dp.
+      expect(tester.getSize(find.byType(Card)).height, lessThan(200));
+    },
+  );
+
+  testWidgets(
+    'Active Auto ID waiting hero keeps the compact layout and plan caption',
+    (tester) async {
+      const cfg = ScheduleConfig(
+        scheduleType: ScheduleType.untilStopped,
+        cycleDurationSeconds: 300,
+        restDurationSeconds: 300,
+      );
+      const state = ScheduledMonitorState(
+        phase: ScheduledPhase.waitingWindow,
+        phaseRemaining: Duration(minutes: 10),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleConfigProvider.overrideWith(
+              () => _FakeScheduleConfigNotifier(cfg),
+            ),
+            appSettingsProvider.overrideWith(
+              () => _FakeAppSettingsNotifier(const AppSettings()),
+            ),
+            scheduledControllerProvider.overrideWith(
+              () => _FakeScheduledController(state),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ActiveMonitoringScreen(
+                mode: ActiveMonitorMode.auto,
+                batteryOptIgnored: true,
+                onFixBatteryOpt: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('STARTS IN'), findsOneWidget);
+      expect(find.text('Continuous • 5m on / 5m off'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

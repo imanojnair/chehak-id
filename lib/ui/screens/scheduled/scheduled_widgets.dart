@@ -208,7 +208,7 @@ class _ActiveMonitoringDashboard extends StatelessWidget {
                         child: LinearProgressIndicator(
                           value: phaseProgress,
                           minHeight: 5,
-                          backgroundColor: tokens.surfaceTint,
+                          backgroundColor: tokens.borderStrong,
                           valueColor: AlwaysStoppedAnimation<Color>(badgeFg),
                         ),
                       ),
