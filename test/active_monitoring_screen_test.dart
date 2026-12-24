@@ -1,4 +1,5 @@
 import 'package:chehak_app/core/models/app_settings.dart';
+import 'package:chehak_app/core/models/bird_detection.dart';
 import 'package:chehak_app/core/models/schedule_config.dart';
 import 'package:chehak_app/core/theme/app_theme.dart';
 import 'package:chehak_app/state/app_providers.dart';
@@ -30,6 +31,14 @@ class _FakeScheduledController extends ScheduledController {
 
   @override
   ScheduledMonitorState build() => current;
+}
+
+class _FakeLiveController extends LiveController {
+  final LiveListeningState current;
+  _FakeLiveController(this.current);
+
+  @override
+  LiveListeningState build() => current;
 }
 
 void main() {
@@ -91,8 +100,33 @@ void main() {
   );
 
   testWidgets(
-    'Active Live ID hides the spectrogram when the setting is disabled',
+    'Active Live ID replaces the spectrogram with a status hero card when disabled',
     (tester) async {
+      final detections = [
+        BirdDetection(
+          id: 'd1',
+          sessionId: 's1',
+          labelIndex: 1,
+          scientificName: 'Corvus splendens',
+          commonName: 'House Crow',
+          confidence: 0.9,
+          rawConfidence: 0.9,
+          timestamp: DateTime(2026, 12, 24, 10),
+          offsetSeconds: 4,
+        ),
+        BirdDetection(
+          id: 'd2',
+          sessionId: 's1',
+          labelIndex: 1,
+          scientificName: 'Corvus splendens',
+          commonName: 'House Crow',
+          confidence: 0.8,
+          rawConfidence: 0.8,
+          timestamp: DateTime(2026, 12, 24, 10, 0, 10),
+          offsetSeconds: 14,
+        ),
+      ];
+
       Future<void> pumpWith({required bool showSpectrogram}) async {
         await tester.pumpWidget(
           ProviderScope(
@@ -101,6 +135,17 @@ void main() {
               appSettingsProvider.overrideWith(
                 () => _FakeAppSettingsNotifier(
                   AppSettings(showSpectrogram: showSpectrogram),
+                ),
+              ),
+              liveControllerProvider.overrideWith(
+                () => _FakeLiveController(
+                  LiveListeningState(
+                    isListening: true,
+                    elapsed: const Duration(minutes: 1, seconds: 23),
+                    detections: detections,
+                    statusMessage: 'Listening at 32 kHz mono...',
+                    inferenceStatus: 'Mic active • BirdNET+ V3.0.1 running',
+                  ),
                 ),
               ),
             ],
@@ -122,10 +167,18 @@ void main() {
 
       await pumpWith(showSpectrogram: true);
       expect(find.byType(ScrollingSpectrogram), findsOneWidget);
+      expect(find.text('ELAPSED'), findsNothing);
+      // Spectrogram mode keeps elapsed time in the footer.
+      expect(find.text('01:23'), findsOneWidget);
 
       await pumpWith(showSpectrogram: false);
       expect(find.byType(ScrollingSpectrogram), findsNothing);
-      expect(find.text('0 detections'), findsOneWidget);
+      expect(find.text('Listening'), findsOneWidget);
+      expect(find.text('ELAPSED'), findsOneWidget);
+      expect(find.text('01:23'), findsOneWidget);
+      expect(find.text('Listening at 32 kHz mono...'), findsOneWidget);
+      expect(find.text('2 detections'), findsOneWidget);
+      expect(find.text('1 species'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

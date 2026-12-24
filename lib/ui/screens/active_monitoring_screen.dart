@@ -168,13 +168,20 @@ class _ActiveMonitoringScreenState
                     ),
                   ),
                   Divider(height: 1, color: tokens.border),
+                ] else ...[
+                  _LiveStatusHero(tokens: tokens, live: live),
+                  Divider(height: 1, color: tokens.border),
                 ],
                 _HeroFooterBar(
                   tokens: tokens,
                   detections: live.detections.length,
                   species: speciesCount,
-                  trailingIcon: Icons.schedule_rounded,
-                  trailingText: _fmtClock(live.elapsed),
+                  trailingIcon: settings.showSpectrogram
+                      ? Icons.schedule_rounded
+                      : null,
+                  trailingText: settings.showSpectrogram
+                      ? _fmtClock(live.elapsed)
+                      : null,
                 ),
               ],
             ),
@@ -186,7 +193,8 @@ class _ActiveMonitoringScreenState
           child: _DetectionsList(
             detections: live.detections,
             tokens: tokens,
-            geoFilterEnabled: settings.locationFilterMode != LocationFilterMode.off,
+            geoFilterEnabled:
+                settings.locationFilterMode != LocationFilterMode.off,
             playingId: _playingId,
             onPlay: live.isListening ? null : _togglePlayClip,
             emptyText: live.isStarting
@@ -234,39 +242,43 @@ class _ActiveMonitoringScreenState
     final plannedCycles = _estimatePlannedCycles(cfg, settings);
     final cycleCount = monitor.cycles.length + (isListening ? 1 : 0);
 
-    final (String badgeLabel, Color badgeBg, Color badgeFg, IconData icon) =
-        switch (monitor.phase) {
-          ScheduledPhase.listeningCycle => (
-            'Listening',
-            tokens.accentSoft,
-            tokens.accentText,
-            Icons.mic_rounded,
-          ),
-          ScheduledPhase.resting => (
-            'Resting',
-            tokens.infoBg,
-            tokens.infoFg,
-            Icons.bedtime_outlined,
-          ),
-          ScheduledPhase.waitingWindow => (
-            'Waiting',
-            tokens.warningBg,
-            tokens.warningFg,
-            Icons.schedule_rounded,
-          ),
-          ScheduledPhase.finalizing => (
-            'Finalising',
-            tokens.infoBg,
-            tokens.infoFg,
-            Icons.cloud_upload_outlined,
-          ),
-          ScheduledPhase.idle => (
-            'Idle',
-            tokens.surfaceTint,
-            tokens.muted,
-            Icons.pause_rounded,
-          ),
-        };
+    final (
+      String badgeLabel,
+      Color badgeBg,
+      Color badgeFg,
+      IconData icon,
+    ) = switch (monitor.phase) {
+      ScheduledPhase.listeningCycle => (
+        'Listening',
+        tokens.accentSoft,
+        tokens.accentText,
+        Icons.mic_rounded,
+      ),
+      ScheduledPhase.resting => (
+        'Resting',
+        tokens.infoBg,
+        tokens.infoFg,
+        Icons.bedtime_outlined,
+      ),
+      ScheduledPhase.waitingWindow => (
+        'Waiting',
+        tokens.warningBg,
+        tokens.warningFg,
+        Icons.schedule_rounded,
+      ),
+      ScheduledPhase.finalizing => (
+        'Finalising',
+        tokens.infoBg,
+        tokens.infoFg,
+        Icons.cloud_upload_outlined,
+      ),
+      ScheduledPhase.idle => (
+        'Idle',
+        tokens.surfaceTint,
+        tokens.muted,
+        Icons.pause_rounded,
+      ),
+    };
 
     final eyebrowLabel = switch (monitor.phase) {
       ScheduledPhase.waitingWindow => 'STARTS IN',
@@ -296,7 +308,8 @@ class _ActiveMonitoringScreenState
           cfg.cycleDurationSeconds - monitor.phaseRemaining.inSeconds;
       phaseProgress = (elapsed / cfg.cycleDurationSeconds).clamp(0.0, 1.0);
     } else if (isResting && cfg.restDurationSeconds > 0) {
-      final elapsed = cfg.restDurationSeconds - monitor.phaseRemaining.inSeconds;
+      final elapsed =
+          cfg.restDurationSeconds - monitor.phaseRemaining.inSeconds;
       phaseProgress = (elapsed / cfg.restDurationSeconds).clamp(0.0, 1.0);
     }
 
@@ -582,20 +595,145 @@ class _ActiveMonitoringScreenState
   }
 }
 
+class _LiveStatusHero extends StatelessWidget {
+  final ChehakTokens tokens;
+  final LiveListeningState live;
+
+  const _LiveStatusHero({required this.tokens, required this.live});
+
+  @override
+  Widget build(BuildContext context) {
+    final inputProblem =
+        live.inferenceStatus == 'Microphone input issue' ||
+        live.inferenceStatus == 'Changing microphone input' ||
+        live.inferenceStatus == 'Stream error' ||
+        live.inferenceStatus == 'Stream ended' ||
+        live.inferenceStatus == 'Microphone error';
+    final modelError =
+        live.inferenceStatus == 'Error' ||
+        live.inferenceStatus == 'Inference error';
+
+    final (
+      String badgeLabel,
+      Color badgeBg,
+      Color badgeFg,
+      IconData badgeIcon,
+    ) = modelError || inputProblem
+        ? (
+            modelError ? 'Error' : 'Input issue',
+            tokens.dangerBg,
+            tokens.dangerFg,
+            Icons.warning_amber_rounded,
+          )
+        : live.isStarting
+        ? (
+            'Starting',
+            tokens.warningBg,
+            tokens.warningFg,
+            Icons.hourglass_top_rounded,
+          )
+        : live.isPaused
+        ? ('Paused', tokens.infoBg, tokens.infoFg, Icons.pause_rounded)
+        : live.isListening
+        ? ('Listening', tokens.accentSoft, tokens.accentText, Icons.mic_rounded)
+        : ('Standby', tokens.surfaceTint, tokens.muted, Icons.mic_none_rounded);
+
+    final isLive = live.isListening && !live.isPaused;
+    final statusCaption =
+        live.statusMessage ??
+        (live.isStarting
+            ? 'Preparing microphone and model…'
+            : live.isPaused
+            ? 'Listening paused'
+            : live.isListening
+            ? 'Listening at 32 kHz mono'
+            : 'Listening not active');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: badgeBg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isLive) ...[
+                  _PulsingDot(color: tokens.accent),
+                  const SizedBox(width: 7),
+                ] else ...[
+                  Icon(badgeIcon, size: 14, color: badgeFg),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  badgeLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: badgeFg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 9),
+          Text(
+            'ELAPSED',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: tokens.muted,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            _ActiveMonitoringScreenState._fmtClock(live.elapsed),
+            style: TextStyle(
+              fontSize: 42,
+              fontWeight: FontWeight.w700,
+              color: tokens.text,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              height: 1.0,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            statusCaption,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: tokens.muted,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _HeroFooterBar extends StatelessWidget {
   final ChehakTokens tokens;
   final int detections;
   final int species;
-  final IconData trailingIcon;
-  final String trailingText;
+  final IconData? trailingIcon;
+  final String? trailingText;
   final double verticalPadding;
 
   const _HeroFooterBar({
     required this.tokens,
     required this.detections,
     required this.species,
-    required this.trailingIcon,
-    required this.trailingText,
+    this.trailingIcon,
+    this.trailingText,
     this.verticalPadding = 11,
   });
 
@@ -635,23 +773,25 @@ class _HeroFooterBar extends StatelessWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Text(
-                '•',
-                style: TextStyle(fontSize: 13, color: tokens.muted),
+            if (trailingIcon != null && trailingText != null) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  '•',
+                  style: TextStyle(fontSize: 13, color: tokens.muted),
+                ),
               ),
-            ),
-            Icon(trailingIcon, size: 15, color: tokens.muted),
-            const SizedBox(width: 5),
-            Text(
-              trailingText,
-              style: TextStyle(
-                fontSize: 13,
-                color: tokens.text,
-                fontFeatures: const [FontFeature.tabularFigures()],
+              Icon(trailingIcon, size: 15, color: tokens.muted),
+              const SizedBox(width: 5),
+              Text(
+                trailingText!,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: tokens.text,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
