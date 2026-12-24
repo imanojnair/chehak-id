@@ -27,6 +27,7 @@ import '../services/database_service.dart';
 import '../services/device_health_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
+import '../services/permission_service.dart';
 import '../services/scheduler_service.dart';
 import '../services/settings_storage.dart';
 import '../services/solar_calculator.dart';
@@ -424,6 +425,8 @@ class LiveController extends Notifier<LiveListeningState> {
   AudioWorkerService get _worker => ref.read(audioWorkerProvider);
 
   static const int _captureSampleRate = 48000;
+  bool _appActive = true;
+  bool _showSpectrogram = true;
   bool _spectrogramRenderingEnabled = true;
   bool _inferencing = false;
   double _activeInferenceRateHz = 1.0;
@@ -454,10 +457,18 @@ class LiveController extends Notifier<LiveListeningState> {
   @override
   LiveListeningState build() {
     ref.onDispose(_cleanupResources);
+    _showSpectrogram =
+        ref.read(appSettingsProvider).value?.showSpectrogram ?? true;
+    _spectrogramRenderingEnabled = _appActive && _showSpectrogram;
     ref.listen<AsyncValue<AppSettings>>(appSettingsProvider, (_, next) {
-      final rate = next.value?.inferenceRateHz;
-      if (rate != null &&
-          state.isListening &&
+      final settings = next.value;
+      if (settings == null) return;
+      if (settings.showSpectrogram != _showSpectrogram) {
+        _showSpectrogram = settings.showSpectrogram;
+        _syncSpectrogramRendering();
+      }
+      final rate = settings.inferenceRateHz;
+      if (state.isListening &&
           (rate - _activeInferenceRateHz).abs() > 1e-3) {
         _scheduleInferenceTimer(rate);
       }
@@ -501,7 +512,7 @@ class LiveController extends Notifier<LiveListeningState> {
     );
 
     try {
-      final micStatus = await Permission.microphone.request();
+      final micStatus = await PermissionService.instance.ensureMicrophone();
       if (!micStatus.isGranted) {
         state = state.copyWith(
           isStarting: false,
@@ -511,11 +522,13 @@ class LiveController extends Notifier<LiveListeningState> {
         return;
       }
 
-      await Permission.notification.request();
+      await PermissionService.instance.ensureNotification();
       await ref.read(birdNetInitProvider.future);
 
       final settings =
           ref.read(appSettingsProvider).value ?? const AppSettings();
+      _showSpectrogram = settings.showSpectrogram;
+      _spectrogramRenderingEnabled = _appActive && _showSpectrogram;
       final sessionId = _uuid.v4();
       final now = DateTime.now();
       _sessionId = sessionId;
@@ -785,11 +798,27 @@ class LiveController extends Notifier<LiveListeningState> {
   }
 
   void setSpectrogramRenderingEnabled(bool enabled) {
-    if (_spectrogramRenderingEnabled == enabled) return;
-    _spectrogramRenderingEnabled = enabled;
-    // While rendering is off (e.g. app backgrounded), the worker suppresses
-    // spectrogram/level publishing so hidden screens are not rebuilt.
-    unawaited(_worker.setSpectrogramEnabled(enabled));
+    _appActive = enabled;
+    _syncSpectrogramRendering();
+  }
+
+  void _syncSpectrogramRendering() {
+    final effective = _appActive && _showSpectrogram;
+    if (_spectrogramRenderingEnabled == effective) return;
+    _spectrogramRenderingEnabled = effective;
+    if (!effective) {
+      _liveColumns.clear();
+      if (state.spectrogramColumns.isNotEmpty) {
+        state = state.copyWith(spectrogramColumns: const []);
+      }
+    }
+    // While rendering is off (app backgrounded or setting disabled), the
+    // worker suppresses spectrogram computation/publishing so hidden screens
+    // are not rebuilt. A session that starts later picks up the flag from
+    // [startListening], so only notify an already-running worker here.
+    if (state.isListening || state.isStarting) {
+      unawaited(_worker.setSpectrogramEnabled(effective));
+    }
   }
 
   void resetBoard() {
@@ -1211,14 +1240,14 @@ class ScheduledController extends Notifier<ScheduledMonitorState> {
   Future<void> startScheduledSession(ScheduleConfig config) async {
     if (state.isRunning) return;
 
-    final mic = await Permission.microphone.request();
+    final mic = await PermissionService.instance.ensureMicrophone();
     if (!mic.isGranted) {
       state = state.copyWith(
         statusText: 'Microphone permission required to start Scheduled ID.',
       );
       return;
     }
-    await Permission.notification.request();
+    await PermissionService.instance.ensureNotification();
     await ref.read(birdNetInitProvider.future);
 
     var settings = ref.read(appSettingsProvider).value ?? const AppSettings();

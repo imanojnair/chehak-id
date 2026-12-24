@@ -3,6 +3,7 @@ import 'package:chehak_app/core/models/schedule_config.dart';
 import 'package:chehak_app/core/theme/app_theme.dart';
 import 'package:chehak_app/state/app_providers.dart';
 import 'package:chehak_app/ui/screens/active_monitoring_screen.dart';
+import 'package:chehak_app/ui/widgets/spectrogram_widget.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -86,6 +87,46 @@ void main() {
 
       // The old fixed 196dp body + footer + outer padding measured ~235dp.
       expect(tester.getSize(find.byType(Card)).height, lessThan(200));
+    },
+  );
+
+  testWidgets(
+    'Active Live ID hides the spectrogram when the setting is disabled',
+    (tester) async {
+      Future<void> pumpWith({required bool showSpectrogram}) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              appSettingsProvider.overrideWith(
+                () => _FakeAppSettingsNotifier(
+                  AppSettings(showSpectrogram: showSpectrogram),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: ActiveMonitoringScreen(
+                  mode: ActiveMonitorMode.live,
+                  batteryOptIgnored: true,
+                  onFixBatteryOpt: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      await pumpWith(showSpectrogram: true);
+      expect(find.byType(ScrollingSpectrogram), findsOneWidget);
+
+      await pumpWith(showSpectrogram: false);
+      expect(find.byType(ScrollingSpectrogram), findsNothing);
+      expect(find.text('0 detections'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 

@@ -155,18 +155,20 @@ class _ActiveMonitoringScreenState
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
-                  height: _heroBodyHeight,
-                  width: double.infinity,
-                  child: RepaintBoundary(
-                    child: ScrollingSpectrogram(
-                      columns: live.spectrogramColumns,
-                      isListening: live.isListening,
-                      levelDb: live.levelDb,
+                if (settings.showSpectrogram) ...[
+                  SizedBox(
+                    height: _heroBodyHeight,
+                    width: double.infinity,
+                    child: RepaintBoundary(
+                      child: ScrollingSpectrogram(
+                        columns: live.spectrogramColumns,
+                        isListening: live.isListening,
+                        levelDb: live.levelDb,
+                      ),
                     ),
                   ),
-                ),
-                Divider(height: 1, color: tokens.border),
+                  Divider(height: 1, color: tokens.border),
+                ],
                 _HeroFooterBar(
                   tokens: tokens,
                   detections: live.detections.length,

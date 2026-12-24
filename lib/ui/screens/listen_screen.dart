@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/models/schedule_config.dart';
 import '../../core/theme/app_theme.dart';
+import '../../services/permission_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
@@ -54,29 +55,11 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
 
   Future<void> _requestLaunchPermissions() async {
     try {
-      final mic = await Permission.microphone.status;
-      if (mic.isDenied) {
-        await Permission.microphone.request();
-      }
+      final result = await PermissionService.instance.requestOnLaunch();
       if (!mounted) return;
-
-      final loc = await Permission.locationWhenInUse.status;
-      if (loc.isDenied) {
-        final res = await Permission.locationWhenInUse.request();
-        if (res.isGranted && mounted) {
-          unawaited(ref.read(appSettingsProvider.notifier).refreshLocation());
-        }
-      } else if (loc.isGranted && mounted) {
+      if (result.locationGranted) {
         unawaited(ref.read(appSettingsProvider.notifier).refreshLocation());
       }
-      if (!mounted) return;
-
-      final notif = await Permission.notification.status;
-      if (notif.isDenied) {
-        await Permission.notification.request();
-      }
-    } catch (_) {
-      // Unsupported on non-Android platforms or headless tests.
     } finally {
       if (mounted) await _checkPermissions();
     }
