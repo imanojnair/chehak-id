@@ -1,10 +1,12 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/bird_detection.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
+import '../../state/app_providers.dart';
 
-class DetectionCard extends StatelessWidget {
+class DetectionCard extends ConsumerStatefulWidget {
   final BirdDetection detection;
   final bool showTimestamp;
   final bool showOffset;
@@ -23,15 +25,42 @@ class DetectionCard extends StatelessWidget {
   });
 
   @override
+  ConsumerState<DetectionCard> createState() => _DetectionCardState();
+}
+
+class _DetectionCardState extends ConsumerState<DetectionCard> {
+  static const _birdLogoAsset = 'assets/images/chehak_logo.png';
+
+  @override
+  void initState() {
+    super.initState();
+    _requestThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(covariant DetectionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.detection.scientificName != widget.detection.scientificName) {
+      _requestThumbnail();
+    }
+  }
+
+  void _requestThumbnail() {
+    final scientificName = widget.detection.scientificName;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(birdThumbnailServiceProvider).requestThumbnail(scientificName);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final scoreColors =
-        Theme.of(context).extension<ScoreColors>() ?? ScoreColors.light;
-    final badgeColor = scoreColors.forScore(detection.confidence);
-    final pct = (detection.confidence * 100).round();
+    final service = ref.watch(birdThumbnailServiceProvider);
+    final detection = widget.detection;
     final modelPct = (detection.rawConfidence * 100).round();
-    final geoLabel = !geoFilterEnabled
+    final geoLabel = !widget.geoFilterEnabled
         ? 'Geo off'
         : detection.geoScore == null
         ? 'Geo unavailable'
@@ -43,25 +72,39 @@ class DetectionCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
-            Container(
-              key: const ValueKey('detection-overall-score-badge'),
-              width: 52,
-              height: 52,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: badgeColor.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: badgeColor.withValues(alpha: 0.22)),
-              ),
-              child: Text(
-                '$pct%',
-                style: TextStyle(
-                  color: badgeColor,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
+            ListenableBuilder(
+              listenable: service,
+              builder: (context, _) {
+                final file = service.cachedFileFor(detection.scientificName);
+                return Container(
+                  key: const ValueKey('detection-species-thumbnail'),
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: tokens.accentSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: tokens.accent.withValues(alpha: 0.22),
+                      width: 0.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: file == null
+                      ? _logoPlaceholder()
+                      : Image.file(
+                          file,
+                          key: const ValueKey(
+                            'detection-species-thumbnail-image',
+                          ),
+                          width: 68,
+                          height: 68,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.center,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) => _logoPlaceholder(),
+                        ),
+                );
+              },
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -87,7 +130,7 @@ class DetectionCard extends StatelessWidget {
                     runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (showTimestamp)
+                      if (widget.showTimestamp)
                         Text(
                           formatSessionTimeWithSeconds(
                             context,
@@ -95,7 +138,7 @@ class DetectionCard extends StatelessWidget {
                           ),
                           style: _metaStyle(tokens),
                         ),
-                      if (showOffset)
+                      if (widget.showOffset)
                         Text(
                           '@ ${_formatOffset(detection.offsetSeconds)}',
                           style: _metaStyle(tokens),
@@ -110,12 +153,12 @@ class DetectionCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (onPlay != null)
+            if (widget.onPlay != null)
               IconButton(
-                onPressed: onPlay,
-                tooltip: isPlaying ? 'Pause audio' : 'Play audio',
+                onPressed: widget.onPlay,
+                tooltip: widget.isPlaying ? 'Pause audio' : 'Play audio',
                 icon: Icon(
-                  isPlaying
+                  widget.isPlaying
                       ? Icons.pause_circle_outline_rounded
                       : Icons.play_circle_outline_rounded,
                   size: 30,
@@ -125,6 +168,17 @@ class DetectionCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _logoPlaceholder() {
+    return Image.asset(
+      _birdLogoAsset,
+      key: const ValueKey('detection-species-thumbnail-placeholder'),
+      width: 68,
+      height: 68,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.medium,
     );
   }
 

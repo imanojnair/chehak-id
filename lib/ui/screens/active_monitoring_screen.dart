@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/bird_detection.dart';
@@ -12,6 +13,7 @@ import '../../core/models/schedule_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
 import '../../services/solar_calculator.dart';
+import '../../services/wav_utils.dart';
 import '../../state/app_providers.dart';
 import '../widgets/detection_card.dart';
 import '../widgets/mini_bird_icon.dart';
@@ -74,7 +76,16 @@ class _ActiveMonitoringScreenState
         }
       });
       setState(() => _playingId = id);
-      await player.setFilePath(clipPath);
+      await player.setVolume(1.0);
+      String? tempDirPath;
+      try {
+        tempDirPath = (await getTemporaryDirectory()).path;
+      } catch (_) {}
+      final playPath = await WavUtils.prepareLoudPlaybackPath(
+        clipPath,
+        tempDirectoryPath: tempDirPath,
+      );
+      await player.setFilePath(playPath);
       await player.play();
     } catch (_) {
       if (mounted) setState(() => _playingId = null);
@@ -123,6 +134,22 @@ class _ActiveMonitoringScreenState
     _speciesSource = detections;
     _speciesCount = detections.map((d) => d.scientificName).toSet().length;
     return _speciesCount;
+  }
+
+  /// Maps detections from the last ~3.84s (240 columns × 16ms hop) onto
+  /// normalized [0.0..1.0] positions along the scrolling spectrogram's x-axis.
+  static List<double> _recentDetectionMarkers(List<BirdDetection> detections) {
+    if (detections.isEmpty) return const [];
+    const windowMs = 3840.0;
+    final now = DateTime.now();
+    final markers = <double>[];
+    for (final d in detections) {
+      final ageMs = now.difference(d.timestamp).inMilliseconds;
+      if (ageMs < 0) continue;
+      if (ageMs > windowMs) break;
+      markers.add((1.0 - (ageMs / windowMs)).clamp(0.0, 1.0));
+    }
+    return markers;
   }
 
   @override
@@ -220,6 +247,9 @@ class _ActiveMonitoringScreenState
                     child: RepaintBoundary(
                       child: ScrollingSpectrogram(
                         columns: live.spectrogramColumns,
+                        detectionMarkers: _recentDetectionMarkers(
+                          live.detections,
+                        ),
                       ),
                     ),
                   )
@@ -261,7 +291,7 @@ class _ActiveMonitoringScreenState
           child: FilledButton.icon(
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
-              backgroundColor: const Color(0xFFDC2626),
+              backgroundColor: const Color(0xFFB3261E),
               foregroundColor: Colors.white,
               shape: const StadiumBorder(),
             ),

@@ -16,6 +16,7 @@ import '../core/models/recording_cycle.dart';
 import '../core/models/recording_session.dart';
 import 'app_log_service.dart';
 import 'audio_worker_service.dart';
+import 'bird_thumbnail_service.dart';
 import 'birdnet_service.dart';
 import 'database_service.dart';
 import 'notification_service.dart';
@@ -249,6 +250,9 @@ class SchedulerService {
                         continue;
                       }
                       lastLiveSpeciesAt[pred.label.index] = ts;
+                      BirdThumbnailService.instance.requestThumbnail(
+                        pred.label.scientificName,
+                      );
                       liveDetections.add(
                         BirdDetection(
                           id: 'live_${cycleId}_${pred.label.index}_${ts.millisecondsSinceEpoch}',
@@ -386,6 +390,9 @@ class SchedulerService {
         }
 
         for (final pred in preds) {
+          BirdThumbnailService.instance.requestThumbnail(
+            pred.label.scientificName,
+          );
           detections.add(
             BirdDetection(
               id: _uuid.v4(),

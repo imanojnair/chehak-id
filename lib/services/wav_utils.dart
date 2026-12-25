@@ -372,25 +372,35 @@ abstract final class WavUtils {
   /// modifying the original scientific recording on disk.
   /// Returns [sourcePath] unchanged for non-WAV files, already-loud audio, or
   /// when the temporary copy cannot be written.
+  /// Creates a peak-normalized temporary WAV copy of a quiet clip (`.wav` or
+  /// Chehak-encoded `.flac`) for playback so birdsong is clearly audible
+  /// without modifying the original recording.
   static Future<String> prepareLoudPlaybackPath(
     String sourcePath, {
     String? tempDirectoryPath,
   }) async {
-    if (!sourcePath.toLowerCase().endsWith('.wav')) return sourcePath;
+    final lower = sourcePath.toLowerCase();
+    final isWav = lower.endsWith('.wav');
+    final isFlac = lower.endsWith('.flac');
+    if (!isWav && !isFlac) return sourcePath;
     try {
       final src = File(sourcePath);
       if (!await src.exists()) return sourcePath;
       final size = await src.length();
-      // Skip very large full-session WAVs (> 25 MB) to keep playback snappy.
+      // Skip very large full-session files (> 25 MB) to keep playback snappy.
       if (size <= 44 || size > 25 * 1024 * 1024) return sourcePath;
 
       final tempDir = tempDirectoryPath ?? Directory.systemTemp.path;
-      final outPath =
-          '$tempDir${Platform.pathSeparator}chehak_play_${src.uri.pathSegments.last}';
+      final rawName = src.uri.pathSegments.last;
+      final baseName = isFlac
+          ? '${rawName.substring(0, rawName.length - 5)}.wav'
+          : rawName;
+      final outPath = '$tempDir${Platform.pathSeparator}chehak_play_$baseName';
       return await Isolate.run(() {
         try {
-          final bytes = Uint8List.fromList(src.readAsBytesSync());
-          if (bytes.length <= 44) return sourcePath;
+          final rawBytes = Uint8List.fromList(src.readAsBytesSync());
+          final bytes = isFlac ? _decodeChehakFlacToWav(rawBytes) : rawBytes;
+          if (bytes == null || bytes.length <= 44) return sourcePath;
           // Locate the 'data' chunk safely (handles standard and extended headers).
           var dataOffset = 12;
           var dataSize = 0;
@@ -446,6 +456,122 @@ abstract final class WavUtils {
     } catch (_) {
       return sourcePath;
     }
+  }
+
+  /// Decodes mono 16-bit PCM FLAC files produced by [FlacFrameBuilder]
+  /// (CONSTANT and VERBATIM subframes) into a standard RIFF WAV byte buffer.
+  /// Returns `null` for unsupported/third-party FLAC streams.
+  static Uint8List? _decodeChehakFlacToWav(Uint8List flac) {
+    if (flac.length < 42) return null;
+    // Check "fLaC" magic + last-metadata-block STREAMINFO (0x80, 0x00, 0x00, 0x22).
+    if (flac[0] != 0x66 ||
+        flac[1] != 0x4C ||
+        flac[2] != 0x61 ||
+        flac[3] != 0x43 ||
+        flac[4] != 0x80 ||
+        flac[5] != 0x00 ||
+        flac[6] != 0x00 ||
+        flac[7] != 0x22) {
+      return null;
+    }
+    final sampleRate =
+        (flac[18] << 12) | (flac[19] << 4) | ((flac[20] >> 4) & 0x0F);
+    if (sampleRate <= 0) return null;
+
+    var pos = 42;
+    final pcmOut = BytesBuilder(copy: false);
+    while (pos < flac.length) {
+      if (pos + 5 > flac.length) return null;
+      if (flac[pos] != 0xFF || flac[pos + 1] != 0xF8) return null;
+      final bsCode = (flac[pos + 2] >> 4) & 0x0F;
+      pos += 4; // sync(2) + bs/sr(1) + ch/bps(1)
+
+      // Skip UTF-8 coded frame index.
+      if (pos >= flac.length) return null;
+      final first = flac[pos++];
+      int extraBytes;
+      if ((first & 0x80) == 0) {
+        extraBytes = 0;
+      } else if ((first & 0xE0) == 0xC0) {
+        extraBytes = 1;
+      } else if ((first & 0xF0) == 0xE0) {
+        extraBytes = 2;
+      } else if ((first & 0xF8) == 0xF0) {
+        extraBytes = 3;
+      } else if ((first & 0xFC) == 0xF8) {
+        extraBytes = 4;
+      } else if ((first & 0xFE) == 0xFC) {
+        extraBytes = 5;
+      } else {
+        return null;
+      }
+      if (pos + extraBytes > flac.length) return null;
+      pos += extraBytes;
+
+      int blockSamples;
+      if (bsCode == 0x0C) {
+        blockSamples = FlacFrameBuilder.fixedBlockSize;
+      } else if (bsCode == 0x07) {
+        if (pos + 2 > flac.length) return null;
+        blockSamples = ((flac[pos] << 8) | flac[pos + 1]) + 1;
+        pos += 2;
+      } else {
+        return null;
+      }
+
+      if (pos + 2 > flac.length) return null;
+      pos += 1; // CRC-8
+      final subframeHeader = flac[pos++];
+      if (subframeHeader == 0x00) {
+        // CONSTANT subframe: 1 big-endian int16 sample repeated blockSamples times.
+        if (pos + 2 > flac.length) return null;
+        final hi = flac[pos++];
+        final lo = flac[pos++];
+        final repeated = Uint8List(blockSamples * 2);
+        for (var i = 0; i < blockSamples; i++) {
+          repeated[i * 2] = lo;
+          repeated[i * 2 + 1] = hi;
+        }
+        pcmOut.add(repeated);
+      } else if (subframeHeader == 0x02) {
+        // VERBATIM subframe: blockSamples big-endian int16 samples.
+        final byteCount = blockSamples * 2;
+        if (pos + byteCount > flac.length) return null;
+        final swapped = Uint8List(byteCount);
+        for (var i = 0; i < blockSamples; i++) {
+          swapped[i * 2] = flac[pos + i * 2 + 1];
+          swapped[i * 2 + 1] = flac[pos + i * 2];
+        }
+        pos += byteCount;
+        pcmOut.add(swapped);
+      } else {
+        return null;
+      }
+      if (pos + 2 > flac.length) return null;
+      pos += 2; // CRC-16 footer
+    }
+
+    final pcmBytes = pcmOut.toBytes();
+    final header = ByteData(44);
+    final headerBytes = header.buffer.asUint8List();
+    headerBytes.setAll(0, const [0x52, 0x49, 0x46, 0x46]); // RIFF
+    header.setUint32(4, 36 + pcmBytes.length, Endian.little);
+    headerBytes.setAll(8, const [0x57, 0x41, 0x56, 0x45]); // WAVE
+    headerBytes.setAll(12, const [0x66, 0x6D, 0x74, 0x20]); // fmt 
+    header.setUint32(16, 16, Endian.little); // PCM chunk size
+    header.setUint16(20, 1, Endian.little); // PCM format
+    header.setUint16(22, 1, Endian.little); // Mono
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, sampleRate * 2, Endian.little); // byte rate
+    header.setUint16(32, 2, Endian.little); // block align
+    header.setUint16(34, 16, Endian.little); // bits per sample
+    headerBytes.setAll(36, const [0x64, 0x61, 0x74, 0x61]); // data
+    header.setUint32(40, pcmBytes.length, Endian.little);
+
+    final wav = Uint8List(44 + pcmBytes.length);
+    wav.setAll(0, headerBytes);
+    wav.setAll(44, pcmBytes);
+    return wav;
   }
 }
 

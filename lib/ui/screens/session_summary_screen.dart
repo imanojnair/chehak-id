@@ -20,7 +20,7 @@ import '../../services/database_service.dart';
 import '../../services/wav_utils.dart';
 import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
-import '../widgets/detection_card.dart';
+import '../widgets/chehak_bottom_sheet_frame.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/session_sync_status_badge.dart';
@@ -56,7 +56,10 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
   bool _cyclesExpanded = true;
   bool _showAllCycles = false;
   bool _editingTitle = false;
+  _IdentificationsViewMode _viewMode = _IdentificationsViewMode.bySpecies;
+  final Set<String> _expandedSpecies = <String>{};
   String? _playingId;
+  final ValueNotifier<String?> _playingIdNotifier = ValueNotifier<String?>(null);
   int _playbackRequest = 0;
   StreamSubscription<PlayerState>? _playerStateSub;
   TextEditingController? _titleController;
@@ -75,7 +78,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
       if (state.processingState == ProcessingState.completed &&
           _playingId != null &&
           mounted) {
-        setState(() => _playingId = null);
+        _setPlayingId(null);
       }
     });
     if (widget.initialDetections != null || widget.initialCycles != null) {
@@ -247,12 +250,22 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     });
   }
 
+  void _setPlayingId(String? id) {
+    _playingIdNotifier.value = id;
+    if (mounted) {
+      setState(() => _playingId = id);
+    } else {
+      _playingId = id;
+    }
+  }
+
   @override
   void dispose() {
     _titleController?.dispose();
     _titleFocusNode?.dispose();
     _playerStateSub?.cancel();
     _player.dispose();
+    _playingIdNotifier.dispose();
     super.dispose();
   }
 
@@ -263,7 +276,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         await _player.stop();
       } catch (_) {}
       if (!mounted || requestId != _playbackRequest) return;
-      setState(() => _playingId = null);
+      _setPlayingId(null);
       return;
     }
     final path = d.clipPath ?? _session.audioPath;
@@ -282,13 +295,14 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
       );
       return;
     }
-    setState(() => _playingId = d.id);
+    _setPlayingId(d.id);
     try {
       await _player.setVolume(1.0);
       var playPath = path;
       if (d.clipPath != null) {
         String? tempDirPath;
-        if (path.toLowerCase().endsWith('.wav')) {
+        final lowerPath = path.toLowerCase();
+        if (lowerPath.endsWith('.wav') || lowerPath.endsWith('.flac')) {
           try {
             tempDirPath = (await getTemporaryDirectory()).path;
           } catch (_) {}
@@ -308,15 +322,14 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         if (!mounted || requestId != _playbackRequest) return;
       }
       await _player.play();
-      if (mounted && requestId == _playbackRequest && _playingId == d.id) {
-        setState(() => _playingId = null);
-      }
+      // Reset to Play only when playerStateStream reports ProcessingState.completed
+      // (or on stop / error), so the pause icon stays visible while audio plays.
     } catch (_) {
       try {
         await _player.stop();
       } catch (_) {}
       if (!mounted || requestId != _playbackRequest) return;
-      setState(() => _playingId = null);
+      _setPlayingId(null);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Unable to play audio clip.')),
       );
@@ -1134,16 +1147,34 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                               ),
                             ),
                             const SizedBox(height: 16),
-                            Text(
-                              'Identifications (${_detections.length})',
-                              style: TextStyle(
-                                fontFamily: AppTheme.serifFont,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.text,
-                              ),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Identifications (${_detections.length})',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: AppTheme.serifFont,
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.text,
+                                    ),
+                                  ),
+                                ),
+                                if (_detections.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  _IdentificationsViewSwitcher(
+                                    mode: _viewMode,
+                                    tokens: tokens,
+                                    onChanged: (next) =>
+                                        setState(() => _viewMode = next),
+                                  ),
+                                ],
+                              ],
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 10),
                             if (_detections.isEmpty)
                               Card(
                                 child: Padding(
@@ -1198,26 +1229,11 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                   ),
                                 ),
                               )
+                            else if (_viewMode ==
+                                _IdentificationsViewMode.bySpecies)
+                              _buildBySpeciesList(context, tokens)
                             else
-                              ListView.builder(
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                itemCount: _detections.length,
-                                itemBuilder: (context, index) {
-                                  final d = _detections[index];
-                                  return DetectionCard(
-                                    detection: d,
-                                    geoFilterEnabled: settings.geoFilterEnabled,
-                                    showOffset: true,
-                                    isPlaying: _playingId == d.id,
-                                    onPlay:
-                                        (d.clipPath != null ||
-                                            _session.audioPath != null)
-                                        ? () => _playDetection(d)
-                                        : null,
-                                  );
-                                },
-                              ),
+                              _buildTimelineList(context, tokens),
                             if (_cycles.isNotEmpty) ...[
                               const SizedBox(height: 16),
                               InkWell(
@@ -1573,6 +1589,1022 @@ class _SessionActionTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+enum _IdentificationsViewMode { bySpecies, timeline }
+
+class _SpeciesGroup {
+  final String scientificName;
+  final String commonName;
+  final List<BirdDetection> calls;
+  final double peakConfidence;
+
+  const _SpeciesGroup({
+    required this.scientificName,
+    required this.commonName,
+    required this.calls,
+    required this.peakConfidence,
+  });
+}
+
+extension _IdentificationsViews on _SessionSummaryScreenState {
+  List<_SpeciesGroup> _groupDetectionsBySpecies() {
+    final map = <String, List<BirdDetection>>{};
+    for (final d in _detections) {
+      map.putIfAbsent(d.scientificName, () => <BirdDetection>[]).add(d);
+    }
+    final groups = <_SpeciesGroup>[];
+    for (final entry in map.entries) {
+      final calls = [...entry.value]
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      var peak = 0.0;
+      for (final c in calls) {
+        if (c.confidence > peak) peak = c.confidence;
+      }
+      groups.add(
+        _SpeciesGroup(
+          scientificName: entry.key,
+          commonName: calls.first.commonName,
+          calls: calls,
+          peakConfidence: peak,
+        ),
+      );
+    }
+    groups.sort((a, b) {
+      final byCount = b.calls.length.compareTo(a.calls.length);
+      if (byCount != 0) return byCount;
+      return b.peakConfidence.compareTo(a.peakConfidence);
+    });
+    return groups;
+  }
+
+  bool _canPlay(BirdDetection d) =>
+      d.clipPath != null || _session.audioPath != null;
+
+  Widget _buildBySpeciesList(BuildContext context, ChehakTokens tokens) {
+    final groups = _groupDetectionsBySpecies();
+    return Column(
+      children: [
+        for (final group in groups)
+          _SpeciesGroupCard(
+            group: group,
+            tokens: tokens,
+            isExpanded: _expandedSpecies.contains(group.scientificName),
+            playingId: _playingId,
+            canPlay: _canPlay,
+            onToggle: () {
+              // ignore: invalid_use_of_protected_member
+              setState(() {
+                if (!_expandedSpecies.remove(group.scientificName)) {
+                  _expandedSpecies.add(group.scientificName);
+                }
+              });
+            },
+            onPlay: _playDetection,
+            onPhotoTap: () => _showSpeciesDetailSheet(
+              context,
+              tokens,
+              group.scientificName,
+              group.commonName,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTimelineList(BuildContext context, ChehakTokens tokens) {
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var i = 0; i < _detections.length; i++) ...[
+            if (i > 0) Divider(height: 1, indent: 72, color: tokens.border),
+            _TimelineDetectionRow(
+              detection: _detections[i],
+              tokens: tokens,
+              isPlaying: _playingId == _detections[i].id,
+              onPlay: _canPlay(_detections[i])
+                  ? () => _playDetection(_detections[i])
+                  : null,
+              onPhotoTap: () => _showSpeciesDetailSheet(
+                context,
+                tokens,
+                _detections[i].scientificName,
+                _detections[i].commonName,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _showSpeciesDetailSheet(
+    BuildContext context,
+    ChehakTokens tokens,
+    String scientificName,
+    String commonName,
+  ) {
+    final calls =
+        _detections.where((d) => d.scientificName == scientificName).toList()
+          ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    if (calls.isEmpty) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _SpeciesDetailSheet(
+        commonName: commonName,
+        scientificName: scientificName,
+        calls: calls,
+        tokens: tokens,
+        playingIdNotifier: _playingIdNotifier,
+        canPlay: _canPlay,
+        onPlay: _playDetection,
+      ),
+    );
+  }
+}
+
+class _IdentificationsViewSwitcher extends StatelessWidget {
+  final _IdentificationsViewMode mode;
+  final ChehakTokens tokens;
+  final ValueChanged<_IdentificationsViewMode> onChanged;
+
+  const _IdentificationsViewSwitcher({
+    required this.mode,
+    required this.tokens,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        color: tokens.surfaceTint,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tokens.border, width: 0.8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _segment(
+            label: 'Species',
+            selected: mode == _IdentificationsViewMode.bySpecies,
+            onTap: () => onChanged(_IdentificationsViewMode.bySpecies),
+          ),
+          _segment(
+            label: 'Timeline',
+            selected: mode == _IdentificationsViewMode.timeline,
+            onTap: () => onChanged(_IdentificationsViewMode.timeline),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _segment({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? tokens.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+          border: selected
+              ? Border.all(
+                  color: tokens.accent.withValues(alpha: 0.18),
+                  width: 0.6,
+                )
+              : null,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? tokens.accentText : tokens.muted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpeciesThumbnail extends ConsumerStatefulWidget {
+  final String scientificName;
+  final double size;
+  final double borderRadius;
+  final VoidCallback? onTap;
+
+  const _SpeciesThumbnail({
+    required this.scientificName,
+    required this.size,
+    required this.borderRadius,
+    this.onTap,
+  });
+
+  @override
+  ConsumerState<_SpeciesThumbnail> createState() => _SpeciesThumbnailState();
+}
+
+class _SpeciesThumbnailState extends ConsumerState<_SpeciesThumbnail> {
+  @override
+  void initState() {
+    super.initState();
+    _requestThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpeciesThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scientificName != widget.scientificName) {
+      _requestThumbnail();
+    }
+  }
+
+  void _requestThumbnail() {
+    final name = widget.scientificName;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(birdThumbnailServiceProvider).requestThumbnail(name);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final service = ref.watch(birdThumbnailServiceProvider);
+
+    return ListenableBuilder(
+      listenable: service,
+      builder: (context, _) {
+        final file = service.cachedFileFor(widget.scientificName);
+        final frame = Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            color: tokens.accentSoft,
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+            border: Border.all(
+              color: tokens.accent.withValues(alpha: 0.22),
+              width: 0.5,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: file == null
+              ? _fallback(tokens)
+              : Image.file(
+                  file,
+                  width: widget.size,
+                  height: widget.size,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => _fallback(tokens),
+                ),
+        );
+        if (widget.onTap == null) return frame;
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+            child: frame,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _fallback(ChehakTokens tokens) {
+    final iconSize = widget.size * 0.42;
+    return Center(
+      child: SizedBox(
+        width: iconSize,
+        height: iconSize,
+        child: FittedBox(
+          child: MiniBirdIcon(
+            color: tokens.accentText.withValues(alpha: 0.52),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConfidenceTonalPill extends StatelessWidget {
+  final double confidence;
+  final ChehakTokens tokens;
+  final String label;
+
+  const _ConfidenceTonalPill({
+    required this.confidence,
+    required this.tokens,
+    this.label = 'Confidence',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (confidence * 100).round();
+    final isStrong = confidence >= 0.75;
+    final bg = isStrong ? tokens.accentSoft : tokens.warningBg;
+    final fg = isStrong ? tokens.accentText : tokens.warningFg;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        '$label: $pct%',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: fg,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpeciesGroupCard extends StatelessWidget {
+  final _SpeciesGroup group;
+  final ChehakTokens tokens;
+  final bool isExpanded;
+  final String? playingId;
+  final bool Function(BirdDetection) canPlay;
+  final VoidCallback onToggle;
+  final ValueChanged<BirdDetection> onPlay;
+  final VoidCallback onPhotoTap;
+
+  const _SpeciesGroupCard({
+    required this.group,
+    required this.tokens,
+    required this.isExpanded,
+    required this.playingId,
+    required this.canPlay,
+    required this.onToggle,
+    required this.onPlay,
+    required this.onPhotoTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final callCount = group.calls.length;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SpeciesThumbnail(
+                    scientificName: group.scientificName,
+                    size: 68,
+                    borderRadius: 12,
+                    onTap: onPhotoTap,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                group.commonName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              isExpanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 20,
+                              color: tokens.muted,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 1.5),
+                        Text(
+                          group.scientificName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontStyle: FontStyle.italic,
+                            color: tokens.mutedSoft,
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.graphic_eq_rounded,
+                                  size: 14,
+                                  color: tokens.muted,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$callCount ${callCount == 1 ? 'detection' : 'detections'}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: tokens.text,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            _ConfidenceTonalPill(
+                              confidence: group.peakConfidence,
+                              tokens: tokens,
+                              label: 'Max Confidence',
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isExpanded) ...[
+            Divider(height: 1, color: tokens.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  const spacing = 8.0;
+                  final chipWidth = (constraints.maxWidth - spacing) / 2;
+                  return Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      for (final call in group.calls)
+                        SizedBox(
+                          width: chipWidth,
+                          child: _CallChip(
+                            detection: call,
+                            tokens: tokens,
+                            isPlaying: playingId == call.id,
+                            onPlay: canPlay(call) ? () => onPlay(call) : null,
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CallChip extends StatelessWidget {
+  final BirdDetection detection;
+  final ChehakTokens tokens;
+  final bool isPlaying;
+  final VoidCallback? onPlay;
+
+  const _CallChip({
+    required this.detection,
+    required this.tokens,
+    required this.isPlaying,
+    this.onPlay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (detection.confidence * 100).round();
+    final isStrong = detection.confidence >= 0.75;
+    final confColor = isStrong ? tokens.accentText : tokens.warningFg;
+    final timeStr = formatSessionTimeWithSeconds(context, detection.timestamp);
+
+    return Material(
+      color: isPlaying
+          ? tokens.accentSoft
+          : tokens.accentSoft.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onPlay,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: isPlaying
+                  ? tokens.accent.withValues(alpha: 0.45)
+                  : tokens.accent.withValues(alpha: 0.14),
+              width: 0.7,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  timeStr,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.text,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              Text(
+                '$pct%',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: confColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (onPlay != null) ...[
+                const SizedBox(width: 5),
+                Icon(
+                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 16,
+                  color: tokens.accentText,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TimelineDetectionRow extends StatelessWidget {
+  final BirdDetection detection;
+  final ChehakTokens tokens;
+  final bool isPlaying;
+  final VoidCallback? onPlay;
+  final VoidCallback onPhotoTap;
+
+  const _TimelineDetectionRow({
+    required this.detection,
+    required this.tokens,
+    required this.isPlaying,
+    required this.onPhotoTap,
+    this.onPlay,
+  });
+
+  static String _formatOffset(double seconds) {
+    final total = seconds.round();
+    final mins = total ~/ 60;
+    final secs = total % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final timeStr = formatSessionTimeWithSeconds(context, detection.timestamp);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _SpeciesThumbnail(
+            scientificName: detection.scientificName,
+            size: 48,
+            borderRadius: 10,
+            onTap: onPhotoTap,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  detection.commonName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$timeStr • @ ${_formatOffset(detection.offsetSeconds)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _ConfidenceTonalPill(
+            confidence: detection.confidence,
+            tokens: tokens,
+          ),
+          if (onPlay != null) ...[
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: onPlay,
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isPlaying ? tokens.accentSoft : Colors.transparent,
+                  border: Border.all(
+                    color: tokens.accent.withValues(alpha: 0.45),
+                    width: 1.0,
+                  ),
+                ),
+                child: Icon(
+                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 18,
+                  color: tokens.accentText,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SpeciesDetailSheet extends ConsumerStatefulWidget {
+  final String commonName;
+  final String scientificName;
+  final List<BirdDetection> calls;
+  final ChehakTokens tokens;
+  final ValueNotifier<String?> playingIdNotifier;
+  final bool Function(BirdDetection) canPlay;
+  final ValueChanged<BirdDetection> onPlay;
+
+  const _SpeciesDetailSheet({
+    required this.commonName,
+    required this.scientificName,
+    required this.calls,
+    required this.tokens,
+    required this.playingIdNotifier,
+    required this.canPlay,
+    required this.onPlay,
+  });
+
+  @override
+  ConsumerState<_SpeciesDetailSheet> createState() =>
+      _SpeciesDetailSheetState();
+}
+
+class _SpeciesDetailSheetState extends ConsumerState<_SpeciesDetailSheet> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final service = ref.read(birdThumbnailServiceProvider);
+      service.requestThumbnail(widget.scientificName);
+      service.requestFullPhoto(widget.scientificName);
+    });
+  }
+
+  static String _formatOffset(double seconds) {
+    final total = seconds.round();
+    final mins = total ~/ 60;
+    final secs = total % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = widget.tokens;
+    final service = ref.watch(birdThumbnailServiceProvider);
+    var peakConfidence = 0.0;
+    for (final c in widget.calls) {
+      if (c.confidence > peakConfidence) peakConfidence = c.confidence;
+    }
+
+    return ChehakBottomSheetFrame(
+      title: widget.commonName,
+      tokens: tokens,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            widget.scientificName,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontStyle: FontStyle.italic,
+              color: tokens.mutedSoft,
+            ),
+          ),
+          const SizedBox(height: 12),
+          ListenableBuilder(
+            listenable: service,
+            builder: (context, _) {
+              final fullFile = service.cachedFullPhotoFor(
+                widget.scientificName,
+              );
+              final thumbFile = service.cachedFileFor(widget.scientificName);
+              final displayFile = fullFile ?? thumbFile;
+              final loadingFull = service.isFullPhotoLoading(
+                widget.scientificName,
+              );
+              final isOnline = service.isOnline;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: AspectRatio(
+                      aspectRatio: 4 / 3,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: tokens.accentSoft,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: tokens.accent.withValues(alpha: 0.22),
+                            width: 0.5,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (displayFile != null)
+                              Image.file(
+                                displayFile,
+                                fit: BoxFit.cover,
+                                alignment: Alignment.center,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, _, _) => Center(
+                                  child: SizedBox(
+                                    width: 64,
+                                    height: 64,
+                                    child: FittedBox(
+                                      child: MiniBirdIcon(
+                                        color: tokens.accentText.withValues(
+                                          alpha: 0.45,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              Center(
+                                child: SizedBox(
+                                  width: 64,
+                                  height: 64,
+                                  child: FittedBox(
+                                    child: MiniBirdIcon(
+                                      color: tokens.accentText.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (loadingFull)
+                              Positioned(
+                                right: 10,
+                                bottom: 10,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.55),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(
+                                        width: 11,
+                                        height: 11,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.8,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      SizedBox(width: 6),
+                                      Text(
+                                        'Loading full photo',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (fullFile == null && !isOnline) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.cloud_off_rounded,
+                          size: 13,
+                          color: tokens.muted,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            displayFile == null
+                                ? 'Offline — connect via Wi-Fi or mobile to load photo'
+                                : 'Offline — connect via Wi-Fi or mobile for full photo',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: tokens.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.graphic_eq_rounded, size: 15, color: tokens.muted),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${widget.calls.length} ${widget.calls.length == 1 ? 'detection' : 'detections'}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              _ConfidenceTonalPill(
+                confidence: peakConfidence,
+                tokens: tokens,
+                label: 'Max Confidence',
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: tokens.border),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<String?>(
+            valueListenable: widget.playingIdNotifier,
+            builder: (context, playingId, _) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < widget.calls.length; i++) ...[
+                    if (i > 0) Divider(height: 1, color: tokens.border),
+                    _buildCallRow(
+                      context,
+                      widget.calls[i],
+                      playingId == widget.calls[i].id,
+                      tokens,
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCallRow(
+    BuildContext context,
+    BirdDetection call,
+    bool isPlaying,
+    ChehakTokens tokens,
+  ) {
+    final canPlay = widget.canPlay(call);
+    final timeStr = formatSessionTimeWithSeconds(context, call.timestamp);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$timeStr • @ ${_formatOffset(call.offsetSeconds)}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.text,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 3),
+                _ConfidenceTonalPill(
+                  confidence: call.confidence,
+                  tokens: tokens,
+                ),
+              ],
+            ),
+          ),
+          if (canPlay) ...[
+            const SizedBox(width: 10),
+            InkWell(
+              onTap: () => widget.onPlay(call),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isPlaying ? tokens.accentSoft : Colors.transparent,
+                  border: Border.all(
+                    color: tokens.accent.withValues(alpha: 0.45),
+                    width: 1.0,
+                  ),
+                ),
+                child: Icon(
+                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 19,
+                  color: tokens.accentText,
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

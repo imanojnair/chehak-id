@@ -22,6 +22,7 @@ import '../core/models/webdav_config.dart';
 import '../core/utils/session_format.dart';
 import '../services/audio_decoder_service.dart';
 import '../services/audio_worker_service.dart';
+import '../services/bird_thumbnail_service.dart';
 import '../services/birdnet_service.dart';
 import '../services/database_service.dart';
 import '../services/device_health_service.dart';
@@ -43,6 +44,12 @@ final birdNetServiceProvider = Provider<BirdNetService>((ref) {
     service.dispose();
   });
   return service;
+});
+
+/// App-lifetime cache of small iNaturalist bird photos. Shows cached photos
+/// offline and fetches missing ones when the device is online.
+final birdThumbnailServiceProvider = Provider<BirdThumbnailService>((ref) {
+  return BirdThumbnailService.instance;
 });
 
 /// Long-lived audio worker isolate: owns all capture DSP (conversion,
@@ -947,6 +954,10 @@ class LiveController extends Notifier<LiveListeningState> {
           activeSessionId,
           newlySaved,
         );
+        final thumbnails = ref.read(birdThumbnailServiceProvider);
+        for (final d in newlySaved) {
+          thumbnails.requestThumbnail(d.scientificName);
+        }
       }
 
       if (!state.isListening || _sessionId != activeSessionId) return;
@@ -1667,6 +1678,10 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
           sessionId,
           detections,
         );
+        final thumbnails = ref.read(birdThumbnailServiceProvider);
+        for (final d in detections) {
+          thumbnails.requestThumbnail(d.scientificName);
+        }
       }
       await ref.read(sessionsProvider.notifier).refresh();
 
