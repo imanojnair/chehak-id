@@ -1892,17 +1892,12 @@ class _SpeciesThumbnailState extends ConsumerState<_SpeciesThumbnail> {
   }
 
   Widget _fallback(ChehakTokens tokens) {
-    final iconSize = widget.size * 0.42;
-    return Center(
-      child: SizedBox(
-        width: iconSize,
-        height: iconSize,
-        child: FittedBox(
-          child: MiniBirdIcon(
-            color: tokens.accentText.withValues(alpha: 0.52),
-          ),
-        ),
-      ),
+    return Image.asset(
+      'assets/images/chehak_logo.png',
+      width: widget.size,
+      height: widget.size,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.medium,
     );
   }
 }
@@ -2393,33 +2388,19 @@ class _SpeciesDetailSheetState extends ConsumerState<_SpeciesDetailSheet> {
                                 fit: BoxFit.cover,
                                 alignment: Alignment.center,
                                 gaplessPlayback: true,
-                                errorBuilder: (_, _, _) => Center(
-                                  child: SizedBox(
-                                    width: 64,
-                                    height: 64,
-                                    child: FittedBox(
-                                      child: MiniBirdIcon(
-                                        color: tokens.accentText.withValues(
-                                          alpha: 0.45,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                                errorBuilder: (_, _, _) => Image.asset(
+                                  'assets/images/chehak_logo.png',
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.center,
+                                  filterQuality: FilterQuality.medium,
                                 ),
                               )
                             else
-                              Center(
-                                child: SizedBox(
-                                  width: 64,
-                                  height: 64,
-                                  child: FittedBox(
-                                    child: MiniBirdIcon(
-                                      color: tokens.accentText.withValues(
-                                        alpha: 0.45,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              Image.asset(
+                                'assets/images/chehak_logo.png',
+                                fit: BoxFit.cover,
+                                alignment: Alignment.center,
+                                filterQuality: FilterQuality.medium,
                               ),
                             if (loadingFull)
                               Positioned(
@@ -2475,9 +2456,7 @@ class _SpeciesDetailSheetState extends ConsumerState<_SpeciesDetailSheet> {
                         const SizedBox(width: 5),
                         Expanded(
                           child: Text(
-                            displayFile == null
-                                ? 'Offline — connect via Wi-Fi or mobile to load photo'
-                                : 'Offline — connect via Wi-Fi or mobile for full photo',
+                            'Offline - unable to fetch picture',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: tokens.muted,
