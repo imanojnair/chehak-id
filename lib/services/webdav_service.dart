@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,6 +56,7 @@ class WebDavService {
   final http.Client _client;
   final bool _ownsClient;
   final Set<String> _ensuredDirectories = <String>{};
+  static Future<WebDavSyncSummary>? _activeSync;
 
   WebDavService({http.Client? client})
     : _client = client ?? http.Client(),
@@ -170,6 +172,15 @@ class WebDavService {
       await resp.stream.drain<void>();
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         throw HttpException('WebDAV MKCOL unauthorized (${resp.statusCode})');
+      }
+      // 2xx = created, 301/405/409 = already exists or parent handles it.
+      final ok =
+          (resp.statusCode >= 200 && resp.statusCode < 300) ||
+          resp.statusCode == 301 ||
+          resp.statusCode == 405 ||
+          resp.statusCode == 409;
+      if (!ok) {
+        throw HttpException('WebDAV MKCOL failed (${resp.statusCode})');
       }
     }
     _ensuredDirectories.add(cacheKey);
@@ -301,8 +312,18 @@ class WebDavService {
       'Content-Type': contentType,
       'Content-Length': length.toString(),
     });
-    final sinkFuture = localFile.openRead().pipe(req.sink);
-    final resp = await _client.send(req).timeout(const Duration(seconds: 60));
+    final fileStream = localFile.openRead();
+    final sinkFuture = fileStream.pipe(req.sink);
+    http.StreamedResponse resp;
+    try {
+      resp = await _client.send(req).timeout(const Duration(seconds: 60));
+    } catch (_) {
+      try {
+        await req.sink.close();
+      } catch (_) {}
+      unawaited(sinkFuture.catchError((_) {}));
+      rethrow;
+    }
     await sinkFuture;
     final body = await resp.stream.bytesToString();
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -580,7 +601,20 @@ class WebDavService {
     }
   }
 
-  Future<WebDavSyncSummary> syncPendingQueue(WebDavConfig config) async {
+  Future<WebDavSyncSummary> syncPendingQueue(WebDavConfig config) {
+    final inFlight = _activeSync;
+    if (inFlight != null) return inFlight;
+    final future = _syncPendingQueueInternal(config);
+    _activeSync = future;
+    future.whenComplete(() {
+      if (identical(_activeSync, future)) _activeSync = null;
+    });
+    return future;
+  }
+
+  Future<WebDavSyncSummary> _syncPendingQueueInternal(
+    WebDavConfig config,
+  ) async {
     if (!config.enabled || !config.isConfigured) {
       return const WebDavSyncSummary(
         uploaded: 0,
@@ -597,7 +631,8 @@ class WebDavService {
     String? lastError;
     final touchedSessions = <String>{};
 
-    for (final item in pending) {
+    for (var i = 0; i < pending.length; i++) {
+      final item = pending[i];
       if (item.attempts >= config.maxRetries &&
           item.status == UploadStatus.failed) {
         continue;
@@ -651,7 +686,11 @@ class WebDavService {
         );
         failed++;
         touchedSessions.add(item.sessionId);
-        await Future<void>.delayed(Duration(seconds: config.retryDelaySeconds));
+        if (i < pending.length - 1) {
+          await Future<void>.delayed(
+            Duration(seconds: config.retryDelaySeconds),
+          );
+        }
       }
     }
 
@@ -661,13 +700,15 @@ class WebDavService {
           .where((i) => i.sessionId == sessionId)
           .toList();
       if (sessionItems.isEmpty) continue;
+      final session = await db.getSession(sessionId);
+      final sessionStillActive = session?.status == SessionStatus.inProgress;
       final uploadedCount = sessionItems
           .where((i) => i.status == UploadStatus.uploaded)
           .length;
       final failedCount = sessionItems
           .where((i) => i.status == UploadStatus.failed)
           .length;
-      if (uploadedCount == sessionItems.length) {
+      if (!sessionStillActive && uploadedCount == sessionItems.length) {
         await db.updateSessionUploadStatus(
           sessionId,
           SessionUploadStatus.uploaded,

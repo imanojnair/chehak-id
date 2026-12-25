@@ -73,26 +73,14 @@ class BirdThumbnailService extends ChangeNotifier {
   File? cachedFileFor(String scientificName) {
     final key = thumbnailKey(scientificName);
     if (key.isEmpty) return null;
-    final file = _filesByKey[key];
-    if (file == null) return null;
-    if (!file.existsSync()) {
-      _filesByKey.remove(key);
-      return null;
-    }
-    return file;
+    return _filesByKey[key];
   }
 
   /// Returns the cached full-resolution local photo for [scientificName], if saved.
   File? cachedFullPhotoFor(String scientificName) {
     final key = thumbnailKey(scientificName);
     if (key.isEmpty) return null;
-    final file = _fullFilesByKey[key];
-    if (file == null) return null;
-    if (!file.existsSync()) {
-      _fullFilesByKey.remove(key);
-      return null;
-    }
-    return file;
+    return _fullFilesByKey[key];
   }
 
   /// True while a full-resolution photo download is active for [scientificName].

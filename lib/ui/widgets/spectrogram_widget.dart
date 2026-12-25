@@ -128,6 +128,25 @@ class _SpectrogramPainter extends CustomPainter {
       ..color = _botanicalHeatColor(0.05 + (i / (_colorBuckets - 1)) * 0.95),
     growable: false,
   );
+  static final List<Path> _bucketPaths = List<Path>.generate(
+    _colorBuckets,
+    (_) => Path(),
+    growable: false,
+  );
+  static final List<bool> _bucketUsed = List<bool>.filled(
+    _colorBuckets,
+    false,
+    growable: false,
+  );
+  static final Paint _gridPaint = Paint()..strokeWidth = 0.8;
+  static final Paint _tickPaint = Paint()..strokeWidth = 1.0;
+  static final Paint _markerLinePaint = Paint()
+    ..color = const Color(0x55E5A93C)
+    ..strokeWidth = 1.2;
+  static final Paint _markerTickPaint = Paint()
+    ..color = const Color(0xCCE5A93C)
+    ..strokeWidth = 2.0
+    ..strokeCap = StrokeCap.round;
 
   final List<Float32List> columns;
   final List<double> detectionMarkers;
@@ -143,32 +162,32 @@ class _SpectrogramPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 0.8;
-    final tickPaint = Paint()
-      ..color = tickColor
-      ..strokeWidth = 1.0;
+    _gridPaint.color = gridColor;
+    _tickPaint.color = tickColor;
 
     // Subtle horizontal grid lines and left-edge axis ticks at 4, 8, and 12 kHz
     for (var i = 1; i <= 3; i++) {
       final y = size.height * (i / 4.0);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-      canvas.drawLine(Offset(0, y), Offset(5, y), tickPaint);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), _gridPaint);
+      canvas.drawLine(Offset(0, y), Offset(5, y), _tickPaint);
     }
     // Tiny top & bottom left-edge ticks for 16 kHz / 0 kHz
-    canvas.drawLine(const Offset(0, 1), const Offset(5, 1), tickPaint);
+    canvas.drawLine(const Offset(0, 1), const Offset(5, 1), _tickPaint);
     canvas.drawLine(
       Offset(0, size.height - 1),
       Offset(5, size.height - 1),
-      tickPaint,
+      _tickPaint,
     );
 
     if (columns.isNotEmpty) {
       const maxCols = 240;
       final colWidth = size.width / maxCols;
       final startCol = maxCols - columns.length;
-      final bucketPaths = List<Path?>.filled(_colorBuckets, null);
+
+      for (var i = 0; i < _colorBuckets; i++) {
+        _bucketPaths[i].reset();
+        _bucketUsed[i] = false;
+      }
 
       for (var c = 0; c < columns.length; c++) {
         final col = columns[c];
@@ -184,41 +203,34 @@ class _SpectrogramPainter extends CustomPainter {
           final bucket = (((v - 0.05) / 0.95) * (_colorBuckets - 1))
               .round()
               .clamp(0, _colorBuckets - 1);
-          final path = bucketPaths[bucket] ??= Path();
           final top = size.height - ((b + 2) * binHeight);
-          path.addRect(Rect.fromLTWH(x, top, colWidth + 0.6, binHeight * 2.1));
+          _bucketPaths[bucket].addRect(
+            Rect.fromLTWH(x, top, colWidth + 0.6, binHeight * 2.1),
+          );
+          _bucketUsed[bucket] = true;
         }
       }
 
       for (var i = 0; i < _colorBuckets; i++) {
-        final path = bucketPaths[i];
-        if (path != null) {
-          canvas.drawPath(path, _paints[i]);
+        if (_bucketUsed[i]) {
+          canvas.drawPath(_bucketPaths[i], _paints[i]);
         }
       }
     }
 
     // Faint vertical markers along the bottom axis where detections triggered.
     if (detectionMarkers.isNotEmpty) {
-      final linePaint = Paint()
-        ..color = const Color(0x55E5A93C)
-        ..strokeWidth = 1.2;
-      final tickMarkPaint = Paint()
-        ..color = const Color(0xCCE5A93C)
-        ..strokeWidth = 2.0
-        ..strokeCap = StrokeCap.round;
-
       for (final pos in detectionMarkers) {
         final x = pos.clamp(0.0, 1.0) * size.width;
         canvas.drawLine(
           Offset(x, size.height - 26),
           Offset(x, size.height),
-          linePaint,
+          _markerLinePaint,
         );
         canvas.drawLine(
           Offset(x, size.height - 9),
           Offset(x, size.height - 1),
-          tickMarkPaint,
+          _markerTickPaint,
         );
       }
     }

@@ -391,39 +391,49 @@ abstract final class WavUtils {
       if (size <= 44 || size > 25 * 1024 * 1024) return sourcePath;
 
       final tempDir = tempDirectoryPath ?? Directory.systemTemp.path;
-      final rawName = src.uri.pathSegments.last;
-      final baseName = isFlac
-          ? '${rawName.substring(0, rawName.length - 5)}.wav'
-          : rawName;
-      final outPath = '$tempDir${Platform.pathSeparator}chehak_play_$baseName';
+      final pathHash = sourcePath.hashCode.toUnsigned(32).toRadixString(16);
+      final outPath =
+          '$tempDir${Platform.pathSeparator}chehak_play_$pathHash.wav';
       return await Isolate.run(() {
         try {
-          final rawBytes = Uint8List.fromList(src.readAsBytesSync());
+          final rawBytes = src.readAsBytesSync();
           final bytes = isFlac ? _decodeChehakFlacToWav(rawBytes) : rawBytes;
           if (bytes == null || bytes.length <= 44) return sourcePath;
-          // Locate the 'data' chunk safely (handles standard and extended headers).
-          var dataOffset = 12;
+          // Locate 'fmt ' and 'data' chunks; only normalize 16-bit integer PCM.
+          var offset = 12;
+          var dataOffset = -1;
           var dataSize = 0;
-          while (dataOffset + 8 <= bytes.length) {
+          var audioFormat = 0;
+          var bitsPerSample = 0;
+          while (offset + 8 <= bytes.length) {
             final id = String.fromCharCodes(
-              bytes.sublist(dataOffset, dataOffset + 4),
+              bytes.sublist(offset, offset + 4),
             );
             final chunkLen = ByteData.sublistView(
               bytes,
-              dataOffset + 4,
-              dataOffset + 8,
+              offset + 4,
+              offset + 8,
             ).getUint32(0, Endian.little);
-            if (id == 'data') {
-              dataOffset += 8;
+            if (id == 'fmt ' && chunkLen >= 16 && offset + 24 <= bytes.length) {
+              final fmt = ByteData.sublistView(
+                bytes,
+                offset + 8,
+                offset + 24,
+              );
+              audioFormat = fmt.getUint16(0, Endian.little);
+              bitsPerSample = fmt.getUint16(14, Endian.little);
+            } else if (id == 'data') {
+              dataOffset = offset + 8;
               dataSize = math.min(chunkLen, bytes.length - dataOffset);
-              break;
             }
-            dataOffset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
+            offset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
           }
-          if (dataSize < 2) return sourcePath;
+          if (audioFormat != 1 || bitsPerSample != 16) return sourcePath;
+          if (dataOffset < 0 || dataSize < 2) return sourcePath;
 
+          final outBytes = isFlac ? bytes : Uint8List.fromList(bytes);
           final pcm = ByteData.sublistView(
-            bytes,
+            outBytes,
             dataOffset,
             dataOffset + dataSize,
           );
@@ -447,7 +457,7 @@ abstract final class WavUtils {
           }
           final out = File(outPath);
           out.parent.createSync(recursive: true);
-          out.writeAsBytesSync(bytes, flush: true);
+          out.writeAsBytesSync(outBytes, flush: true);
           return outPath;
         } catch (_) {
           return sourcePath;

@@ -406,6 +406,7 @@ class _AudioWorker {
   // Block-wise file analysis source state.
   _WavFileSource? _fileSource;
   Future<void> _fileSourceOps = Future<void>.value();
+  Object? _wavWriteError;
 
   void _handle(Map<String, dynamic> msg) {
     final cmd = msg['cmd'] as String? ?? '';
@@ -523,6 +524,7 @@ class _AudioWorker {
         sampleRate: _targetRate,
       );
       _wavWrite = Future<void>.value();
+      _wavWriteError = null;
     } else {
       _sessionWav = null;
     }
@@ -560,39 +562,43 @@ class _AudioWorker {
         : Float32List.sublistView(floats, startOffset);
     if (active.isEmpty) return;
 
-    // Remove per-chunk DC offset so hardware bias never paints fake low-freq
-    // bars or biases the recording.
+    // Remove per-chunk DC offset in-place so hardware bias never paints fake
+    // low-freq bars or biases the recording without extra allocation.
     double mean = 0.0;
     for (var i = 0; i < active.length; i++) {
       mean += active[i];
     }
     mean /= active.length;
-    final clean = Float32List(active.length);
     for (var i = 0; i < active.length; i++) {
-      clean[i] = active[i] - mean;
+      active[i] -= mean;
     }
 
     final writer = _sessionWav;
     if (writer != null) {
       // Chain disk I/O on a future so this synchronous path never awaits.
-      final pcm = WavUtils.float32ToPcm16Bytes(clean);
-      _wavWrite = _wavWrite.then((_) => writer.writePcm16(pcm));
+      // Catch errors so one failed write never breaks the chain or leaks the handle.
+      final pcm = WavUtils.float32ToPcm16Bytes(active);
+      _wavWrite = _wavWrite.then(
+        (_) => writer.writePcm16(pcm),
+      ).catchError((Object e) {
+        _wavWriteError ??= e;
+      });
     }
 
     double sumSq = 0.0;
     final ring = _ring;
     var writeIndex = _ringWrite;
     final capacity = ring.length;
-    for (var i = 0; i < clean.length; i++) {
-      final s = clean[i];
+    for (var i = 0; i < active.length; i++) {
+      final s = active[i];
       sumSq += s * s;
       ring[writeIndex] = s;
-      writeIndex = (writeIndex + 1) % capacity;
+      if (++writeIndex == capacity) writeIndex = 0;
       if (_ringFilled < capacity) _ringFilled++;
     }
     _ringWrite = writeIndex;
 
-    final rms = math.sqrt(sumSq / clean.length);
+    final rms = math.sqrt(sumSq / active.length);
     final db = (20.0 * math.log(math.max(rms, 1e-4)) / math.ln10).clamp(
       -80.0,
       0.0,
@@ -611,7 +617,7 @@ class _AudioWorker {
       return;
     }
 
-    _spectrogram.addSamples(clean);
+    _spectrogram.addSamples(active);
 
     if (_lastEmitAt == null ||
         now.difference(_lastEmitAt!).inMilliseconds >= 50) {
@@ -663,10 +669,26 @@ class _AudioWorker {
     _sessionActive = false;
     _spectrogramEnabled = false;
     if (writer == null) return 0;
-    // Wait for every chained chunk write scheduled before this call.
-    await _wavWrite;
-    await writer.close();
-    _wavWrite = Future<void>.value();
+    try {
+      // Wait for every chained chunk write scheduled before this call.
+      await _wavWrite;
+    } catch (_) {
+      // Error already recorded / handled on the chain.
+    } finally {
+      _wavWrite = Future<void>.value();
+      try {
+        await writer.close();
+      } catch (_) {
+        try {
+          await writer.abort();
+        } catch (_) {}
+      }
+    }
+    final err = _wavWriteError;
+    _wavWriteError = null;
+    if (err != null) {
+      throw err;
+    }
     return writer.dataBytes;
   }
 
@@ -676,9 +698,16 @@ class _AudioWorker {
     _sessionActive = false;
     _spectrogramEnabled = false;
     if (writer == null) return;
-    await _wavWrite;
-    await writer.abort();
-    _wavWrite = Future<void>.value();
+    try {
+      await _wavWrite;
+    } catch (_) {}
+    finally {
+      _wavWrite = Future<void>.value();
+      _wavWriteError = null;
+      try {
+        await writer.abort();
+      } catch (_) {}
+    }
   }
 
   void _emitIfSilenceStateChanged(double db, DateTime now) {
@@ -935,7 +964,12 @@ class _AudioWorker {
     if (end <= start) {
       throw StateError('Empty clip range');
     }
-    final samples = await source.readRange(start, end - start);
+    // Serialize on _fileSourceOps so concurrent reads never interleave RAF seeks.
+    final pending = _fileSourceOps.then(
+      (_) => source.readRange(start, end - start),
+    );
+    _fileSourceOps = pending.then((_) {}, onError: (_) {});
+    final samples = await pending;
     if (samples.isEmpty) {
       throw StateError('Clip range is beyond the end of the file');
     }
@@ -1033,15 +1067,23 @@ class _WavFileSource {
       header.dataOffset + first * frameSize,
       header.dataOffset + (first + frameCount) * frameSize,
     );
-    final mono = WavUtils.decodeFramesToMono(bytes, frameCount, header);
+    final actualFrames = math.min(frameCount, bytes.length ~/ frameSize);
+    if (actualFrames <= 0) return Float32List(0);
+    final mono = WavUtils.decodeFramesToMono(bytes, actualFrames, header);
+
+    // Fast path: skip linear interpolation when source rate already matches.
+    if (header.sampleRate == targetSampleRate) {
+      if (mono.length == capped) return mono;
+      return Float32List.sublistView(mono, 0, math.min(capped, mono.length));
+    }
 
     final out = Float32List(capped);
     for (var k = 0; k < capped; k++) {
       final srcPos = (start + k) * ratio;
       final i0 = srcPos.floor();
       final frac = srcPos - i0;
-      final a = (i0 - first).clamp(0, frameCount - 1);
-      final b = (i0 + 1 - first).clamp(0, frameCount - 1);
+      final a = (i0 - first).clamp(0, actualFrames - 1);
+      final b = (i0 + 1 - first).clamp(0, actualFrames - 1);
       // Same interpolation as WavUtils.resampleLinear for bit-identical
       // output against the historical whole-file decode path.
       out[k] = mono[a] * (1.0 - frac) + mono[b] * frac;

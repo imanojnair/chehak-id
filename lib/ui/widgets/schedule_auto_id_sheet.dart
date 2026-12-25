@@ -238,8 +238,14 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
     setState(() => _starting = true);
     try {
       await ref.read(scheduleConfigProvider.notifier).updateConfig((_) => _cfg);
-      if (mounted) Navigator.of(context).pop();
       await widget.onConfirm(_cfg);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to schedule Auto ID: $e')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -614,11 +620,13 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(50),
             backgroundColor: tokens.accent,
-            foregroundColor: Colors.white,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             disabledBackgroundColor: _starting
                 ? tokens.accent.withValues(alpha: 0.85)
                 : null,
-            disabledForegroundColor: _starting ? Colors.white : null,
+            disabledForegroundColor: _starting
+                ? Theme.of(context).colorScheme.onPrimary
+                : null,
             shape: const StadiumBorder(),
           ),
           onPressed: (fixedInvalid || _starting) ? null : _confirmAndStart,
@@ -626,12 +634,12 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
               ? Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(
+                    SizedBox(
                       width: 17,
                       height: 17,
                       child: CircularProgressIndicator(
                         strokeWidth: 2.2,
-                        color: Colors.white,
+                        color: Theme.of(context).colorScheme.onPrimary,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -876,7 +884,7 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: tokens.accent,
-            foregroundColor: Colors.white,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             shape: const StadiumBorder(),
           ),
           onPressed: fixedInvalid
@@ -1043,7 +1051,7 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: tokens.accent,
-            foregroundColor: Colors.white,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             shape: const StadiumBorder(),
           ),
           onPressed: () => setState(() {
@@ -1075,7 +1083,9 @@ class _SheetPresetPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = selected ? Colors.white : tokens.muted;
+    final fg = selected
+        ? Theme.of(context).colorScheme.onPrimary
+        : tokens.muted;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
@@ -1139,7 +1149,9 @@ class _SegmentTab extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? Colors.white : tokens.muted,
+              color: selected
+                  ? Theme.of(context).colorScheme.onPrimary
+                  : tokens.muted,
             ),
           ),
         ),

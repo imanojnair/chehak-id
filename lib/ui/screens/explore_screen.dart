@@ -22,6 +22,32 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   bool _loading = false;
   String? _error;
 
+  List<GeoSpeciesScore>? _lastSpeciesSource;
+  String _lastSearchQuery = '';
+  List<GeoSpeciesScore> _cachedFiltered = const [];
+
+  List<GeoSpeciesScore> _filteredSpecies(
+    List<GeoSpeciesScore>? species,
+    String query,
+  ) {
+    final source = species ?? const <GeoSpeciesScore>[];
+    if (identical(source, _lastSpeciesSource) && query == _lastSearchQuery) {
+      return _cachedFiltered;
+    }
+    _lastSpeciesSource = source;
+    _lastSearchQuery = query;
+    _cachedFiltered = query.isEmpty
+        ? source
+        : source
+              .where(
+                (s) =>
+                    s.label.commonName.toLowerCase().contains(query) ||
+                    s.label.scientificName.toLowerCase().contains(query),
+              )
+              .toList(growable: false);
+    return _cachedFiltered;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -88,13 +114,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final scoreColors =
         Theme.of(context).extension<ScoreColors>() ?? ScoreColors.light;
 
-    final query = _searchLower;
-    final filtered = query.isEmpty
-        ? (_species ?? const <GeoSpeciesScore>[])
-        : (_species ?? const <GeoSpeciesScore>[]).where((s) {
-            return s.label.commonName.toLowerCase().contains(query) ||
-                s.label.scientificName.toLowerCase().contains(query);
-          }).toList();
+    final filtered = _filteredSpecies(_species, _searchLower);
 
     return Scaffold(
       appBar: ChehakMasthead(
@@ -105,6 +125,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             icon: Icon(Icons.my_location_rounded, color: tokens.muted),
             onPressed: () async {
               await ref.read(appSettingsProvider.notifier).refreshLocation();
+              if (!mounted) return;
               await _loadSpecies();
             },
           ),
@@ -136,6 +157,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                             await ref
                                 .read(appSettingsProvider.notifier)
                                 .refreshLocation();
+                            if (!mounted) return;
                             await _loadSpecies();
                           },
                           icon: const Icon(Icons.my_location_rounded),

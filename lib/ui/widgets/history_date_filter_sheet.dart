@@ -453,7 +453,7 @@ class _HistoryDateFilterSheetState extends State<HistoryDateFilterSheet> {
                                     ? FontWeight.w700
                                     : FontWeight.w500,
                                 color: (isStart || isEnd)
-                                    ? Colors.white
+                                    ? Theme.of(context).colorScheme.onPrimary
                                     : (isFuture
                                           ? tokens.mutedSoft.withValues(
                                               alpha: 0.45,
@@ -471,7 +471,7 @@ class _HistoryDateFilterSheetState extends State<HistoryDateFilterSheet> {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: (isStart || isEnd)
-                                      ? Colors.white
+                                      ? Theme.of(context).colorScheme.onPrimary
                                       : tokens.accent,
                                 ),
                               ),
@@ -509,7 +509,7 @@ class _HistoryDateFilterSheetState extends State<HistoryDateFilterSheet> {
                       : null,
                   style: FilledButton.styleFrom(
                     backgroundColor: tokens.accent,
-                    foregroundColor: Colors.white,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
                       vertical: 10,
@@ -559,7 +559,9 @@ class _PresetChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: selected ? Colors.white : tokens.text,
+            color: selected
+                ? Theme.of(context).colorScheme.onPrimary
+                : tokens.text,
           ),
         ),
       ),

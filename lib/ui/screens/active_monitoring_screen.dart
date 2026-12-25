@@ -50,6 +50,7 @@ class _ActiveMonitoringScreenState
   AudioPlayer? _player;
   StreamSubscription<PlayerState>? _playerSub;
   String? _playingId;
+  int _playbackRequest = 0;
   List<BirdDetection>? _speciesSource;
   int _speciesCount = 0;
 
@@ -62,9 +63,13 @@ class _ActiveMonitoringScreenState
 
   Future<void> _togglePlayClip(String id, String? clipPath) async {
     if (clipPath == null) return;
+    final reqId = ++_playbackRequest;
     final existing = _player;
     if (_playingId == id && existing != null) {
-      await existing.stop();
+      try {
+        await existing.stop();
+      } catch (_) {}
+      if (!mounted || reqId != _playbackRequest) return;
       setState(() => _playingId = null);
       return;
     }
@@ -81,14 +86,19 @@ class _ActiveMonitoringScreenState
       try {
         tempDirPath = (await getTemporaryDirectory()).path;
       } catch (_) {}
+      if (!mounted || reqId != _playbackRequest) return;
       final playPath = await WavUtils.prepareLoudPlaybackPath(
         clipPath,
         tempDirectoryPath: tempDirPath,
       );
+      if (!mounted || reqId != _playbackRequest) return;
       await player.setFilePath(playPath);
+      if (!mounted || reqId != _playbackRequest) return;
       await player.play();
     } catch (_) {
-      if (mounted) setState(() => _playingId = null);
+      if (mounted && reqId == _playbackRequest) {
+        setState(() => _playingId = null);
+      }
     }
   }
 
@@ -106,7 +116,15 @@ class _ActiveMonitoringScreenState
     return s == 0 ? '${m}m' : '${m}m ${s}s';
   }
 
+  String? _plannedCyclesCacheKey;
+  int? _plannedCyclesCacheVal;
+
   int? _estimatePlannedCycles(ScheduleConfig cfg, AppSettings settings) {
+    final key =
+        '${cfg.scheduleType.name}|${cfg.fixedStart?.millisecondsSinceEpoch}|${cfg.fixedEnd?.millisecondsSinceEpoch}|${cfg.cycleDurationSeconds}|${cfg.restDurationSeconds}|${settings.latitude}|${settings.longitude}|${cfg.startSolarEvent.name}|${cfg.endSolarEvent.name}|${cfg.startOffsetMinutes}|${cfg.endOffsetMinutes}';
+    if (key == _plannedCyclesCacheKey) return _plannedCyclesCacheVal;
+    _plannedCyclesCacheKey = key;
+
     Duration? windowDur;
     final hasCoords = settings.latitude != null && settings.longitude != null;
     if (cfg.scheduleType == ScheduleType.sunriseSunset && hasCoords) {
@@ -123,10 +141,12 @@ class _ActiveMonitoringScreenState
       final end = cfg.fixedEnd ?? start.add(const Duration(hours: 2));
       if (end.isAfter(start)) windowDur = end.difference(start);
     }
-    if (windowDur == null || windowDur <= Duration.zero) return null;
+    if (windowDur == null || windowDur <= Duration.zero) {
+      return _plannedCyclesCacheVal = null;
+    }
     final total = cfg.cycleDurationSeconds + cfg.restDurationSeconds;
-    if (total <= 0) return null;
-    return (windowDur.inSeconds / total).ceil();
+    if (total <= 0) return _plannedCyclesCacheVal = null;
+    return _plannedCyclesCacheVal = (windowDur.inSeconds / total).ceil();
   }
 
   int _cachedSpeciesCount(List<BirdDetection> detections) {
@@ -172,7 +192,28 @@ class _ActiveMonitoringScreenState
     AppSettings settings,
     double bottomInset,
   ) {
-    final live = ref.watch(liveControllerProvider);
+    final liveSlice = ref.watch(
+      liveControllerProvider.select(
+        (s) => (
+          isListening: s.isListening,
+          isStarting: s.isStarting,
+          isPaused: s.isPaused,
+          inferenceStatus: s.inferenceStatus,
+          statusMessage: s.statusMessage,
+          elapsed: s.elapsed,
+          detections: s.detections,
+        ),
+      ),
+    );
+    final live = LiveListeningState(
+      isListening: liveSlice.isListening,
+      isStarting: liveSlice.isStarting,
+      isPaused: liveSlice.isPaused,
+      inferenceStatus: liveSlice.inferenceStatus,
+      statusMessage: liveSlice.statusMessage,
+      elapsed: liveSlice.elapsed,
+      detections: liveSlice.detections,
+    );
     final controller = ref.read(liveControllerProvider.notifier);
 
     final speciesCount = _cachedSpeciesCount(live.detections);
@@ -235,7 +276,14 @@ class _ActiveMonitoringScreenState
                         const Spacer(),
                       if (settings.showSpectrogram && live.isListening) ...[
                         const SizedBox(width: 8),
-                        _LevelPill(tokens: tokens, levelDb: live.levelDb),
+                        Consumer(
+                          builder: (context, ref, _) {
+                            final levelDb = ref.watch(
+                              liveControllerProvider.select((s) => s.levelDb),
+                            );
+                            return _LevelPill(tokens: tokens, levelDb: levelDb);
+                          },
+                        ),
                       ],
                     ],
                   ),
@@ -245,11 +293,20 @@ class _ActiveMonitoringScreenState
                     height: _heroBodyHeight,
                     width: double.infinity,
                     child: RepaintBoundary(
-                      child: ScrollingSpectrogram(
-                        columns: live.spectrogramColumns,
-                        detectionMarkers: _recentDetectionMarkers(
-                          live.detections,
-                        ),
+                      child: Consumer(
+                        builder: (context, ref, _) {
+                          final columns = ref.watch(
+                            liveControllerProvider.select(
+                              (s) => s.spectrogramColumns,
+                            ),
+                          );
+                          return ScrollingSpectrogram(
+                            columns: columns,
+                            detectionMarkers: _recentDetectionMarkers(
+                              live.detections,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   )
@@ -1173,12 +1230,17 @@ class _UnifiedHoldToStopButtonState extends State<_UnifiedHoldToStopButton>
       );
     }
 
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) => _onHoldStart(),
-      onPointerUp: (_) => _onHoldEnd(),
-      onPointerCancel: (_) => _onHoldEnd(),
-      child: Container(
+    return Semantics(
+      button: true,
+      label: 'Hold to stop Auto ID',
+      hint: 'Press and hold to stop monitoring, or activate to confirm',
+      onLongPress: widget.onConfirmed,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => _onHoldStart(),
+        onPointerUp: (_) => _onHoldEnd(),
+        onPointerCancel: (_) => _onHoldEnd(),
+        child: Container(
         height: 52,
         width: double.infinity,
         decoration: BoxDecoration(
@@ -1232,6 +1294,7 @@ class _UnifiedHoldToStopButtonState extends State<_UnifiedHoldToStopButton>
             },
           ),
         ),
+      ),
       ),
     );
   }

@@ -188,7 +188,7 @@ class _NavItem extends StatelessWidget {
     final labelColor = selected ? tokens.text : tokens.mutedSoft;
     final activeFill = Theme.of(context).brightness == Brightness.dark
         ? tokens.accentSoft
-        : const Color(0xFFDCECE1);
+        : tokens.accentSoft;
 
     return Expanded(
       child: InkWell(

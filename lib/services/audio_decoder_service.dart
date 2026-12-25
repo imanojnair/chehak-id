@@ -16,6 +16,7 @@ import 'audio_worker_service.dart';
 /// [StreamingAudio.readRange].
 class AudioDecoderService {
   static const _channel = MethodChannel('com.chehak.chehak_app/audio_decoder');
+  static int _nextTempId = 0;
 
   AudioDecoderService(this._worker);
 
@@ -34,9 +35,11 @@ class AudioDecoderService {
     // The native side streams the decoded PCM straight to a temp WAV on
     // disk; only that disk-backed file is then analyzed in blocks.
     final tempDir = await getTemporaryDirectory();
+    final uniqueId =
+        '${DateTime.now().microsecondsSinceEpoch}_${_nextTempId++}';
     final tempWavPath = p.join(
       tempDir.path,
-      'decoded_${DateTime.now().millisecondsSinceEpoch}.wav',
+      'decoded_$uniqueId.wav',
     );
     try {
       await _channel.invokeMethod<Map<dynamic, dynamic>>('decodeToMonoWav', {

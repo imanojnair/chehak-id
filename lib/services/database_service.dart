@@ -31,12 +31,17 @@ class DatabaseService {
   DatabaseService._();
 
   Database? _db;
+  Future<Database>? _initFuture;
 
-  Future<Database> get database async {
-    if (_db != null) return _db!;
+  Future<Database> get database {
+    if (_db != null) return Future<Database>.value(_db!);
+    return _initFuture ??= _openDb();
+  }
+
+  Future<Database> _openDb() async {
     final dir = await getApplicationDocumentsDirectory();
     final dbPath = p.join(dir.path, 'chehak.db');
-    _db = await openDatabase(
+    final db = await openDatabase(
       dbPath,
       version: 3,
       onCreate: (db, version) async {
@@ -52,8 +57,9 @@ class DatabaseService {
         }
       },
     );
-    await _ensureMissingSchema(_db!);
-    return _db!;
+    await _ensureMissingSchema(db);
+    _db = db;
+    return db;
   }
 
   Future<void> _ensureMissingSchema(Database db) async {
@@ -166,6 +172,12 @@ class DatabaseService {
       {'status': CycleStatus.interrupted.name, 'ended_at': nowMs},
       where: 'status = ?',
       whereArgs: [CycleStatus.running.name],
+    );
+    await db.update(
+      'upload_queue',
+      {'status': UploadStatus.pending.name},
+      where: 'status = ?',
+      whereArgs: [UploadStatus.uploading.name],
     );
     return count;
   }
@@ -288,8 +300,10 @@ class DatabaseService {
         session.audioPath!,
     };
     for (final path in paths) {
-      final file = File(path);
-      if (await file.exists()) await file.delete();
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
     }
   }
 
@@ -297,18 +311,24 @@ class DatabaseService {
     final db = await database;
     await _deleteSessionAudioFiles(sessionId);
 
-    await db.delete(
-      'detections',
-      where: 'session_id = ?',
-      whereArgs: [sessionId],
-    );
-    await db.delete('cycles', where: 'session_id = ?', whereArgs: [sessionId]);
-    await db.delete(
-      'upload_queue',
-      where: 'session_id = ?',
-      whereArgs: [sessionId],
-    );
-    await db.delete('sessions', where: 'id = ?', whereArgs: [sessionId]);
+    await db.transaction((txn) async {
+      await txn.delete(
+        'detections',
+        where: 'session_id = ?',
+        whereArgs: [sessionId],
+      );
+      await txn.delete(
+        'cycles',
+        where: 'session_id = ?',
+        whereArgs: [sessionId],
+      );
+      await txn.delete(
+        'upload_queue',
+        where: 'session_id = ?',
+        whereArgs: [sessionId],
+      );
+      await txn.delete('sessions', where: 'id = ?', whereArgs: [sessionId]);
+    });
   }
 
   Future<void> deleteSessionAudioOnly(String sessionId) async {

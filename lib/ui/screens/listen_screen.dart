@@ -185,7 +185,11 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
               ),
             )
             .then((_) {
-              if (mounted) controller.resetBoard();
+              if (!mounted) return;
+              final cur = ref.read(liveControllerProvider);
+              if (!cur.isListening && !cur.isStarting) {
+                controller.resetBoard();
+              }
             });
       }
     });
@@ -385,21 +389,23 @@ class _IdleStatusHub extends StatelessWidget {
                     minimumSize: const Size.fromHeight(52),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     backgroundColor: tokens.accent,
-                    foregroundColor: Colors.white,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
                     disabledBackgroundColor: startingLive
                         ? tokens.accent.withValues(alpha: 0.85)
                         : null,
-                    disabledForegroundColor: startingLive ? Colors.white : null,
+                    disabledForegroundColor: startingLive
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : null,
                     shape: const StadiumBorder(),
                   ),
                   onPressed: startingLive ? null : onStartLive,
                   icon: startingLive
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 17,
                           height: 17,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Colors.white,
+                            color: Theme.of(context).colorScheme.onPrimary,
                           ),
                         )
                       : const Icon(Icons.mic_rounded, size: 19),

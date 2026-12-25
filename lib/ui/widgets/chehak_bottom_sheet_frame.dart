@@ -61,6 +61,7 @@ class ChehakBottomSheetFrame extends StatelessWidget {
                 ),
                 if (showCloseButton)
                   IconButton(
+                    tooltip: 'Close',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.of(context).pop(),
                     icon: Icon(Icons.close_rounded, color: tokens.muted),

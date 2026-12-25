@@ -376,8 +376,9 @@ class SettingsStorage {
     } catch (e) {
       AppLogService.instance.warn(
         'Security',
-        'Secure storage unavailable; password write skipped ($e).',
+        'Secure storage unavailable; keeping existing credential ($e).',
       );
+      rethrow;
     }
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -27,7 +28,9 @@ class FileAnalysisScreen extends ConsumerStatefulWidget {
 
 class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
   final AudioPlayer _player = AudioPlayer();
+  StreamSubscription<PlayerState>? _playerSub;
   String? _playingDetectionId;
+  int _playbackRequest = 0;
   List<BirdDetection>? _speciesSource;
   List<MapEntry<String, int>> _topSpecies = const [];
 
@@ -44,7 +47,20 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _playerSub = _player.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed &&
+          _playingDetectionId != null &&
+          mounted) {
+        setState(() => _playingDetectionId = null);
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _playerSub?.cancel();
     _player.dispose();
     super.dispose();
   }
@@ -64,35 +80,50 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
     String filePath,
     double offsetSeconds,
   ) async {
+    final reqId = ++_playbackRequest;
     if (_playingDetectionId == detectionId) {
-      await _player.stop();
+      try {
+        await _player.stop();
+      } catch (_) {}
+      if (!mounted || reqId != _playbackRequest) return;
       setState(() => _playingDetectionId = null);
       return;
     }
     try {
       setState(() => _playingDetectionId = detectionId);
       await _player.setFilePath(filePath);
+      if (!mounted || reqId != _playbackRequest) return;
       await _player.seek(
         Duration(milliseconds: (offsetSeconds * 1000).round()),
       );
+      if (!mounted || reqId != _playbackRequest) return;
       await _player.play();
     } catch (_) {
-      if (mounted) setState(() => _playingDetectionId = null);
+      if (mounted && reqId == _playbackRequest) {
+        setState(() => _playingDetectionId = null);
+      }
     }
   }
 
   Future<void> _exportCsv(FileAnalysisState state) async {
     if (state.session == null) return;
-    final csv = DatabaseService.instance.buildCsvExport(
-      state.session!,
-      state.detections,
-    );
-    final tempDir = await getTemporaryDirectory();
-    final outFile = File(p.join(tempDir.path, '${state.session!.id}.csv'));
-    await outFile.writeAsString(csv);
-    await SharePlus.instance.share(
-      ShareParams(files: [XFile(outFile.path)], text: 'Chehak BirdNET CSV'),
-    );
+    try {
+      final csv = DatabaseService.instance.buildCsvExport(
+        state.session!,
+        state.detections,
+      );
+      final tempDir = await getTemporaryDirectory();
+      final outFile = File(p.join(tempDir.path, '${state.session!.id}.csv'));
+      await outFile.writeAsString(csv);
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(outFile.path)], text: 'Chehak BirdNET CSV'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Export failed: $e')),
+      );
+    }
   }
 
   Future<void> _uploadSessionToWebDav(FileAnalysisState state) async {

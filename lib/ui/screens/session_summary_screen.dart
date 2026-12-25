@@ -1014,14 +1014,20 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                                         ),
                                                       ),
                                                       const SizedBox(width: 2),
-                                                      Icon(
-                                                        _metadataExpanded
-                                                            ? Icons
-                                                                  .expand_less_rounded
-                                                            : Icons
-                                                                  .expand_more_rounded,
-                                                        size: 18,
-                                                        color: tokens.muted,
+                                                      AnimatedRotation(
+                                                        turns: _metadataExpanded
+                                                            ? 0.5
+                                                            : 0.0,
+                                                        duration:
+                                                            const Duration(
+                                                              milliseconds: 180,
+                                                            ),
+                                                        child: Icon(
+                                                          Icons
+                                                              .keyboard_arrow_down_rounded,
+                                                          size: 18,
+                                                          color: tokens.muted,
+                                                        ),
                                                       ),
                                                     ],
                                                   ),
@@ -1257,12 +1263,16 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         ),
                                       ),
                                       const Spacer(),
-                                      Icon(
-                                        _cyclesExpanded
-                                            ? Icons.expand_less_rounded
-                                            : Icons.expand_more_rounded,
-                                        size: 20,
-                                        color: tokens.muted,
+                                      AnimatedRotation(
+                                        turns: _cyclesExpanded ? 0.5 : 0.0,
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                        child: Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          size: 20,
+                                          color: tokens.muted,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2004,12 +2014,14 @@ class _SpeciesGroupCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Icon(
-                              isExpanded
-                                  ? Icons.expand_less_rounded
-                                  : Icons.expand_more_rounded,
-                              size: 20,
-                              color: tokens.muted,
+                            AnimatedRotation(
+                              turns: isExpanded ? 0.5 : 0.0,
+                              duration: const Duration(milliseconds: 180),
+                              child: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 20,
+                                color: tokens.muted,
+                              ),
                             ),
                           ],
                         ),
@@ -2073,7 +2085,13 @@ class _SpeciesGroupCard extends StatelessWidget {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   const spacing = 8.0;
-                  final chipWidth = (constraints.maxWidth - spacing) / 2;
+                  final largeText =
+                      MediaQuery.textScalerOf(context).scale(1.0) > 1.2;
+                  final useSingleCol =
+                      largeText || constraints.maxWidth < 280;
+                  final chipWidth = useSingleCol
+                      ? constraints.maxWidth
+                      : (constraints.maxWidth - spacing) / 2;
                   return Wrap(
                     spacing: spacing,
                     runSpacing: spacing,

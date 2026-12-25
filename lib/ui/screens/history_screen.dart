@@ -30,13 +30,20 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   final Set<DateTime> _collapsedDates = {};
   final Set<String> _pendingDeleteIds = {};
   bool _bulkUploading = false;
+  late final SessionsNotifier _sessionsNotifier;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessionsNotifier = ref.read(sessionsProvider.notifier);
+  }
 
   @override
   void dispose() {
     if (_pendingDeleteIds.isNotEmpty) {
       final ids = _pendingDeleteIds.toList();
       _pendingDeleteIds.clear();
-      ref.read(sessionsProvider.notifier).deleteSessions(ids);
+      _sessionsNotifier.deleteSessions(ids);
     }
     super.dispose();
   }
@@ -380,7 +387,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             Icons.calendar_month_rounded,
                             size: 19,
                             color: _dateFilter.isActive
-                                ? Colors.white
+                                ? Theme.of(context).colorScheme.onPrimary
                                 : tokens.muted,
                           ),
                         ),
@@ -846,7 +853,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? Colors.white : tokens.muted,
+            color: selected
+                ? Theme.of(context).colorScheme.onPrimary
+                : tokens.muted,
           ),
         ),
       ),

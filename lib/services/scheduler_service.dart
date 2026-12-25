@@ -215,6 +215,8 @@ class SchedulerService {
       );
       sub = stream.listen(audioWorker.ingest);
 
+      var cycleEnded = false;
+      try {
       for (var sec = durationSeconds; sec > 0; sec--) {
         if (isStopRequested()) break;
         onTick?.call(Duration(seconds: sec));
@@ -228,7 +230,7 @@ class SchedulerService {
               audioWorker
                   .requestWindow(liveSegLen)
                   .then((ordered) async {
-                    if (ordered == null) return; // ring not filled yet
+                    if (cycleEnded || ordered == null) return; // ring not filled yet
                     final preds = await birdNet.predictSegment(
                       ordered,
                       threshold: appSettings.confidenceThreshold,
@@ -239,7 +241,7 @@ class SchedulerService {
                       excludedSpecies: appSettings.excludedSpecies,
                       maxResults: 5,
                     );
-                    if (preds.isEmpty) return;
+                    if (cycleEnded || preds.isEmpty) return;
                     final ts = DateTime.now();
                     final offsetSec =
                         ts.difference(cycleStart).inMilliseconds / 1000.0;
@@ -273,7 +275,7 @@ class SchedulerService {
                       );
                       added = true;
                     }
-                    if (added) {
+                    if (added && !cycleEnded) {
                       onLiveDetections(
                         List<BirdDetection>.unmodifiable(liveDetections),
                       );
@@ -286,16 +288,29 @@ class SchedulerService {
         }
         await Future<void>.delayed(const Duration(seconds: 1));
       }
+      } finally {
+        cycleEnded = true;
+      }
     } catch (e) {
       AppLogService.instance.error(
         'Scheduler',
         'Cycle #$cycleNumber failed: $e',
       );
-      await sub?.cancel();
-      await recorder.stop();
-      await recorder.dispose();
-      await audioWorker.abortSession();
-      await _deleteIfExists(recPath);
+      try {
+        await sub?.cancel();
+      } catch (_) {}
+      try {
+        await recorder.stop();
+      } catch (_) {}
+      try {
+        await recorder.dispose();
+      } catch (_) {}
+      try {
+        await audioWorker.abortSession();
+      } catch (_) {}
+      try {
+        await _deleteIfExists(recPath);
+      } catch (_) {}
       final failed = cycle.copyWith(
         endedAt: DateTime.now(),
         status: CycleStatus.failed,
@@ -462,13 +477,19 @@ class SchedulerService {
     final davConfig = await SettingsStorage.loadWebDavConfig();
     if (autoUploadWebdav && davConfig.enabled && davConfig.isConfigured) {
       final dav = WebDavService();
-      await dav.enqueueCyclePackage(
-        session: session,
-        cycle: completedCycle,
-        cycleDetections: detections,
-        config: davConfig,
-      );
-      unawaited(dav.syncPendingQueue(davConfig).whenComplete(dav.close));
+      var syncStarted = false;
+      try {
+        await dav.enqueueCyclePackage(
+          session: session,
+          cycle: completedCycle,
+          cycleDetections: detections,
+          config: davConfig,
+        );
+        syncStarted = true;
+        unawaited(dav.syncPendingQueue(davConfig).whenComplete(dav.close));
+      } finally {
+        if (!syncStarted) dav.close();
+      }
     }
 
     return CycleCaptureResult(cycle: completedCycle);

@@ -1783,20 +1783,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
                             onPressed: () async {
-                              final removed = await DatabaseService.instance
-                                  .clearFailedUploads();
-                              ref.invalidate(uploadQueueProvider);
-                              ref.invalidate(storageStatsProvider);
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    removed > 0
-                                        ? 'Cleared $removed failed upload item(s).'
-                                        : 'No failed upload items to clear.',
+                              try {
+                                final removed = await DatabaseService.instance
+                                    .clearFailedUploads();
+                                ref.invalidate(uploadQueueProvider);
+                                ref.invalidate(storageStatsProvider);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      removed > 0
+                                          ? 'Cleared $removed failed upload item(s).'
+                                          : 'No failed upload items to clear.',
+                                    ),
                                   ),
-                                ),
-                              );
+                                );
+                              } catch (e) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Could not clear failed queue: $e',
+                                    ),
+                                  ),
+                                );
+                              }
                             },
                             icon: const Icon(Icons.cloud_off_outlined),
                             label: const Text('Clear Failed Upload Queue'),

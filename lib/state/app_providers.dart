@@ -20,6 +20,7 @@ import '../core/models/upload_queue_item.dart';
 import '../core/models/weather_snapshot.dart';
 import '../core/models/webdav_config.dart';
 import '../core/utils/session_format.dart';
+import '../services/app_log_service.dart';
 import '../services/audio_decoder_service.dart';
 import '../services/audio_worker_service.dart';
 import '../services/bird_thumbnail_service.dart';
@@ -452,7 +453,7 @@ class LiveController extends Notifier<LiveListeningState> {
   }
 
   void _scheduleInferenceTimer(double rateHz) {
-    final clampedRate = rateHz.clamp(0.5, 4.0);
+    final clampedRate = rateHz.clamp(0.33, 4.0);
     _activeInferenceRateHz = clampedRate;
     final intervalMs = (1000.0 / clampedRate).round();
     _inferenceTimer?.cancel();
@@ -651,17 +652,55 @@ class LiveController extends Notifier<LiveListeningState> {
         } else if (_workerSilentForMs == 0) {
           _audioDiagnostic = null;
         }
+        final clearedDiagnostic =
+            _audioDiagnostic == null &&
+            state.inferenceStatus == 'Microphone input issue';
         state = state.copyWith(
           elapsed: now.difference(_sessionStartTime!),
-          statusMessage: _audioDiagnostic ?? state.statusMessage,
-          inferenceStatus: _audioDiagnostic == null
-              ? state.inferenceStatus
-              : 'Microphone input issue',
+          statusMessage: clearedDiagnostic
+              ? 'Listening at 32 kHz mono...'
+              : (_audioDiagnostic ?? state.statusMessage),
+          inferenceStatus: _audioDiagnostic != null
+              ? 'Microphone input issue'
+              : (clearedDiagnostic
+                    ? 'Mic active • BirdNET+ V3.0.1 running'
+                    : state.inferenceStatus),
         );
       });
 
       _scheduleInferenceTimer(settings.inferenceRateHz);
     } catch (e) {
+      await _levelsSub?.cancel();
+      _levelsSub = null;
+      _clockTimer?.cancel();
+      _clockTimer = null;
+      _inferenceTimer?.cancel();
+      _inferenceTimer = null;
+      try {
+        await _recorder?.stop();
+      } catch (_) {}
+      try {
+        await _recorder?.dispose();
+      } catch (_) {}
+      _recorder = null;
+      try {
+        await _worker.abortSession();
+      } catch (_) {}
+      final orphanId = _sessionId;
+      _sessionId = null;
+      if (orphanId != null) {
+        try {
+          final existing = await DatabaseService.instance.getSession(orphanId);
+          if (existing != null && existing.status == SessionStatus.inProgress) {
+            await DatabaseService.instance.upsertSession(
+              existing.copyWith(
+                status: SessionStatus.interrupted,
+                endedAt: DateTime.now(),
+              ),
+            );
+          }
+        } catch (_) {}
+      }
       state = state.copyWith(
         isStarting: false,
         statusMessage: 'Failed to start Live ID: $e',
@@ -828,9 +867,12 @@ class LiveController extends Notifier<LiveListeningState> {
     }
 
     final silentFor = Duration(milliseconds: event.silentForMs);
+    final hasNewColumns = _spectrogramRenderingEnabled && event.columns.isNotEmpty;
     state = state.copyWith(
       levelDb: event.levelDb,
-      spectrogramColumns: List.unmodifiable(_liveColumns),
+      spectrogramColumns: hasNewColumns
+          ? List.unmodifiable(_liveColumns)
+          : state.spectrogramColumns,
       statusMessage:
           _audioDiagnostic ??
           (silentFor >= const Duration(seconds: 3)
@@ -940,7 +982,10 @@ class LiveController extends Notifier<LiveListeningState> {
           rawConfidence: pred.rawConfidence,
           geoScore: pred.geoScore,
           timestamp: now,
-          offsetSeconds: math.max(0.0, offsetSec - 3.0),
+          offsetSeconds: math.max(
+            0.0,
+            offsetSec - settings.windowDurationSeconds.clamp(1.0, 6.0),
+          ),
           latitude: _sessionLat,
           longitude: _sessionLon,
           gpsAccuracyMeters: _sessionAcc,
@@ -1052,12 +1097,21 @@ class LiveController extends Notifier<LiveListeningState> {
         if (settings.recordingFormat == RecordingFormatOption.wav) {
           audioPath = wavPath;
         } else {
-          audioPath = p.join(
+          final flacPath = p.join(
             p.dirname(wavPath),
             'live_${startTime.millisecondsSinceEpoch}.flac',
           );
-          await _worker.convertWavToFlac(wavPath: wavPath, flacPath: audioPath);
-          await File(wavPath).delete();
+          try {
+            await _worker.convertWavToFlac(wavPath: wavPath, flacPath: flacPath);
+            await File(wavPath).delete();
+            audioPath = flacPath;
+          } catch (e) {
+            AppLogService.instance.warn(
+              'LiveID',
+              'FLAC conversion failed; keeping WAV ($e).',
+            );
+            audioPath = wavPath;
+          }
         }
       }
 
@@ -1528,6 +1582,7 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
   FileAnalysisState build() => const FileAnalysisState();
 
   Future<void> analyzeFile(String filePath) async {
+    if (state.isAnalyzing) return;
     final fileName = p.basename(filePath);
     state = FileAnalysisState(
       isAnalyzing: true,
@@ -1679,8 +1734,8 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
           detections,
         );
         final thumbnails = ref.read(birdThumbnailServiceProvider);
-        for (final d in detections) {
-          thumbnails.requestThumbnail(d.scientificName);
+        for (final name in detections.map((d) => d.scientificName).toSet()) {
+          thumbnails.requestThumbnail(name);
         }
       }
       await ref.read(sessionsProvider.notifier).refresh();

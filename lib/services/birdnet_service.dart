@@ -65,7 +65,9 @@ class BirdNetService {
 
   // Worker isolate fields (used in main UI isolate)
   Isolate? _workerIsolate;
+  ReceivePort? _workerReceivePort;
   SendPort? _workerSendPort;
+  Future<void>? _initWorkerFuture;
   int _nextReqId = 1;
   final Map<int, Completer<dynamic>> _pendingRequests = {};
 
@@ -73,8 +75,14 @@ class BirdNetService {
 
   /// Loads model bytes from Flutter assets and spins up a dedicated worker
   /// isolate for non-blocking TFLite inference.
-  Future<void> initializeWorker() async {
-    if (_initialized && _workerSendPort != null) return;
+  Future<void> initializeWorker() {
+    if (_initialized && _workerSendPort != null) return Future<void>.value();
+    return _initWorkerFuture ??= _initializeWorkerInternal().whenComplete(() {
+      _initWorkerFuture = null;
+    });
+  }
+
+  Future<void> _initializeWorkerInternal() async {
 
     final labelsText = await rootBundle.loadString(labelsAsset);
     final geoLabelsText = await rootBundle.loadString(geoLabelsAsset);
@@ -109,6 +117,7 @@ class BirdNetService {
     );
 
     final receivePort = ReceivePort();
+    _workerReceivePort = receivePort;
     final readyCompleter = Completer<SendPort>();
 
     receivePort.listen((message) {
@@ -152,18 +161,18 @@ class BirdNetService {
   }) async {
     final supportDir = await getApplicationSupportDirectory();
     final modelsDir = Directory(p.join(supportDir.path, 'models'));
-    if (!modelsDir.existsSync()) {
+    if (!await modelsDir.exists()) {
       await modelsDir.create(recursive: true);
     }
     final file = File(p.join(modelsDir.path, p.basename(assetPath)));
     if (expectedBytes != null &&
-        file.existsSync() &&
-        file.lengthSync() == expectedBytes) {
+        await file.exists() &&
+        await file.length() == expectedBytes) {
       return file.path;
     }
     final data = await rootBundle.load(assetPath);
     final expectedLen = data.lengthInBytes;
-    if (!file.existsSync() || file.lengthSync() != expectedLen) {
+    if (!await file.exists() || await file.length() != expectedLen) {
       final bytes = data.buffer.asUint8List(data.offsetInBytes, expectedLen);
       await file.writeAsBytes(bytes);
     }
@@ -599,6 +608,8 @@ class BirdNetService {
   Future<void> dispose() async {
     _workerIsolate?.kill(priority: Isolate.immediate);
     _workerIsolate = null;
+    _workerReceivePort?.close();
+    _workerReceivePort = null;
     _workerSendPort = null;
     for (final pending in _pendingRequests.values) {
       if (!pending.isCompleted) {

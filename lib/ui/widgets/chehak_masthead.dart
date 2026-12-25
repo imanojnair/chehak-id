@@ -39,10 +39,11 @@ class ChehakMasthead extends StatelessWidget implements PreferredSizeWidget {
             children: [
               if (showBackButton) ...[
                 IconButton(
+                  tooltip: 'Back',
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(
-                    minWidth: 32,
-                    minHeight: 32,
+                    minWidth: 40,
+                    minHeight: 40,
                   ),
                   icon: Icon(Icons.arrow_back_rounded, color: tokens.text),
                   onPressed: () => Navigator.maybePop(context),
@@ -101,9 +102,11 @@ class ChehakMasthead extends StatelessWidget implements PreferredSizeWidget {
       ),
       child: ClipRect(
         child: blurEnabled
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: content,
+            ? RepaintBoundary(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                  child: content,
+                ),
               )
             : content,
       ),

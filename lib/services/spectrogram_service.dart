@@ -17,6 +17,7 @@ class SpectrogramProcessor {
   final FFT _fft = FFT(fftSize);
   final Float64List _window = Window.hanning(fftSize);
   final Float32List _pending = Float32List(fftSize);
+  final Float64List _frame = Float64List(fftSize);
   int _pendingCount = 0;
   int _pendingReadIndex = 0;
   final ListQueue<Float32List> _columns = ListQueue<Float32List>(
@@ -49,15 +50,16 @@ class SpectrogramProcessor {
   }
 
   void _processFrame() {
-    final frame = Float64List(fftSize);
+    final pendingLen = _pending.length;
+    var readIdx = _pendingReadIndex;
     for (var i = 0; i < fftSize; i++) {
-      frame[i] =
-          _pending[(_pendingReadIndex + i) % _pending.length] * _window[i];
+      _frame[i] = _pending[readIdx] * _window[i];
+      if (++readIdx == pendingLen) readIdx = 0;
     }
-    _pendingReadIndex = (_pendingReadIndex + hopSize) % _pending.length;
+    _pendingReadIndex = (_pendingReadIndex + hopSize) % pendingLen;
     _pendingCount -= hopSize;
 
-    final freq = _fft.realFft(frame);
+    final freq = _fft.realFft(_frame);
     final mags = freq.discardConjugates().magnitudes();
 
     // Map 512 FFT bins (0..16 kHz) into 128 display bins (4 bins per group)
