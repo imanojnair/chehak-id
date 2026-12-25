@@ -35,8 +35,6 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
   Color? _floatingTooltipColor;
   bool _tooltipHasGpsRefresh = false;
 
-  bool _micDenied = false;
-  bool _notificationsDenied = false;
   bool _batteryOptIgnored = true;
   bool _startingLive = false;
 
@@ -88,16 +86,10 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
 
   Future<void> _checkPermissions() async {
     try {
-      final mic = await Permission.microphone.status;
-      final notif = await Permission.notification.status;
       final batteryIgnored =
           await Permission.ignoreBatteryOptimizations.isGranted;
       if (!mounted) return;
-      setState(() {
-        _micDenied = !mic.isGranted;
-        _notificationsDenied = notif.isDenied || notif.isPermanentlyDenied;
-        _batteryOptIgnored = batteryIgnored;
-      });
+      setState(() => _batteryOptIgnored = batteryIgnored);
     } catch (_) {
       // Unsupported on non-Android platforms or headless tests.
     }
@@ -135,8 +127,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
   }
 
   Future<void> _openScheduleSheet() async {
-    final settings =
-        ref.read(appSettingsProvider).value ?? const AppSettings();
+    final settings = ref.read(appSettingsProvider).value ?? const AppSettings();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -171,11 +162,14 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final live = ref.watch(liveControllerProvider);
+    final isLiveActive =
+        ref.watch(
+          liveControllerProvider.select((s) => s.isListening || s.isStarting),
+        ) ||
+        _startingLive;
     final isAutoRunning = ref.watch(
       scheduledControllerProvider.select((s) => s.isRunning),
     );
-    final isLiveActive = live.isListening || live.isStarting || _startingLive;
 
     ref.listen<LiveListeningState>(liveControllerProvider, (prev, next) {
       final completed = next.completedSessionToShow;
@@ -224,8 +218,6 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
             children: [
               const SizedBox(height: 8),
               ListenStatusBar(
-                micDenied: _micDenied,
-                notificationsDenied: _notificationsDenied,
                 batteryOptIgnored: _batteryOptIgnored,
                 onRefreshPermissions: _checkPermissions,
                 onShowTooltip: _showFloatingTooltip,

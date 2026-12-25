@@ -20,71 +20,87 @@ import 'package:http/testing.dart';
 
 void main() {
   group('WavUtils', () {
-    test('streaming WAV primitives mix 16kHz stereo down and resample to 32kHz', () {
-      const srcRate = 16000;
-      const frames = 1600;
-      final pcm = Uint8List(frames * 4);
-      final bd = ByteData.sublistView(pcm);
-      for (var i = 0; i < frames; i++) {
-        final val = (math.sin(2 * math.pi * 440 * i / srcRate) * 16000).round();
-        bd.setInt16(i * 4, val, Endian.little);
-        bd.setInt16(i * 4 + 2, val, Endian.little);
-      }
+    test(
+      'streaming WAV primitives mix 16kHz stereo down and resample to 32kHz',
+      () {
+        const srcRate = 16000;
+        const frames = 1600;
+        final pcm = Uint8List(frames * 4);
+        final bd = ByteData.sublistView(pcm);
+        for (var i = 0; i < frames; i++) {
+          final val = (math.sin(2 * math.pi * 440 * i / srcRate) * 16000)
+              .round();
+          bd.setInt16(i * 4, val, Endian.little);
+          bd.setInt16(i * 4 + 2, val, Endian.little);
+        }
 
-      final header = WavUtils.buildWavHeader(
-        dataLength: pcm.length,
-        sampleRate: srcRate,
-        channels: 2,
-      );
-      final wavBytes = Uint8List.fromList([...header, ...pcm]);
+        final header = WavUtils.buildWavHeader(
+          dataLength: pcm.length,
+          sampleRate: srcRate,
+          channels: 2,
+        );
+        final wavBytes = Uint8List.fromList([...header, ...pcm]);
 
-      final info = WavUtils.tryParseWavHeader(
-        wavBytes,
-        fileSize: wavBytes.length,
-      )!;
-      expect(info.sampleRate, srcRate);
-      expect(info.numChannels, 2);
-      expect(info.dataOffset, 44);
-      expect(info.totalFrames, frames);
+        final info = WavUtils.tryParseWavHeader(
+          wavBytes,
+          fileSize: wavBytes.length,
+        )!;
+        expect(info.sampleRate, srcRate);
+        expect(info.numChannels, 2);
+        expect(info.dataOffset, 44);
+        expect(info.totalFrames, frames);
 
-      final mono = WavUtils.decodeFramesToMono(
-        Uint8List.sublistView(wavBytes, info.dataOffset),
-        frames,
-        info,
-      );
-      expect(mono.length, frames);
+        final mono = WavUtils.decodeFramesToMono(
+          Uint8List.sublistView(wavBytes, info.dataOffset),
+          frames,
+          info,
+        );
+        expect(mono.length, frames);
 
-      final resampled = WavUtils.resampleLinear(
-        mono,
-        srcRate,
-        WavUtils.targetSampleRate,
-      );
-      expect(resampled.length, 3200);
-      expect(
-        resampled.length / WavUtils.targetSampleRate,
-        closeTo(0.1, 0.001),
-      );
-    });
+        final resampled = WavUtils.resampleLinear(
+          mono,
+          srcRate,
+          WavUtils.targetSampleRate,
+        );
+        expect(resampled.length, 3200);
+        expect(
+          resampled.length / WavUtils.targetSampleRate,
+          closeTo(0.1, 0.001),
+        );
+      },
+    );
 
     test('encodes mono 16-bit PCM into valid RFC 9639 FLAC stream', () {
       const sampleRate = 32000;
-      const totalSamples = 5000; // 1 full 4096-sample block + 1 trailing 904 block
+      const totalSamples =
+          5000; // 1 full 4096-sample block + 1 trailing 904 block
       final pcm = Uint8List(totalSamples * 2);
       final bd = ByteData.sublistView(pcm);
       // First 4096 samples non-constant sine, trailing 904 samples constant silence.
       for (var i = 0; i < 4096; i++) {
-        final val = (math.sin(2 * math.pi * 1000 * i / sampleRate) * 12000).round();
+        final val = (math.sin(2 * math.pi * 1000 * i / sampleRate) * 12000)
+            .round();
         bd.setInt16(i * 2, val, Endian.little);
       }
 
       final flac = WavUtils.encodePcm16AsFlac(pcm, sampleRate: sampleRate);
       // "fLaC" signature + last STREAMINFO header (0x80, 0x00, 0x00, 0x22)
-      expect(flac.sublist(0, 8), [0x66, 0x4C, 0x61, 0x43, 0x80, 0x00, 0x00, 0x22]);
+      expect(flac.sublist(0, 8), [
+        0x66,
+        0x4C,
+        0x61,
+        0x43,
+        0x80,
+        0x00,
+        0x00,
+        0x22,
+      ]);
       // STREAMINFO sampleRate (20 bits @ byte 18..20) = 48000 (0x0BB80), mono, 16-bit
       final srDecoded = (flac[18] << 12) | (flac[19] << 4) | (flac[20] >> 4);
       final channelsDecoded = ((flac[20] >> 1) & 0x07) + 1;
       final bpsDecoded = (((flac[20] & 0x01) << 4) | (flac[21] >> 4)) + 1;
-      final samplesDecoded = ((flac[21] & 0x0F) << 32) |
+      final samplesDecoded =
+          ((flac[21] & 0x0F) << 32) |
           (flac[22] << 24) |
           (flac[23] << 16) |
           (flac[24] << 8) |
@@ -214,28 +230,17 @@ void main() {
   });
 
   group('BirdNetService and SolarCalculator', () {
-    test('flatSigmoid maps 0 logit to 0.5 and applies additive logit sensitivity bias', () {
-      expect(BirdNetService.flatSigmoid(0.0), closeTo(0.5, 1e-6));
-      expect(BirdNetService.flatSigmoid(2.0), greaterThan(0.85));
-      expect(BirdNetService.flatSigmoid(-2.0), lessThan(0.15));
-
+    test('applySensitivityBias shifts probabilities in logit space', () {
       final boosted = BirdNetService.applySensitivityBias(0.5, 1.0);
       final suppressed = BirdNetService.applySensitivityBias(0.5, -1.0);
-      expect(boosted, closeTo(BirdNetService.flatSigmoid(1.0), 1e-5));
-      expect(suppressed, closeTo(BirdNetService.flatSigmoid(-1.0), 1e-5));
       expect(boosted, greaterThan(0.70));
       expect(suppressed, lessThan(0.30));
-    });
-
-    test('weekToCosFeature stays within [0, 2]', () {
-      for (var w = 1; w <= 48; w++) {
-        final f = BirdNetService.weekToCosFeature(w);
-        expect(f, inInclusiveRange(0.0, 2.0));
-      }
+      expect(boosted, closeTo(1.0 - suppressed, 1e-9));
     });
 
     test('parses BirdNET+ V3.0.1 CSV labels and maps Geomodel V4.0 IDs', () {
-      const csv = 'ix,birdnet_id,scientific_name,common_name,taxon_group,inat_id\n'
+      const csv =
+          'ix,birdnet_id,scientific_name,common_name,taxon_group,inat_id\n'
           '0,pasdom,Passer domesticus,"Sparrow, House",Aves,13858\n'
           '1,hylreg,Hyla regilla,Pacific Treefrog,Amphibia,23805\n'
           '2,siren1,Siren,Siren,Anthropogenic,\n';
@@ -243,11 +248,21 @@ void main() {
       expect(labels.length, 3);
       expect(labels[0].birdnetId, 'pasdom');
       expect(labels[0].commonName, 'Sparrow, House');
-      expect(BirdNetService.classifyLabelCategory(labels[0]), ExclusionCategory.birds);
-      expect(BirdNetService.classifyLabelCategory(labels[1]), ExclusionCategory.amphibians);
-      expect(BirdNetService.classifyLabelCategory(labels[2]), ExclusionCategory.nonAnimal);
+      expect(
+        BirdNetService.classifyLabelCategory(labels[0]),
+        ExclusionCategory.birds,
+      );
+      expect(
+        BirdNetService.classifyLabelCategory(labels[1]),
+        ExclusionCategory.amphibians,
+      );
+      expect(
+        BirdNetService.classifyLabelCategory(labels[2]),
+        ExclusionCategory.nonAnimal,
+      );
 
-      const geoTxt = 'hylreg\tHyla regilla\tPacific Treefrog\npasdom\tPasser domesticus\tHouse Sparrow\n';
+      const geoTxt =
+          'hylreg\tHyla regilla\tPacific Treefrog\npasdom\tPasser domesticus\tHouse Sparrow\n';
       final geoIds = BirdNetService.parseGeoLabels(geoTxt);
       final mapping = BirdNetService.buildAcousticToGeoIndex(labels, geoIds);
       expect(mapping, [1, 0, -1]);
@@ -282,7 +297,10 @@ void main() {
       );
       expect(
         BirdNetService.classifyLabelCategory(
-          BirdSpeciesLabel.parse(3, 'Gryllus rubens_Southeastern Field Cricket'),
+          BirdSpeciesLabel.parse(
+            3,
+            'Gryllus rubens_Southeastern Field Cricket',
+          ),
         ),
         ExclusionCategory.insects,
       );
@@ -294,28 +312,35 @@ void main() {
       );
     });
 
-    test('computes sunrise before sunset and resolves solar schedule window', () {
-      final date = DateTime(2026, 6, 15, 12, 0);
-      final solar = SolarCalculator.computeSunriseSunset(date, 28.6139, 77.2090);
-      expect(solar.sunrise.isBefore(solar.sunset), isTrue);
+    test(
+      'computes sunrise before sunset and resolves solar schedule window',
+      () {
+        final date = DateTime(2026, 6, 15, 12, 0);
+        final solar = SolarCalculator.computeSunriseSunset(
+          date,
+          28.6139,
+          77.2090,
+        );
+        expect(solar.sunrise.isBefore(solar.sunset), isTrue);
 
-      final cfg = const ScheduleConfig(
-        scheduleType: ScheduleType.sunriseSunset,
-        startSolarEvent: SolarEvent.sunrise,
-        startOffsetMinutes: -30,
-        endSolarEvent: SolarEvent.sunset,
-        endOffsetMinutes: 30,
-      );
-      final window = SolarCalculator.resolveWindow(
-        cfg,
-        latitude: 28.6139,
-        longitude: 77.2090,
-        now: DateTime(2026, 6, 15, 4, 0),
-      );
-      expect(window.start, isNotNull);
-      expect(window.end, isNotNull);
-      expect(window.end!.isAfter(window.start!), isTrue);
-    });
+        final cfg = const ScheduleConfig(
+          scheduleType: ScheduleType.sunriseSunset,
+          startSolarEvent: SolarEvent.sunrise,
+          startOffsetMinutes: -30,
+          endSolarEvent: SolarEvent.sunset,
+          endOffsetMinutes: 30,
+        );
+        final window = SolarCalculator.resolveWindow(
+          cfg,
+          latitude: 28.6139,
+          longitude: 77.2090,
+          now: DateTime(2026, 6, 15, 4, 0),
+        );
+        expect(window.start, isNotNull);
+        expect(window.end, isNotNull);
+        expect(window.end!.isAfter(window.start!), isTrue);
+      },
+    );
   });
 
   group('Weather, Chehak Exports, and WebDAV', () {
@@ -334,62 +359,63 @@ void main() {
       expect(w.formatSummary(metric: false), contains('°F'));
     });
 
-    test('CSV, Raven TSV, and JSON exports preserve session & cycle metadata', () {
-      final session = RecordingSession(
-        id: 'sess-1',
-        mode: SessionMode.scheduled,
-        title: 'Dawn Transect',
-        observerName: 'Asha',
-        startedAt: DateTime.utc(2026, 12, 15, 6, 30),
-        endedAt: DateTime.utc(2026, 12, 15, 6, 40),
-        totalElapsedSeconds: 600,
-        activeListeningSeconds: 300,
-        completedCycles: 1,
-        latitude: 28.6,
-        longitude: 77.2,
-        gpsAccuracyMeters: 4.5,
-        detectionCount: 1,
-        uniqueSpeciesCount: 1,
-      );
-      final cycle = RecordingCycle(
-        id: 'cyc-1',
-        sessionId: 'sess-1',
-        cycleNumber: 1,
-        startedAt: DateTime.utc(2026, 12, 15, 6, 30),
-        endedAt: DateTime.utc(2026, 12, 15, 6, 35),
-        status: CycleStatus.completed,
-        detectionCount: 1,
-        uniqueSpeciesCount: 1,
-      );
-      final det = BirdDetection(
-        id: 'det-1',
-        sessionId: 'sess-1',
-        cycleId: 'cyc-1',
-        labelIndex: 42,
-        scientificName: 'Pycnonotus cafer',
-        commonName: 'Red-vented Bulbul',
-        confidence: 0.912,
-        rawConfidence: 0.93,
-        geoScore: 0.85,
-        timestamp: DateTime.utc(2026, 12, 15, 6, 30, 3),
-        offsetSeconds: 3.0,
-        latitude: 28.6,
-        longitude: 77.2,
-        gpsAccuracyMeters: 4.5,
-      );
+    test(
+      'CSV, Raven TSV, and JSON exports preserve session & cycle metadata',
+      () {
+        final session = RecordingSession(
+          id: 'sess-1',
+          mode: SessionMode.scheduled,
+          title: 'Dawn Transect',
+          observerName: 'Asha',
+          startedAt: DateTime.utc(2026, 12, 15, 6, 30),
+          endedAt: DateTime.utc(2026, 12, 15, 6, 40),
+          totalElapsedSeconds: 600,
+          activeListeningSeconds: 300,
+          completedCycles: 1,
+          latitude: 28.6,
+          longitude: 77.2,
+          gpsAccuracyMeters: 4.5,
+          detectionCount: 1,
+          uniqueSpeciesCount: 1,
+        );
+        final cycle = RecordingCycle(
+          id: 'cyc-1',
+          sessionId: 'sess-1',
+          cycleNumber: 1,
+          startedAt: DateTime.utc(2026, 12, 15, 6, 30),
+          endedAt: DateTime.utc(2026, 12, 15, 6, 35),
+          status: CycleStatus.completed,
+          detectionCount: 1,
+          uniqueSpeciesCount: 1,
+        );
+        final det = BirdDetection(
+          id: 'det-1',
+          sessionId: 'sess-1',
+          cycleId: 'cyc-1',
+          labelIndex: 42,
+          scientificName: 'Pycnonotus cafer',
+          commonName: 'Red-vented Bulbul',
+          confidence: 0.912,
+          rawConfidence: 0.93,
+          geoScore: 0.85,
+          timestamp: DateTime.utc(2026, 12, 15, 6, 30, 3),
+          offsetSeconds: 3.0,
+          latitude: 28.6,
+          longitude: 77.2,
+          gpsAccuracyMeters: 4.5,
+        );
 
-      final csv = DatabaseService.instance.buildCsvExport(session, [det]);
-      final tsv = DatabaseService.instance.buildSelectionsTsv(session, [det]);
-      final json = DatabaseService.instance.buildJsonExport(
-        session,
-        [det],
-        cycle: cycle,
-      );
-      expect(csv, contains('Asha'));
-      expect(tsv, contains('Red-vented Bulbul\tPycnonotus cafer'));
-      expect(json, contains('"source": "Chehak ID"'));
-      expect(json, contains('"cycleId": "cyc-1"'));
-    });
+        final csv = DatabaseService.instance.buildCsvExport(session, [det]);
+        final tsv = DatabaseService.instance.buildSelectionsTsv([det]);
+        final json = DatabaseService.instance.buildJsonExport(session, [
+          det,
+        ], cycle: cycle);
+        expect(csv, contains('Asha'));
+        expect(tsv, contains('Red-vented Bulbul\tPycnonotus cafer'));
+        expect(json, contains('"source": "Chehak ID"'));
+        expect(json, contains('"cycleId": "cyc-1"'));
+      },
+    );
 
     test('WebDavService sends PROPFIND and MKCOL with Basic Auth', () async {
       final methods = <String>[];

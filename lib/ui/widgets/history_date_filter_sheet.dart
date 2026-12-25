@@ -18,11 +18,7 @@ class HistoryDateFilter {
   final DateTime? start;
   final DateTime? end;
 
-  const HistoryDateFilter._({
-    required this.preset,
-    this.start,
-    this.end,
-  });
+  const HistoryDateFilter._({required this.preset, this.start, this.end});
 
   static const allTime = HistoryDateFilter._(preset: HistoryDatePreset.allTime);
 
@@ -195,13 +191,10 @@ class _HistoryDateFilterSheetState extends State<HistoryDateFilterSheet> {
       if (_rangeStart == null || _rangeEnd != null) {
         _rangeStart = normalized;
         _rangeEnd = null;
-      } else if (normalized == _rangeStart) {
-        _rangeStart = normalized;
-        _rangeEnd = null;
       } else if (normalized.isBefore(_rangeStart!)) {
         _rangeEnd = _rangeStart;
         _rangeStart = normalized;
-      } else {
+      } else if (normalized != _rangeStart) {
         _rangeEnd = normalized;
       }
     });
@@ -239,8 +232,11 @@ class _HistoryDateFilterSheetState extends State<HistoryDateFilterSheet> {
     final canClear = widget.initialFilter.isActive || _rangeStart != null;
 
     final firstDayOffset = _visibleMonth.weekday % 7; // Sunday = 0
-    final daysInMonth =
-        DateTime(_visibleMonth.year, _visibleMonth.month + 1, 0).day;
+    final daysInMonth = DateTime(
+      _visibleMonth.year,
+      _visibleMonth.month + 1,
+      0,
+    ).day;
     final totalCells = ((firstDayOffset + daysInMonth + 6) ~/ 7) * 7;
 
     return Container(
@@ -255,271 +251,277 @@ class _HistoryDateFilterSheetState extends State<HistoryDateFilterSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: tokens.borderStrong,
-                borderRadius: BorderRadius.circular(999),
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: tokens.borderStrong,
+                  borderRadius: BorderRadius.circular(999),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Text(
-                'Filter by Date',
-                style: TextStyle(
-                  fontFamily: AppTheme.serifFont,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.text,
-                ),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: canClear
-                    ? () =>
-                          Navigator.of(context).pop(HistoryDateFilter.allTime)
-                    : null,
-                child: Text(
-                  'Clear',
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text(
+                  'Filter by Date',
                   style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: canClear
-                        ? tokens.accentText
-                        : tokens.mutedSoft.withValues(alpha: 0.45),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final preset in const [
-                HistoryDatePreset.allTime,
-                HistoryDatePreset.today,
-                HistoryDatePreset.last7Days,
-                HistoryDatePreset.last30Days,
-                HistoryDatePreset.thisMonth,
-              ])
-                _PresetChip(
-                  label: HistoryDateFilter.forPreset(preset).presetChipLabel,
-                  selected: _selectedPreset == preset,
-                  tokens: tokens,
-                  onTap: () => Navigator.of(context)
-                      .pop(HistoryDateFilter.forPreset(preset)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Divider(height: 1, color: tokens.border),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Previous month',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.chevron_left_rounded, color: tokens.text),
-                onPressed: () => _shiftMonth(-1),
-              ),
-              Expanded(
-                child: Text(
-                  DateFormat('MMMM yyyy').format(_visibleMonth),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 15,
+                    fontFamily: AppTheme.serifFont,
+                    fontSize: 20,
                     fontWeight: FontWeight.w700,
                     color: tokens.text,
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Next month',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  Icons.chevron_right_rounded,
-                  color: canGoNext
-                      ? tokens.text
-                      : tokens.mutedSoft.withValues(alpha: 0.4),
-                ),
-                onPressed: canGoNext ? () => _shiftMonth(1) : null,
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              for (final d in _weekdays)
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      d,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.mutedSoft,
-                      ),
+                const Spacer(),
+                TextButton(
+                  onPressed: canClear
+                      ? () =>
+                            Navigator.of(context).pop(HistoryDateFilter.allTime)
+                      : null,
+                  child: Text(
+                    'Clear',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: canClear
+                          ? tokens.accentText
+                          : tokens.mutedSoft.withValues(alpha: 0.45),
                     ),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 7,
-              mainAxisExtent: 36,
+              ],
             ),
-            itemCount: totalCells,
-            itemBuilder: (context, index) {
-              final dayNum = index - firstDayOffset + 1;
-              if (dayNum < 1 || dayNum > daysInMonth) {
-                return const SizedBox.shrink();
-              }
-              final date =
-                  DateTime(_visibleMonth.year, _visibleMonth.month, dayNum);
-              final isStart = _rangeStart != null && date == _rangeStart;
-              final isEnd = _rangeEnd != null && date == _rangeEnd;
-              final isInRange = _rangeStart != null &&
-                  _rangeEnd != null &&
-                  date.isAfter(_rangeStart!) &&
-                  date.isBefore(_rangeEnd!);
-              final isToday = date == today;
-              final isFuture = date.isAfter(today);
-              final hasActivity = widget.activeDates.contains(date);
-              final hasRange = _rangeStart != null && _rangeEnd != null;
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in const [
+                  HistoryDatePreset.allTime,
+                  HistoryDatePreset.today,
+                  HistoryDatePreset.last7Days,
+                  HistoryDatePreset.last30Days,
+                  HistoryDatePreset.thisMonth,
+                ])
+                  _PresetChip(
+                    label: HistoryDateFilter.forPreset(preset).presetChipLabel,
+                    selected: _selectedPreset == preset,
+                    tokens: tokens,
+                    onTap: () =>
+                        Navigator.of(context)
+                            .pop(HistoryDateFilter.forPreset(preset)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Divider(height: 1, color: tokens.border),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Previous month',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.chevron_left_rounded, color: tokens.text),
+                  onPressed: () => _shiftMonth(-1),
+                ),
+                Expanded(
+                  child: Text(
+                    DateFormat('MMMM yyyy').format(_visibleMonth),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.text,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Next month',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.chevron_right_rounded,
+                    color: canGoNext
+                        ? tokens.text
+                        : tokens.mutedSoft.withValues(alpha: 0.4),
+                  ),
+                  onPressed: canGoNext ? () => _shiftMonth(1) : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                for (final d in _weekdays)
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        d,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.mutedSoft,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                mainAxisExtent: 36,
+              ),
+              itemCount: totalCells,
+              itemBuilder: (context, index) {
+                final dayNum = index - firstDayOffset + 1;
+                if (dayNum < 1 || dayNum > daysInMonth) {
+                  return const SizedBox.shrink();
+                }
+                final date = DateTime(
+                  _visibleMonth.year,
+                  _visibleMonth.month,
+                  dayNum,
+                );
+                final isStart = _rangeStart != null && date == _rangeStart;
+                final isEnd = _rangeEnd != null && date == _rangeEnd;
+                final isInRange =
+                    _rangeStart != null &&
+                    _rangeEnd != null &&
+                    date.isAfter(_rangeStart!) &&
+                    date.isBefore(_rangeEnd!);
+                final isToday = date == today;
+                final isFuture = date.isAfter(today);
+                final hasActivity = widget.activeDates.contains(date);
+                final hasRange = _rangeStart != null && _rangeEnd != null;
 
-              return InkWell(
-                onTap: isFuture ? null : () => _onDayTapped(date),
-                customBorder: const CircleBorder(),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    if (hasRange && (isInRange || isStart || isEnd))
-                      Positioned.fill(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Container(
-                                  color: (isInRange || isEnd)
-                                      ? tokens.accentSoft
-                                      : Colors.transparent,
+                return InkWell(
+                  onTap: isFuture ? null : () => _onDayTapped(date),
+                  customBorder: const CircleBorder(),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (hasRange && (isInRange || isStart || isEnd))
+                        Positioned.fill(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    color: (isInRange || isEnd)
+                                        ? tokens.accentSoft
+                                        : Colors.transparent,
+                                  ),
                                 ),
+                                Expanded(
+                                  child: Container(
+                                    color: (isInRange || isStart)
+                                        ? tokens.accentSoft
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: (isStart || isEnd)
+                              ? tokens.accent
+                              : Colors.transparent,
+                          border: isToday && !(isStart || isEnd)
+                              ? Border.all(
+                                  color: tokens.accent.withValues(alpha: 0.55),
+                                )
+                              : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '$dayNum',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.0,
+                                fontWeight: (isStart || isEnd || isToday)
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: (isStart || isEnd)
+                                    ? Colors.white
+                                    : (isFuture
+                                          ? tokens.mutedSoft.withValues(
+                                              alpha: 0.45,
+                                            )
+                                          : (isInRange
+                                                ? tokens.accentText
+                                                : tokens.text)),
                               ),
-                              Expanded(
-                                child: Container(
-                                  color: (isInRange || isStart)
-                                      ? tokens.accentSoft
-                                      : Colors.transparent,
+                            ),
+                            if (hasActivity) ...[
+                              const SizedBox(height: 2),
+                              Container(
+                                width: 4,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: (isStart || isEnd)
+                                      ? Colors.white
+                                      : tokens.accent,
                                 ),
                               ),
                             ],
-                          ),
+                          ],
                         ),
                       ),
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: (isStart || isEnd)
-                            ? tokens.accent
-                            : Colors.transparent,
-                        border: isToday && !(isStart || isEnd)
-                            ? Border.all(
-                                color: tokens.accent.withValues(alpha: 0.55),
-                              )
-                            : null,
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '$dayNum',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.0,
-                              fontWeight: (isStart || isEnd || isToday)
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: (isStart || isEnd)
-                                  ? Colors.white
-                                  : (isFuture
-                                        ? tokens.mutedSoft.withValues(
-                                            alpha: 0.45,
-                                          )
-                                        : (isInRange
-                                              ? tokens.accentText
-                                              : tokens.text)),
-                            ),
-                          ),
-                          if (hasActivity) ...[
-                            const SizedBox(height: 2),
-                            Container(
-                              width: 4,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: (isStart || isEnd)
-                                    ? Colors.white
-                                    : tokens.accent,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _selectionSummary(),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: tokens.muted,
+                      fontWeight: _rangeStart != null
+                          ? FontWeight.w600
+                          : FontWeight.w400,
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _selectionSummary(),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: tokens.muted,
-                    fontWeight:
-                        _rangeStart != null ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: canApply
-                    ? () => Navigator.of(context).pop(
-                        HistoryDateFilter.custom(_rangeStart!, _rangeEnd),
-                      )
-                    : null,
-                style: FilledButton.styleFrom(
-                  backgroundColor: tokens.accent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 10,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                child: const Text('Apply'),
-              ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: canApply
+                      ? () => Navigator.of(
+                          context,
+                        ).pop(HistoryDateFilter.custom(_rangeStart!, _rangeEnd))
+                      : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: tokens.accent,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  child: const Text('Apply'),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -550,9 +552,7 @@ class _PresetChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? tokens.accent : tokens.surfaceTint,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? tokens.accent : tokens.border,
-          ),
+          border: Border.all(color: selected ? tokens.accent : tokens.border),
         ),
         child: Text(
           label,

@@ -7,18 +7,23 @@ String formatSessionTime(BuildContext context, DateTime dateTime) {
   return formatSessionTimeWithFlag(dateTime, use24Hour: use24Hour);
 }
 
+final DateFormat _time24hFormat = DateFormat('HH:mm');
+final DateFormat _time12hFormat = DateFormat('h:mm a');
+final DateFormat _timeSeconds24hFormat = DateFormat('HH:mm:ss');
+final DateFormat _timeSeconds12hFormat = DateFormat('h:mm:ss a');
+final DateFormat _shortDateFormat = DateFormat('d MMM yyyy');
+
 /// Formats a time-of-day with seconds respecting the device's 12h/24h OS preference.
 String formatSessionTimeWithSeconds(BuildContext context, DateTime dateTime) {
   final use24Hour = MediaQuery.alwaysUse24HourFormatOf(context);
-  return DateFormat(use24Hour ? 'HH:mm:ss' : 'h:mm:ss a').format(dateTime);
+  return (use24Hour ? _timeSeconds24hFormat : _timeSeconds12hFormat).format(
+    dateTime,
+  );
 }
 
 /// Formats a time-of-day using an explicit 12h/24h flag.
-String formatSessionTimeWithFlag(
-  DateTime dateTime, {
-  required bool use24Hour,
-}) {
-  return DateFormat(use24Hour ? 'HH:mm' : 'h:mm a').format(dateTime);
+String formatSessionTimeWithFlag(DateTime dateTime, {required bool use24Hour}) {
+  return (use24Hour ? _time24hFormat : _time12hFormat).format(dateTime);
 }
 
 /// Formats a duration as `MM:SS` (e.g. `00:29`), or `H:MM:SS` for >= 1 hour.
@@ -43,7 +48,7 @@ String formatSessionDateHeader(DateTime date, {DateTime? now}) {
   final diffDays = today.difference(target).inDays;
   if (diffDays == 0) return 'Today';
   if (diffDays == 1) return 'Yesterday';
-  return DateFormat('d MMM yyyy').format(target);
+  return _shortDateFormat.format(target);
 }
 
 /// Returns a friendly time-of-day default session title (e.g. `Morning Session`).

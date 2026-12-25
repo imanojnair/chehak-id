@@ -127,18 +127,33 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
     });
   }
 
-  Duration? _resolveWindowDuration(ScheduleConfig cfg, AppSettings settings) {
-    final hasCoords = settings.latitude != null && settings.longitude != null;
-    if (cfg.scheduleType == ScheduleType.sunriseSunset && hasCoords) {
-      final w = SolarCalculator.resolveWindow(
-        cfg,
-        latitude: settings.latitude!,
-        longitude: settings.longitude!,
-      );
-      if (w.start != null && w.end != null) {
-        return w.end!.difference(w.start!);
-      }
-    } else if (cfg.scheduleType == ScheduleType.fixedPeriod) {
+  ResolvedScheduleWindow? _resolveSolarWindow(
+    ScheduleConfig cfg,
+    double? latitude,
+    double? longitude,
+  ) {
+    if (cfg.scheduleType != ScheduleType.sunriseSunset ||
+        latitude == null ||
+        longitude == null) {
+      return null;
+    }
+    return SolarCalculator.resolveWindow(
+      cfg,
+      latitude: latitude,
+      longitude: longitude,
+    );
+  }
+
+  Duration? _resolveWindowDuration(
+    ScheduleConfig cfg,
+    ResolvedScheduleWindow? solarWindow,
+  ) {
+    if (solarWindow != null &&
+        solarWindow.start != null &&
+        solarWindow.end != null) {
+      return solarWindow.end!.difference(solarWindow.start!);
+    }
+    if (cfg.scheduleType == ScheduleType.fixedPeriod) {
       final start = cfg.fixedStart ?? DateTime.now();
       final end = cfg.fixedEnd ?? start.add(const Duration(hours: 2));
       if (end.isAfter(start)) return end.difference(start);
@@ -149,14 +164,10 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
   (String? eyebrow, String timeLine, String? ruleLine) _scheduleDisplay(
     BuildContext context,
     ScheduleConfig cfg,
-    AppSettings settings,
+    ResolvedScheduleWindow? solarWindow,
   ) {
     if (cfg.scheduleType == ScheduleType.untilStopped) {
-      return (
-        null,
-        'Continuous',
-        'Starts immediately • Runs until stopped',
-      );
+      return (null, 'Continuous', 'Starts immediately • Runs until stopped');
     }
     if (cfg.scheduleType == ScheduleType.sunriseSunset) {
       final startEv = cfg.startSolarEvent == SolarEvent.sunrise
@@ -176,15 +187,10 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
                 ? endEv
                 : '$endEv ${_signedOffsetShort(cfg.endOffsetMinutes)}');
       final rule = '$startLabel to $endLabel';
-      final hasCoords = settings.latitude != null && settings.longitude != null;
-      if (!hasCoords) {
+      if (solarWindow == null) {
         return ('GPS NEEDED', rule, 'Enable location for exact clock times');
       }
-      final w = SolarCalculator.resolveWindow(
-        cfg,
-        latitude: settings.latitude!,
-        longitude: settings.longitude!,
-      );
+      final w = solarWindow;
       if (w.start == null || w.end == null) return (null, rule, null);
       final today = sessionLocalDateKey(DateTime.now());
       final startDay = sessionLocalDateKey(w.start!);
@@ -298,8 +304,12 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
     _ensureSeeded();
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final (latitude, longitude) = ref.watch(
+      appSettingsProvider.select((a) {
+        final s = a.value ?? const AppSettings();
+        return (s.latitude, s.longitude);
+      }),
+    );
     final davConfigured = ref.watch(
       webDavConfigProvider.select((a) {
         final d = a.value;
@@ -374,7 +384,8 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
                 _SheetView.overview => _buildOverview(
                   context,
                   tokens,
-                  settings,
+                  latitude,
+                  longitude,
                   davConfigured,
                 ),
                 _SheetView.customPlan => _buildCustomPlan(context, tokens),
@@ -390,17 +401,19 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
   Widget _buildOverview(
     BuildContext context,
     ChehakTokens tokens,
-    AppSettings settings,
+    double? latitude,
+    double? longitude,
     bool davConfigured,
   ) {
     final activePreset = _detectPreset(_cfg);
-    final windowDuration = _resolveWindowDuration(_cfg, settings);
+    final solarWindow = _resolveSolarWindow(_cfg, latitude, longitude);
+    final windowDuration = _resolveWindowDuration(_cfg, solarWindow);
     final fixedInvalid =
         _cfg.scheduleType == ScheduleType.fixedPeriod && windowDuration == null;
     final (eyebrow, timeLine, ruleLine) = _scheduleDisplay(
       context,
       _cfg,
-      settings,
+      solarWindow,
     );
     final profile = _detectRhythm(_cfg);
     final profileName = switch (profile) {
@@ -414,8 +427,11 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
         ? 'no rest'
         : '${_fmtSecShort(_cfg.restDurationSeconds)} off';
     final total = _cfg.cycleDurationSeconds + _cfg.restDurationSeconds;
-    final duty = total <= 0 ? 100 : ((_cfg.cycleDurationSeconds / total) * 100).round();
-    final rhythmSub = (windowDuration == null || windowDuration <= Duration.zero)
+    final duty = total <= 0
+        ? 100
+        : ((_cfg.cycleDurationSeconds / total) * 100).round();
+    final rhythmSub =
+        (windowDuration == null || windowDuration <= Duration.zero)
         ? '${total <= 0 ? 0 : ((_cfg.cycleDurationSeconds / total) * 60).round()} min listening/hr'
         : '~${_formatWindowShort(Duration(seconds: (windowDuration.inSeconds * (duty / 100)).round())).toLowerCase()} active listening';
     final startsNow = _startsImmediately(_cfg);
@@ -589,9 +605,8 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
             value: _cfg.autoUploadWebdav,
             activeThumbColor: Colors.white,
             activeTrackColor: tokens.accent,
-            onChanged: (v) => setState(
-              () => _cfg = _cfg.copyWith(autoUploadWebdav: v),
-            ),
+            onChanged: (v) =>
+                setState(() => _cfg = _cfg.copyWith(autoUploadWebdav: v)),
           ),
         ],
         const SizedBox(height: 16),
@@ -754,7 +769,8 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
                 tokens: tokens,
                 onTap: () => _pickDate(
                   fixedStart,
-                  (dt) => setState(() => _draft = draft.copyWith(fixedStart: dt)),
+                  (dt) =>
+                      setState(() => _draft = draft.copyWith(fixedStart: dt)),
                 ),
               ),
               _PillBtn(
@@ -763,7 +779,8 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
                 onTap: () => _pickTime(
                   fixedStart,
                   'Start time',
-                  (dt) => setState(() => _draft = draft.copyWith(fixedStart: dt)),
+                  (dt) =>
+                      setState(() => _draft = draft.copyWith(fixedStart: dt)),
                 ),
               ),
               _SmallChip(
@@ -777,7 +794,10 @@ class _ScheduleAutoIdSheetState extends ConsumerState<ScheduleAutoIdSheet> {
                   final dur = fixedEnd.isAfter(fixedStart)
                       ? fixedEnd.difference(fixedStart)
                       : const Duration(hours: 2);
-                  _draft = draft.copyWith(fixedStart: now, fixedEnd: now.add(dur));
+                  _draft = draft.copyWith(
+                    fixedStart: now,
+                    fixedEnd: now.add(dur),
+                  );
                 }),
               ),
             ],
@@ -1064,9 +1084,7 @@ class _SheetPresetPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? tokens.accent : tokens.surfaceTint,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? tokens.accent : tokens.border,
-          ),
+          border: Border.all(color: selected ? tokens.accent : tokens.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1174,7 +1192,11 @@ class _SolarRow extends StatelessWidget {
         IconButton(
           visualDensity: VisualDensity.compact,
           onPressed: () => onStepOffset(-15),
-          icon: Icon(Icons.remove_circle_outline, size: 20, color: tokens.muted),
+          icon: Icon(
+            Icons.remove_circle_outline,
+            size: 20,
+            color: tokens.muted,
+          ),
         ),
         Expanded(
           child: Text(
@@ -1302,9 +1324,7 @@ class _OptionTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? tokens.accentSoft : tokens.surfaceTint,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? tokens.accent : tokens.border,
-          ),
+          border: Border.all(color: selected ? tokens.accent : tokens.border),
         ),
         child: Row(
           children: [
@@ -1382,7 +1402,10 @@ class _StepperBox extends StatelessWidget {
               IconButton(
                 visualDensity: VisualDensity.compact,
                 onPressed: onMinus,
-                icon: Icon(Icons.remove_circle_outline, color: tokens.accentText),
+                icon: Icon(
+                  Icons.remove_circle_outline,
+                  color: tokens.accentText,
+                ),
               ),
               Flexible(
                 child: Text(

@@ -34,7 +34,12 @@ void chehakWorkmanagerDispatcher() {
           taskName == Workmanager.iOSBackgroundTask) {
         final davConfig = await SettingsStorage.loadWebDavConfig();
         if (davConfig.enabled && davConfig.isConfigured) {
-          await WebDavService().syncPendingQueue(davConfig);
+          final dav = WebDavService();
+          try {
+            await dav.syncPendingQueue(davConfig);
+          } finally {
+            dav.close();
+          }
         }
       }
       return true;
@@ -46,14 +51,8 @@ void chehakWorkmanagerDispatcher() {
 
 class CycleCaptureResult {
   final RecordingCycle cycle;
-  final List<BirdDetection> detections;
-  final String message;
 
-  const CycleCaptureResult({
-    required this.cycle,
-    required this.detections,
-    required this.message,
-  });
+  const CycleCaptureResult({required this.cycle});
 }
 
 class SchedulerService {
@@ -135,6 +134,7 @@ class SchedulerService {
 
     final recorder = AudioRecorder();
     if (!await recorder.hasPermission()) {
+      await recorder.dispose();
       final failed = cycle.copyWith(
         endedAt: DateTime.now(),
         status: CycleStatus.failed,
@@ -148,11 +148,7 @@ class SchedulerService {
           body: 'Microphone permission was not granted.',
         );
       }
-      return CycleCaptureResult(
-        cycle: failed,
-        detections: const [],
-        message: 'Microphone permission denied.',
-      );
+      return CycleCaptureResult(cycle: failed);
     }
 
     final docsDir = await getApplicationDocumentsDirectory();
@@ -167,8 +163,7 @@ class SchedulerService {
     final keepCapture =
         appSettings.recordingMode == RecordingModeOption.fullAndClips;
     final recPath =
-        keepCapture &&
-            appSettings.recordingFormat == RecordingFormatOption.wav
+        keepCapture && appSettings.recordingFormat == RecordingFormatOption.wav
         ? finalPath
         : p.join(
             docsDir.path,
@@ -310,11 +305,7 @@ class SchedulerService {
           body: e.toString(),
         );
       }
-      return CycleCaptureResult(
-        cycle: failed,
-        detections: const [],
-        message: 'Cycle #$cycleNumber failed: $e',
-      );
+      return CycleCaptureResult(cycle: failed);
     }
 
     await sub.cancel();
@@ -341,12 +332,7 @@ class SchedulerService {
             'Audio shorter than ${appSettings.windowDurationSeconds.toStringAsFixed(1)} seconds.',
       );
       await db.upsertCycle(ended);
-      return CycleCaptureResult(
-        cycle: ended,
-        detections: const [],
-        message:
-            'Cycle #$cycleNumber ended (<${appSettings.windowDurationSeconds.toStringAsFixed(1)}s audio).',
-      );
+      return CycleCaptureResult(cycle: ended);
     }
 
     // Analyze the cycle by streaming windows and clips from the capture WAV
@@ -360,11 +346,7 @@ class SchedulerService {
 
     await audioWorker.openFileSource(path: recPath);
     try {
-      for (
-        var start = 0;
-        start + segLen <= capturedSamples;
-        start += segLen
-      ) {
+      for (var start = 0; start + segLen <= capturedSamples; start += segLen) {
         final chunk = await audioWorker.readFileRange(
           startSample: start,
           sampleCount: segLen,
@@ -479,16 +461,10 @@ class SchedulerService {
         cycleDetections: detections,
         config: davConfig,
       );
-      unawaited(dav.syncPendingQueue(davConfig));
+      unawaited(dav.syncPendingQueue(davConfig).whenComplete(dav.close));
     }
 
-    final msg =
-        'Cycle #$cycleNumber complete: ${detections.length} detections ($uniqueSpecies species).';
-    return CycleCaptureResult(
-      cycle: completedCycle,
-      detections: detections,
-      message: msg,
-    );
+    return CycleCaptureResult(cycle: completedCycle);
   }
 
   static Future<void> _deleteIfExists(String path) async {

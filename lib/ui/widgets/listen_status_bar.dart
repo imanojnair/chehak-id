@@ -16,8 +16,6 @@ import 'weather_summary_line.dart';
 /// paired with a slim weather summary row across Idle, Active Live,
 /// and Active Auto states.
 class ListenStatusBar extends ConsumerStatefulWidget {
-  final bool micDenied;
-  final bool notificationsDenied;
   final bool batteryOptIgnored;
   final VoidCallback onRefreshPermissions;
   final void Function({
@@ -30,8 +28,6 @@ class ListenStatusBar extends ConsumerStatefulWidget {
 
   const ListenStatusBar({
     super.key,
-    required this.micDenied,
-    required this.notificationsDenied,
     required this.batteryOptIgnored,
     required this.onRefreshPermissions,
     required this.onShowTooltip,
@@ -41,24 +37,30 @@ class ListenStatusBar extends ConsumerStatefulWidget {
   ConsumerState<ListenStatusBar> createState() => _ListenStatusBarState();
 }
 
-class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
+class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
+    with WidgetsBindingObserver {
   Timer? _healthPollTimer;
   bool _syncing = false;
   bool _refreshingWeather = false;
+  bool _appActive = true;
 
   @override
   void initState() {
     super.initState();
-    _healthPollTimer = Timer.periodic(
-      const Duration(seconds: 10),
-      (_) {
-        if (mounted) ref.invalidate(deviceHealthProvider);
-      },
-    );
+    WidgetsBinding.instance.addObserver(this);
+    _healthPollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && _appActive) ref.invalidate(deviceHealthProvider);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _healthPollTimer?.cancel();
     super.dispose();
   }
@@ -67,7 +69,12 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
     if (_syncing) return;
     setState(() => _syncing = true);
     try {
-      await WebDavService().syncPendingQueue(dav);
+      final service = WebDavService();
+      try {
+        await service.syncPendingQueue(dav);
+      } finally {
+        service.close();
+      }
       ref.invalidate(uploadQueueProvider);
       ref.invalidate(sessionsProvider);
     } finally {
@@ -114,10 +121,30 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final settings = ref.watch(
+      appSettingsProvider.select((a) {
+        final s = a.value ?? const AppSettings();
+        return (
+          latitude: s.latitude,
+          longitude: s.longitude,
+          gpsAccuracyMeters: s.gpsAccuracyMeters,
+          weatherEnabled: s.weatherEnabled,
+          useMetricUnits: s.useMetricUnits,
+        );
+      }),
+    );
     final isAcquiringGps = ref.watch(gpsAcquiringProvider);
-    final live = ref.watch(liveControllerProvider);
+    final (isLiveListening, isModelError, isModelLoading, statusMessage) = ref
+        .watch(
+          liveControllerProvider.select(
+            (s) => (
+              s.isListening,
+              s.inferenceStatus == 'Error',
+              s.isStarting,
+              s.statusMessage,
+            ),
+          ),
+        );
     final scheduledPhase = ref.watch(
       scheduledControllerProvider.select((s) => s.phase),
     );
@@ -145,14 +172,12 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar> {
         : (isAcquiringGps ? 'Acquiring GPS lock…' : 'No GPS lock yet');
 
     final isModelListening =
-        live.isListening || scheduledPhase == ScheduledPhase.listeningCycle;
-    final isModelError = live.inferenceStatus == 'Error';
-    final isModelLoading = live.isStarting;
+        isLiveListening || scheduledPhase == ScheduledPhase.listeningCycle;
     final modelColor = isModelError
         ? tokens.dangerFg
         : (isModelLoading ? tokens.warningIcon : tokens.accent);
     final modelMsg = isModelError
-        ? 'Model error: ${live.statusMessage ?? "Initialization failed"}'
+        ? 'Model error: ${statusMessage ?? "Initialization failed"}'
         : isModelLoading
         ? 'Model loading…'
         : (isModelListening ? 'Model running' : 'Model ready');
@@ -438,6 +463,10 @@ class _PulsingIconState extends State<_PulsingIcon>
     vsync: this,
     duration: const Duration(milliseconds: 800),
   )..repeat(reverse: true);
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.3,
+    end: 1.0,
+  ).animate(_ctrl);
 
   @override
   void dispose() {
@@ -448,7 +477,7 @@ class _PulsingIconState extends State<_PulsingIcon>
   @override
   Widget build(BuildContext context) {
     return FadeTransition(
-      opacity: Tween<double>(begin: 0.3, end: 1.0).animate(_ctrl),
+      opacity: _opacity,
       child: Icon(widget.icon, size: 19, color: widget.color),
     );
   }

@@ -15,9 +15,7 @@ import 'audio_worker_service.dart';
 /// the same way. Callers pull one analysis window at a time via
 /// [StreamingAudio.readRange].
 class AudioDecoderService {
-  static const _channel = MethodChannel(
-    'com.chehak.chehak_app/audio_decoder',
-  );
+  static const _channel = MethodChannel('com.chehak.chehak_app/audio_decoder');
 
   AudioDecoderService(this._worker);
 
@@ -40,11 +38,11 @@ class AudioDecoderService {
       tempDir.path,
       'decoded_${DateTime.now().millisecondsSinceEpoch}.wav',
     );
-    await _channel.invokeMethod<Map<dynamic, dynamic>>('decodeToMonoWav', {
-      'inputPath': filePath,
-      'outputPath': tempWavPath,
-    });
     try {
+      await _channel.invokeMethod<Map<dynamic, dynamic>>('decodeToMonoWav', {
+        'inputPath': filePath,
+        'outputPath': tempWavPath,
+      });
       final info = await _worker.openFileSource(path: tempWavPath);
       return StreamingAudio._(_worker, tempWavPath, info);
     } catch (_) {

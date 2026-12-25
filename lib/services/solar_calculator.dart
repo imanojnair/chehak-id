@@ -88,48 +88,45 @@ abstract final class SolarCalculator {
             : todaySolar.sunset;
         var end = endAnchor.add(Duration(minutes: config.endOffsetMinutes));
 
+        SolarTimes? tomorrowSolar;
+        SolarTimes getTomorrowSolar() => tomorrowSolar ??= computeSunriseSunset(
+          refNow.add(const Duration(days: 1)),
+          latitude,
+          longitude,
+        );
+
         // Handle overnight windows (e.g. Sunset -> Sunrise)
         if (!end.isAfter(start)) {
-          final tomorrowSolar = computeSunriseSunset(
-            refNow.add(const Duration(days: 1)),
-            latitude,
-            longitude,
-          );
+          final tomorrow = getTomorrowSolar();
           endAnchor = config.endSolarEvent == SolarEvent.sunrise
-              ? tomorrowSolar.sunrise
-              : tomorrowSolar.sunset;
+              ? tomorrow.sunrise
+              : tomorrow.sunset;
           end = endAnchor.add(Duration(minutes: config.endOffsetMinutes));
         }
 
         // If today's window has already finished, shift both to next day
         if (!refNow.isBefore(end)) {
-          final tomorrowSolar = computeSunriseSunset(
-            refNow.add(const Duration(days: 1)),
-            latitude,
-            longitude,
-          );
+          final tomorrow = getTomorrowSolar();
           final nextStartAnchor = config.startSolarEvent == SolarEvent.sunrise
-              ? tomorrowSolar.sunrise
-              : tomorrowSolar.sunset;
+              ? tomorrow.sunrise
+              : tomorrow.sunset;
           start = nextStartAnchor.add(
             Duration(minutes: config.startOffsetMinutes),
           );
-          final dayAfterSolar = computeSunriseSunset(
-            refNow.add(const Duration(days: 2)),
-            latitude,
-            longitude,
-          );
           var nextEndAnchor = config.endSolarEvent == SolarEvent.sunrise
-              ? tomorrowSolar.sunrise
-              : tomorrowSolar.sunset;
+              ? tomorrow.sunrise
+              : tomorrow.sunset;
           end = nextEndAnchor.add(Duration(minutes: config.endOffsetMinutes));
           if (!end.isAfter(start)) {
+            final dayAfterSolar = computeSunriseSunset(
+              refNow.add(const Duration(days: 2)),
+              latitude,
+              longitude,
+            );
             nextEndAnchor = config.endSolarEvent == SolarEvent.sunrise
                 ? dayAfterSolar.sunrise
                 : dayAfterSolar.sunset;
-            end = nextEndAnchor.add(
-              Duration(minutes: config.endOffsetMinutes),
-            );
+            end = nextEndAnchor.add(Duration(minutes: config.endOffsetMinutes));
           }
         }
 
@@ -149,7 +146,8 @@ abstract final class SolarCalculator {
     final t = dayOfYear + ((isSunrise ? 6.0 : 18.0) - lngHour) / 24.0;
 
     final m = (0.9856 * t) - 3.289;
-    var l = m +
+    var l =
+        m +
         (1.916 * math.sin(_deg2rad(m))) +
         (0.020 * math.sin(_deg2rad(2 * m))) +
         282.634;
@@ -163,8 +161,8 @@ abstract final class SolarCalculator {
 
     final sinDec = 0.39782 * math.sin(_deg2rad(l));
     final cosDec = math.cos(math.asin(sinDec));
-    final cosH = (math.cos(_deg2rad(zenith)) -
-            (sinDec * math.sin(_deg2rad(lat)))) /
+    final cosH =
+        (math.cos(_deg2rad(zenith)) - (sinDec * math.sin(_deg2rad(lat)))) /
         (cosDec * math.cos(_deg2rad(lat)));
 
     if (cosH > 1.0) return isSunrise ? 360.0 : 1080.0;

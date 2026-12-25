@@ -3,8 +3,6 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import '../core/models/app_settings.dart';
-
 /// Parsed `fmt `/`data` chunk metadata of a WAV file.
 ///
 /// Lets streaming decoders (file analysis, FLAC conversion) work from the
@@ -51,78 +49,6 @@ abstract final class WavUtils {
       buildPcm16WavHeader(dataLength: 0, sampleRate: sampleRate),
     );
     return WavStreamWriter(file, raf, sampleRate);
-  }
-
-  /// Writes a mono 16-bit PCM WAV file from normalized float samples in [-1, 1].
-  static Future<File> writeFloat32AsWav(
-    String path,
-    Float32List samples, {
-    int sampleRate = targetSampleRate,
-  }) async {
-    final pcmBytes = float32ToPcm16Bytes(samples);
-    return writePcm16AsWav(path, pcmBytes, sampleRate: sampleRate);
-  }
-
-  /// Writes normalized float samples in either WAV or FLAC according to [format].
-  static Future<File> writeFloat32Audio(
-    String path,
-    Float32List samples, {
-    required RecordingFormatOption format,
-    int sampleRate = targetSampleRate,
-  }) {
-    final pcmBytes = float32ToPcm16Bytes(samples);
-    return writePcm16Audio(
-      path,
-      pcmBytes,
-      format: format,
-      sampleRate: sampleRate,
-    );
-  }
-
-  /// Writes mono 16-bit PCM bytes in either WAV or FLAC according to [format].
-  static Future<File> writePcm16Audio(
-    String path,
-    Uint8List pcmBytes, {
-    required RecordingFormatOption format,
-    int sampleRate = targetSampleRate,
-    int channels = 1,
-  }) {
-    switch (format) {
-      case RecordingFormatOption.wav:
-        return writePcm16AsWav(
-          path,
-          pcmBytes,
-          sampleRate: sampleRate,
-          channels: channels,
-        );
-      case RecordingFormatOption.flac:
-        if (channels != 1) {
-          throw ArgumentError.value(
-            channels,
-            'channels',
-            'FLAC encoder supports mono (1 channel) audio only.',
-          );
-        }
-        return writePcm16AsFlac(path, pcmBytes, sampleRate: sampleRate);
-    }
-  }
-
-  /// Writes a mono 16-bit PCM FLAC file from raw little-endian PCM16 bytes.
-  static Future<File> writePcm16AsFlac(
-    String path,
-    Uint8List pcmBytes, {
-    int sampleRate = targetSampleRate,
-  }) async {
-    final file = File(path);
-    await file.parent.create(recursive: true);
-    return Isolate.run(() async {
-      final flacBytes = WavUtils.encodePcm16AsFlac(
-        pcmBytes,
-        sampleRate: sampleRate,
-      );
-      await file.writeAsBytes(flacBytes, flush: true);
-      return file;
-    });
   }
 
   /// Encodes mono little-endian 16-bit PCM bytes into an RFC 9639 lossless FLAC stream.
@@ -218,30 +144,6 @@ abstract final class WavUtils {
       }
     }
     return crc;
-  }
-
-  /// Writes a mono 16-bit PCM WAV file from raw little-endian PCM16 bytes.
-  static Future<File> writePcm16AsWav(
-    String path,
-    Uint8List pcmBytes, {
-    int sampleRate = targetSampleRate,
-    int channels = 1,
-  }) async {
-    final file = File(path);
-    await file.parent.create(recursive: true);
-    return Isolate.run(() async {
-      final header = WavUtils.buildWavHeader(
-        dataLength: pcmBytes.length,
-        sampleRate: sampleRate,
-        channels: channels,
-        bitsPerSample: 16,
-      );
-      final out = Uint8List(header.length + pcmBytes.length);
-      out.setRange(0, header.length, header);
-      out.setRange(header.length, out.length, pcmBytes);
-      await file.writeAsBytes(out, flush: true);
-      return file;
-    });
   }
 
   static Uint8List buildWavHeader({
@@ -527,9 +429,10 @@ abstract final class WavUtils {
           const targetPeak = 29500.0; // ~0.90 full scale
           final gain = math.min(targetPeak / peak, 20.0); // cap at +26 dB
           for (var i = 0; i < sampleCount; i++) {
-            final v = (pcm.getInt16(i * 2, Endian.little) * gain)
-                .round()
-                .clamp(-32768, 32767);
+            final v = (pcm.getInt16(i * 2, Endian.little) * gain).round().clamp(
+              -32768,
+              32767,
+            );
             pcm.setInt16(i * 2, v, Endian.little);
           }
           final out = File(outPath);

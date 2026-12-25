@@ -48,6 +48,8 @@ class _ActiveMonitoringScreenState
   AudioPlayer? _player;
   StreamSubscription<PlayerState>? _playerSub;
   String? _playingId;
+  List<BirdDetection>? _speciesSource;
+  int _speciesCount = 0;
 
   @override
   void dispose() {
@@ -116,6 +118,13 @@ class _ActiveMonitoringScreenState
     return (windowDur.inSeconds / total).ceil();
   }
 
+  int _cachedSpeciesCount(List<BirdDetection> detections) {
+    if (identical(detections, _speciesSource)) return _speciesCount;
+    _speciesSource = detections;
+    _speciesCount = detections.map((d) => d.scientificName).toSet().length;
+    return _speciesCount;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens =
@@ -139,10 +148,7 @@ class _ActiveMonitoringScreenState
     final live = ref.watch(liveControllerProvider);
     final controller = ref.read(liveControllerProvider.notifier);
 
-    final speciesCount = live.detections
-        .map((d) => d.scientificName)
-        .toSet()
-        .length;
+    final speciesCount = _cachedSpeciesCount(live.detections);
 
     final inputProblem =
         live.inferenceStatus == 'Microphone input issue' ||
@@ -188,10 +194,8 @@ class _ActiveMonitoringScreenState
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.only(left: 8),
-                            child: Text(
-                              detail,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: _AutoScrollText(
+                              text: detail,
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -731,6 +735,109 @@ class _StatusBadge extends StatelessWidget {
   }
 }
 
+class _AutoScrollText extends StatefulWidget {
+  final String text;
+  final TextStyle style;
+
+  const _AutoScrollText({required this.text, required this.style});
+
+  @override
+  State<_AutoScrollText> createState() => _AutoScrollTextState();
+}
+
+class _AutoScrollTextState extends State<_AutoScrollText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 2),
+  );
+  double _configuredOverflow = -1;
+  String _configuredText = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _configure(double overflow, String text) {
+    if ((overflow - _configuredOverflow).abs() < 0.5 &&
+        text == _configuredText) {
+      return;
+    }
+    _configuredOverflow = overflow;
+    _configuredText = text;
+    if (overflow <= 0.5) {
+      _controller.stop();
+      _controller.value = 0;
+      return;
+    }
+    _controller.duration = Duration(
+      milliseconds: (1600 + overflow * 40).round().clamp(2000, 14000).toInt(),
+    );
+    _controller.value = 0;
+    _controller.repeat(reverse: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: widget.style),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final overflow = painter.width - constraints.maxWidth;
+        if ((overflow - _configuredOverflow).abs() > 0.5 ||
+            widget.text != _configuredText) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _configure(overflow, widget.text);
+          });
+        }
+        if (overflow <= 0.5) {
+          return Text(
+            widget.text,
+            maxLines: 1,
+            softWrap: false,
+            style: widget.style,
+          );
+        }
+        return ClipRect(
+          child: SizedBox(
+            width: constraints.maxWidth,
+            height: painter.height,
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                return Transform.translate(
+                  key: const ValueKey('live-diagnostic-scroll'),
+                  offset: Offset(-overflow * _controller.value, 0),
+                  child: child,
+                );
+              },
+              child: OverflowBox(
+                alignment: Alignment.centerLeft,
+                minWidth: painter.width,
+                maxWidth: painter.width,
+                minHeight: painter.height,
+                maxHeight: painter.height,
+                child: Text(
+                  widget.text,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: widget.style,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _LevelPill extends StatelessWidget {
   final ChehakTokens tokens;
   final double levelDb;
@@ -937,6 +1044,10 @@ class _PulsingDotState extends State<_PulsingDot>
     vsync: this,
     duration: const Duration(milliseconds: 950),
   )..repeat(reverse: true);
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.35,
+    end: 1.0,
+  ).animate(_ctrl);
 
   @override
   void dispose() {
@@ -947,7 +1058,7 @@ class _PulsingDotState extends State<_PulsingDot>
   @override
   Widget build(BuildContext context) {
     return FadeTransition(
-      opacity: Tween<double>(begin: 0.35, end: 1.0).animate(_ctrl),
+      opacity: _opacity,
       child: Container(
         width: 8,
         height: 8,

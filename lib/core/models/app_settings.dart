@@ -61,7 +61,6 @@ const Set<ExclusionCategory> defaultExcludedCategories = {
 
 class AppSettings {
   // 1. Detection Configuration
-  final String selectedModelId;
   final double windowDurationSeconds;
   final double confidenceThreshold;
   final double sensitivity;
@@ -107,12 +106,7 @@ class AppSettings {
   final bool notifyOverheating;
   final bool notifyLowBattery;
 
-  // 6. Health telemetry snapshot
-  final DateTime? lastIdentificationAt;
-  final String? lastIdentifiedSpecies;
-
   const AppSettings({
-    this.selectedModelId = 'birdnet_v3_0_1_global_12k_pruned_fp16',
     this.windowDurationSeconds = 3.0,
     this.confidenceThreshold = 0.50,
     this.sensitivity = 0.0,
@@ -149,8 +143,6 @@ class AppSettings {
     this.notifyStorageWarning = true,
     this.notifyOverheating = true,
     this.notifyLowBattery = true,
-    this.lastIdentificationAt,
-    this.lastIdentifiedSpecies,
   });
 
   int get clipContextSeconds => preDetectionBufferSeconds.clamp(0, 5);
@@ -166,7 +158,6 @@ class AppSettings {
       excludedCategories.contains(ExclusionCategory.nonAnimal);
 
   AppSettings copyWith({
-    String? selectedModelId,
     double? windowDurationSeconds,
     double? confidenceThreshold,
     double? sensitivity,
@@ -206,11 +197,8 @@ class AppSettings {
     bool? notifyStorageWarning,
     bool? notifyOverheating,
     bool? notifyLowBattery,
-    DateTime? lastIdentificationAt,
-    String? lastIdentifiedSpecies,
   }) {
     return AppSettings(
-      selectedModelId: selectedModelId ?? this.selectedModelId,
       windowDurationSeconds:
           windowDurationSeconds ?? this.windowDurationSeconds,
       confidenceThreshold: confidenceThreshold ?? this.confidenceThreshold,
@@ -260,9 +248,6 @@ class AppSettings {
       notifyStorageWarning: notifyStorageWarning ?? this.notifyStorageWarning,
       notifyOverheating: notifyOverheating ?? this.notifyOverheating,
       notifyLowBattery: notifyLowBattery ?? this.notifyLowBattery,
-      lastIdentificationAt: lastIdentificationAt ?? this.lastIdentificationAt,
-      lastIdentifiedSpecies:
-          lastIdentifiedSpecies ?? this.lastIdentifiedSpecies,
     );
   }
 }

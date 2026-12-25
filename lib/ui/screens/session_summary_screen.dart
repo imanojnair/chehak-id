@@ -131,7 +131,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         ? formatSessionTime(context, c.endedAt!)
         : '—';
     final durationLabel = c.endedAt != null
-        ? _formatDuration(c.endedAt!.difference(c.startedAt))
+        ? formatSessionDuration(c.endedAt!.difference(c.startedAt))
         : '—';
 
     final isInterrupted = c.status == CycleStatus.interrupted;
@@ -355,12 +355,16 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     setState(() => _uploading = true);
     try {
       final dav = WebDavService();
-      await dav.enqueueSessionExports(
-        _session,
-        _detections,
-        davConfig,
-        cycles: _cycles.isEmpty ? null : _cycles,
-      );
+      try {
+        await dav.enqueueSessionExports(
+          _session,
+          _detections,
+          davConfig,
+          cycles: _cycles.isEmpty ? null : _cycles,
+        );
+      } finally {
+        dav.close();
+      }
       final summary = await ref.read(uploadQueueProvider.notifier).syncNow();
       await _load();
       if (!mounted) return;
@@ -383,7 +387,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     final content = ext == 'csv'
         ? db.buildCsvExport(_session, _detections)
         : ext == 'tsv'
-        ? db.buildSelectionsTsv(_session, _detections)
+        ? db.buildSelectionsTsv(_detections)
         : db.buildJsonExport(
             _session,
             _detections,
@@ -657,27 +661,19 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
     return '±$value m';
   }
 
-  static String _formatTemperature(double celsius, bool metric) {
-    final value = metric ? celsius : celsius * 9 / 5 + 32;
-    return '${value.toStringAsFixed(1)}°${metric ? 'C' : 'F'}';
-  }
-
-  static String _formatWind(double kmh, bool metric) {
-    final value = metric ? kmh : kmh * 0.621371;
-    return '${value.toStringAsFixed(1)} ${metric ? 'km/h' : 'mph'}';
-  }
-
-  static String _formatRain(double mm, bool metric) {
-    final value = metric ? mm : mm * 0.0393701;
-    return '${value.toStringAsFixed(1)} ${metric ? 'mm' : 'in'}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final settings = ref.watch(
+      appSettingsProvider.select((a) {
+        final s = a.value ?? const AppSettings();
+        return (
+          useMetricUnits: s.useMetricUnits,
+          geoFilterEnabled: s.geoFilterEnabled,
+        );
+      }),
+    );
     final speciesNames = _detections
         .map(
           (d) => d.scientificName.trim().isNotEmpty
@@ -687,28 +683,6 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         .where((name) => name.isNotEmpty)
         .toSet();
     final totalDetections = _detections.length;
-    final weather = _session.weather;
-    final condition = weather?.condition.trim() ?? '';
-    final temperatureC = weather?.temperatureC;
-    final temperature = temperatureC == null
-        ? null
-        : _formatTemperature(temperatureC, settings.useMetricUnits);
-    final weatherCondition =
-        condition.isEmpty || condition.toLowerCase() == 'unknown'
-        ? null
-        : condition;
-    final windSpeedKmh = weather?.windSpeedKmh;
-    final wind = windSpeedKmh == null
-        ? null
-        : _formatWind(windSpeedKmh, settings.useMetricUnits);
-    final precipitationMm = weather?.precipitationMm;
-    final rain = precipitationMm == null || !precipitationMm.isFinite
-        ? null
-        : _formatRain(precipitationMm, settings.useMetricUnits);
-    final cloudCoverPercent = weather?.cloudCoverPercent;
-    final clouds = cloudCoverPercent == null || !cloudCoverPercent.isFinite
-        ? null
-        : '${cloudCoverPercent.round()}%';
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: Theme.of(context).brightness == Brightness.dark
@@ -1085,18 +1059,16 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                                 const SizedBox(height: 6),
                                                 _gpsMetadata(tokens),
                                                 const SizedBox(height: 6),
-                                                WeatherSummaryLine(
+                                                WeatherSummaryLine.fromSnapshot(
+                                                  weather: _session.weather,
+                                                  useMetricUnits:
+                                                      settings.useMetricUnits,
                                                   semanticsKey: const ValueKey(
                                                     'session-weather-inline',
                                                   ),
                                                   contentKey: const ValueKey(
                                                     'session-weather-content',
                                                   ),
-                                                  condition: weatherCondition,
-                                                  temperature: temperature,
-                                                  wind: wind,
-                                                  rain: rain,
-                                                  clouds: clouds,
                                                   tokens: tokens,
                                                 ),
                                                 if (_session.mode ==
@@ -1146,7 +1118,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                         tokens: tokens,
                                         detections: totalDetections,
                                         species: speciesNames.length,
-                                        duration: _formatDuration(
+                                        duration: formatSessionDuration(
                                           _session.duration,
                                         ),
                                         speciesIconKey: const ValueKey(
@@ -1161,44 +1133,6 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                 ],
                               ),
                             ),
-                            if (_session.status ==
-                                SessionStatus.interrupted) ...[
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                margin: const EdgeInsets.only(bottom: 8),
-                                decoration: BoxDecoration(
-                                  color: tokens.warningBg,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: tokens.warningIcon.withValues(
-                                      alpha: 0.45,
-                                    ),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.warning_amber_rounded,
-                                      color: tokens.warningIcon,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        'This session was interrupted before normal completion.',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: tokens.warningFg,
-                                        ),
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: _recoverSession,
-                                      child: const Text('Finalise'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
                             const SizedBox(height: 16),
                             Text(
                               'Identifications (${_detections.length})',
@@ -1354,8 +1288,6 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
       ),
     );
   }
-
-  static String _formatDuration(Duration d) => formatSessionDuration(d);
 }
 
 class _SessionStatsLine extends StatelessWidget {

@@ -7,9 +7,10 @@ import '../core/models/weather_snapshot.dart';
 
 class WeatherService {
   static const _kCachedWeatherKey = 'cached_weather_snapshot';
-  final http.Client _client;
+  final http.Client? _client;
 
-  WeatherService({http.Client? client}) : _client = client ?? http.Client();
+  WeatherService({http.Client? client}) : this._(client);
+  WeatherService._(this._client);
 
   /// Fetches live Open-Meteo conditions when online (matching Chehak Journal),
   /// falling back silently to a fresh cached snapshot if offline.
@@ -25,15 +26,16 @@ class WeatherService {
       return loadCachedWeather();
     }
 
+    final injectedClient = _client;
+    final client = injectedClient ?? http.Client();
     try {
       final uri = Uri.https('api.open-meteo.com', '/v1/forecast', {
         'latitude': latitude.toStringAsFixed(5),
         'longitude': longitude.toStringAsFixed(5),
-        'current':
-            'temperature_2m,wind_speed_10m,precipitation,cloud_cover,weather_code',
+        'current': 'temperature_2m,wind_speed_10m,precipitation,cloud_cover,weather_code',
         'timezone': 'auto',
       });
-      final resp = await _client.get(uri).timeout(const Duration(seconds: 5));
+      final resp = await client.get(uri).timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
         final jsonMap = jsonDecode(resp.body) as Map<String, dynamic>;
         final current = jsonMap['current'] as Map<String, dynamic>?;
@@ -56,6 +58,8 @@ class WeatherService {
       }
     } catch (_) {
       // Offline capture must never block on weather lookup.
+    } finally {
+      if (injectedClient == null) client.close();
     }
 
     return loadCachedWeather();
@@ -66,13 +70,14 @@ class WeatherService {
     await prefs.setString(_kCachedWeatherKey, jsonEncode(snap.toJson()));
   }
 
-  Future<WeatherSnapshot?> loadCachedWeather() async {
+  static Future<WeatherSnapshot?> loadCachedWeather() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kCachedWeatherKey);
     if (raw == null || raw.isEmpty) return null;
     try {
-      final snap =
-          WeatherSnapshot.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      final snap = WeatherSnapshot.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
       if (DateTime.now().difference(snap.fetchedAt).inHours <= 12) {
         return snap;
       }

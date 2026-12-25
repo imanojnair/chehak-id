@@ -34,7 +34,7 @@ class AppLogService {
 
   List<AppLogEntry> get entries => _entries.toList(growable: false);
 
-  void log(
+  void _log(
     String tag,
     String message, {
     AppLogLevel level = AppLogLevel.info,
@@ -52,13 +52,13 @@ class AppLogService {
     );
   }
 
-  void info(String tag, String message) => log(tag, message);
+  void info(String tag, String message) => _log(tag, message);
 
   void warn(String tag, String message) =>
-      log(tag, message, level: AppLogLevel.warn);
+      _log(tag, message, level: AppLogLevel.warn);
 
   void error(String tag, String message) =>
-      log(tag, message, level: AppLogLevel.error);
+      _log(tag, message, level: AppLogLevel.error);
 
   void clear() => _entries.clear();
 

@@ -206,8 +206,7 @@ void main() {
                       ? const LiveListeningState(
                           isListening: true,
                           elapsed: Duration(minutes: 1, seconds: 23),
-                          statusMessage:
-                              'Mic silent. Check Input & Permissions',
+                          statusMessage: 'Check Input & Permission',
                           inferenceStatus: 'Microphone input issue',
                         )
                       : const LiveListeningState(
@@ -239,13 +238,67 @@ void main() {
       final normalHeight = await pumpWith(inputIssue: false);
       final issueHeight = await pumpWith(inputIssue: true);
       expect(find.text('Input issue'), findsOneWidget);
-      expect(
-        find.text('Mic silent. Check Input & Permissions'),
-        findsOneWidget,
-      );
+      expect(find.text('Check Input & Permission'), findsOneWidget);
       expect(find.text('01:23'), findsOneWidget);
       expect(issueHeight, normalHeight);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Active Live ID scrolls a clipped diagnostic message horizontally',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appSettingsProvider.overrideWith(
+              () => _FakeAppSettingsNotifier(
+                const AppSettings(showSpectrogram: false),
+              ),
+            ),
+            liveControllerProvider.overrideWith(
+              () => _FakeLiveController(
+                const LiveListeningState(
+                  isListening: true,
+                  elapsed: Duration(minutes: 1, seconds: 23),
+                  statusMessage: 'Microphone input lost. Check Input & Permission and reconnect the device.',
+                  inferenceStatus: 'Microphone input issue',
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ActiveMonitoringScreen(
+                mode: ActiveMonitorMode.live,
+                batteryOptIgnored: true,
+                onFixBatteryOpt: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final scrollFinder = find.byKey(const ValueKey('live-diagnostic-scroll'));
+      expect(scrollFinder, findsOneWidget);
+      final initialX = tester
+          .widget<Transform>(scrollFinder)
+          .transform
+          .getTranslation()
+          .x;
+      await tester.pump(const Duration(milliseconds: 800));
+      final scrolledX = tester
+          .widget<Transform>(scrollFinder)
+          .transform
+          .getTranslation()
+          .x;
+
+      expect(scrolledX, lessThan(initialX));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

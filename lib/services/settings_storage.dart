@@ -9,7 +9,6 @@ import 'app_log_service.dart';
 
 class SettingsStorage {
   static const _secureStorage = FlutterSecureStorage();
-  static const _kModelId = 'selected_model_id';
   static const _kWindowDuration = 'window_duration_sec';
   static const _kConfidence = 'confidence_threshold';
   static const _kSensitivityBias = 'sensitivity_bias';
@@ -53,9 +52,6 @@ class SettingsStorage {
   static const _kNotifyOverheat = 'notify_overheating';
   static const _kNotifyLowBattery = 'notify_low_battery';
 
-  static const _kLastIdAt = 'last_identified_at';
-  static const _kLastIdSpecies = 'last_identified_species';
-
   // Schedule config keys
   static const _kSchedName = 'sched_session_name';
   static const _kSchedObserver = 'sched_observer_name';
@@ -69,8 +65,6 @@ class SettingsStorage {
   static const _kSchedFixedStart = 'sched_fixed_start';
   static const _kSchedFixedEnd = 'sched_fixed_end';
   static const _kSchedAutoUpload = 'sched_auto_upload';
-  static const _kSchedLastRun = 'sched_last_run';
-  static const _kSchedLastStatus = 'sched_last_status';
 
   // WebDAV keys
   static const _kDavEnabled = 'dav_enabled';
@@ -127,7 +121,6 @@ class SettingsStorage {
       orElse: () => LocalDeletionPolicy.keepAll,
     );
 
-    final lastIdMs = prefs.getInt(_kLastIdAt);
     final savedCats = prefs.getStringList(_kExcludedCategories);
     final Set<ExclusionCategory> excludedCategories;
     if (savedCats != null) {
@@ -161,8 +154,6 @@ class SettingsStorage {
     }
 
     return AppSettings(
-      selectedModelId:
-          prefs.getString(_kModelId) ?? 'birdnet_v3_0_1_global_12k_pruned_fp16',
       windowDurationSeconds: (prefs.getDouble(_kWindowDuration) ?? 3.0).clamp(
         1.0,
         6.0,
@@ -206,23 +197,16 @@ class SettingsStorage {
       notifyStorageWarning: prefs.getBool(_kNotifyStorage) ?? true,
       notifyOverheating: prefs.getBool(_kNotifyOverheat) ?? true,
       notifyLowBattery: prefs.getBool(_kNotifyLowBattery) ?? true,
-      lastIdentificationAt: lastIdMs == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(lastIdMs),
-      lastIdentifiedSpecies: prefs.getString(_kLastIdSpecies),
     );
   }
 
   static Future<void> saveAppSettings(AppSettings s) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kModelId, s.selectedModelId);
     await prefs.setDouble(_kWindowDuration, s.windowDurationSeconds);
     await prefs.setDouble(_kConfidence, s.confidenceThreshold);
     await prefs.setDouble(_kSensitivityBias, s.sensitivity);
     await prefs.setDouble(_kInferenceRate, s.inferenceRateHz);
     await prefs.setString(_kLocationFilterMode, s.locationFilterMode.name);
-    await prefs.setBool(_kGeoEnabled, s.geoFilterEnabled);
-    await prefs.setBool(_kExcludeNonAvian, s.excludeNonAvianClasses);
     await prefs.setStringList(
       _kExcludedCategories,
       s.excludedCategories.map((c) => c.name).toList(),
@@ -282,7 +266,6 @@ class SettingsStorage {
 
   static Future<ScheduleConfig> loadScheduleConfig() async {
     final prefs = await SharedPreferences.getInstance();
-    final lastRunMs = prefs.getInt(_kSchedLastRun);
     final fixedStartMs = prefs.getInt(_kSchedFixedStart);
     final fixedEndMs = prefs.getInt(_kSchedFixedEnd);
 
@@ -321,10 +304,6 @@ class SettingsStorage {
           ? null
           : DateTime.fromMillisecondsSinceEpoch(fixedEndMs),
       autoUploadWebdav: prefs.getBool(_kSchedAutoUpload) ?? true,
-      lastRunAt: lastRunMs == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(lastRunMs),
-      lastStatus: prefs.getString(_kSchedLastStatus),
     );
   }
 
@@ -353,12 +332,6 @@ class SettingsStorage {
       await prefs.remove(_kSchedFixedEnd);
     }
     await prefs.setBool(_kSchedAutoUpload, c.autoUploadWebdav);
-    if (c.lastRunAt != null) {
-      await prefs.setInt(_kSchedLastRun, c.lastRunAt!.millisecondsSinceEpoch);
-    }
-    if (c.lastStatus != null) {
-      await prefs.setString(_kSchedLastStatus, c.lastStatus!);
-    }
   }
 
   static Future<String> _readSecurePassword(SharedPreferences prefs) async {
@@ -439,6 +412,15 @@ class SettingsStorage {
     );
   }
 
+  static Future<void> updateWebDavLastSuccess(
+    DateTime syncedAt,
+    String message,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kDavLastSuccessAt, syncedAt.millisecondsSinceEpoch);
+    await prefs.setString(_kDavLastSuccessMsg, message);
+  }
+
   static Future<void> saveWebDavConfig(WebDavConfig c) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kDavEnabled, c.enabled);
@@ -450,7 +432,6 @@ class SettingsStorage {
     await prefs.setBool(_kDavUploadAudio, c.uploadAudio);
     await prefs.setBool(_kDavUploadJson, c.uploadJson);
     await prefs.setBool(_kDavUploadRaven, c.uploadRavenSelections);
-    await prefs.setBool(_kDavUploadMeta, c.uploadMetadata);
     await prefs.setBool(_kDavZipBundle, c.packageAsChehakZip);
     await prefs.setInt(_kDavMaxRetries, c.maxRetries);
     await prefs.setInt(_kDavRetryDelay, c.retryDelaySeconds);
@@ -459,9 +440,13 @@ class SettingsStorage {
         _kDavLastSuccessAt,
         c.lastSuccessAt!.millisecondsSinceEpoch,
       );
+    } else {
+      await prefs.remove(_kDavLastSuccessAt);
     }
     if (c.lastSuccessMessage != null) {
       await prefs.setString(_kDavLastSuccessMsg, c.lastSuccessMessage!);
+    } else {
+      await prefs.remove(_kDavLastSuccessMsg);
     }
   }
 }

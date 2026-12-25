@@ -15,8 +15,6 @@ class ScheduleConfig {
   final DateTime? fixedStart;
   final DateTime? fixedEnd;
   final bool autoUploadWebdav;
-  final DateTime? lastRunAt;
-  final String? lastStatus;
 
   const ScheduleConfig({
     this.sessionName = 'Scheduled Monitoring',
@@ -31,8 +29,6 @@ class ScheduleConfig {
     this.fixedStart,
     this.fixedEnd,
     this.autoUploadWebdav = true,
-    this.lastRunAt,
-    this.lastStatus,
   });
 
   ScheduleConfig copyWith({
@@ -48,8 +44,6 @@ class ScheduleConfig {
     DateTime? fixedStart,
     DateTime? fixedEnd,
     bool? autoUploadWebdav,
-    DateTime? lastRunAt,
-    String? lastStatus,
   }) {
     return ScheduleConfig(
       sessionName: sessionName ?? this.sessionName,
@@ -64,8 +58,6 @@ class ScheduleConfig {
       fixedStart: fixedStart ?? this.fixedStart,
       fixedEnd: fixedEnd ?? this.fixedEnd,
       autoUploadWebdav: autoUploadWebdav ?? this.autoUploadWebdav,
-      lastRunAt: lastRunAt ?? this.lastRunAt,
-      lastStatus: lastStatus ?? this.lastStatus,
     );
   }
 }

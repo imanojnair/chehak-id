@@ -34,10 +34,10 @@ class ChehakGlassBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
 
-    if (isDark) {
+    if (Theme.of(context).brightness == Brightness.dark) {
       return ColoredBox(color: tokens.bg, child: child);
     }
 
@@ -54,11 +54,11 @@ class ChehakGlassBackdrop extends StatelessWidget {
                   colors: [
                     tokens.bg,
                     Color.alphaBlend(
-                      tokens.ambientPrimary.withValues(alpha: isDark ? 0.35 : 0.25),
+                      tokens.ambientPrimary.withValues(alpha: 0.25),
                       tokens.bg,
                     ),
                     Color.alphaBlend(
-                      tokens.ambientSecondary.withValues(alpha: isDark ? 0.30 : 0.35),
+                      tokens.ambientSecondary.withValues(alpha: 0.35),
                       tokens.bg,
                     ),
                   ],
@@ -87,9 +87,7 @@ class ChehakGlassBackdrop extends StatelessWidget {
                     right: -30,
                     child: _AmbientGlowOrb(
                       size: 250,
-                      color: tokens.accent.withValues(
-                        alpha: isDark ? 0.18 : 0.14,
-                      ),
+                      color: tokens.accent.withValues(alpha: 0.14),
                     ),
                   ),
                 ],
@@ -116,12 +114,7 @@ class _AmbientGlowOrb extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: RadialGradient(
-          colors: [
-            color,
-            color.withValues(alpha: 0.0),
-          ],
-        ),
+        gradient: RadialGradient(colors: [color, color.withValues(alpha: 0.0)]),
       ),
     );
   }
@@ -151,12 +144,41 @@ class GlassContainer extends StatelessWidget {
     this.boxShadow,
   });
 
+  static final List<BoxShadow> _defaultBoxShadow = [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: 0.05),
+      blurRadius: 16,
+      offset: const Offset(0, 6),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final blurEnabled = GlassEffectsScope.blurEnabledOf(context);
-    final baseFill = tintColor ?? (isDark ? tokens.surface : tokens.glassFill);
+
+    if (isDark) {
+      final baseFill = tintColor ?? tokens.surface;
+      return ClipRRect(
+        borderRadius: borderRadius,
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            color: baseFill,
+            border: Border.all(
+              color: borderColor ?? tokens.border,
+              width: borderWidth,
+            ),
+          ),
+          child: child,
+        ),
+      );
+    }
+
+    final baseFill = tintColor ?? tokens.glassFill;
     final topColor = Color.alphaBlend(
       tokens.glassHighlight.withValues(alpha: 0.25),
       baseFill,
@@ -165,43 +187,23 @@ class GlassContainer extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        color: isDark ? baseFill : null,
-        gradient: isDark
-            ? null
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  topColor,
-                  baseFill,
-                ],
-              ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [topColor, baseFill],
+        ),
         border: Border.all(
-          color: borderColor ?? (isDark ? tokens.border : tokens.glassBorder),
+          color: borderColor ?? tokens.glassBorder,
           width: borderWidth,
         ),
       ),
       child: child,
     );
 
-    if (isDark) {
-      return ClipRRect(
-        borderRadius: borderRadius,
-        child: surface,
-      );
-    }
-
     return Container(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        boxShadow: boxShadow ??
-            [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
-              ),
-            ],
+        boxShadow: boxShadow ?? _defaultBoxShadow,
       ),
       child: ClipRRect(
         borderRadius: borderRadius,

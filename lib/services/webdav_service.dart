@@ -21,14 +21,9 @@ import 'settings_storage.dart';
 
 class WebDavTestResult {
   final bool success;
-  final int? statusCode;
   final String message;
 
-  const WebDavTestResult({
-    required this.success,
-    this.statusCode,
-    required this.message,
-  });
+  const WebDavTestResult({required this.success, required this.message});
 }
 
 class WebDavSyncSummary {
@@ -58,9 +53,26 @@ class WebDavAudioAsset {
 class WebDavService {
   static const _uuid = Uuid();
   final http.Client _client;
+  final bool _ownsClient;
   final Set<String> _ensuredDirectories = <String>{};
 
-  WebDavService({http.Client? client}) : _client = client ?? http.Client();
+  WebDavService({http.Client? client})
+    : _client = client ?? http.Client(),
+      _ownsClient = client == null;
+
+  static final _trailingSlash = RegExp(r'/+$');
+  static final _edgeSlashes = RegExp(r'^/+|/+$');
+  static final _leadingSlash = RegExp(r'^/');
+
+  void close() {
+    if (_ownsClient) _client.close();
+  }
+
+  static String _baseUrl(WebDavConfig config) =>
+      config.serverUrl.trim().replaceAll(_trailingSlash, '');
+
+  static String _cleanFolder(WebDavConfig config) =>
+      config.remoteFolder.trim().replaceAll(_edgeSlashes, '');
 
   Map<String, String> _authHeaders(WebDavConfig config) {
     final headers = <String, String>{};
@@ -72,12 +84,9 @@ class WebDavService {
   }
 
   Uri _resolveUri(WebDavConfig config, String remotePath) {
-    final base = config.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    final cleanFolder = config.remoteFolder.trim().replaceAll(
-      RegExp(r'^/+|/+$'),
-      '',
-    );
-    final cleanPath = remotePath.trim().replaceAll(RegExp(r'^/+'), '');
+    final base = _baseUrl(config);
+    final cleanFolder = _cleanFolder(config);
+    final cleanPath = remotePath.trim().replaceAll(_leadingSlash, '');
 
     final segments = <String>[];
     if (cleanFolder.isNotEmpty) {
@@ -100,9 +109,7 @@ class WebDavService {
     }
 
     try {
-      final baseUri = Uri.parse(
-        config.serverUrl.trim().replaceAll(RegExp(r'/+$'), ''),
-      );
+      final baseUri = Uri.parse(_baseUrl(config));
       final req = http.Request('PROPFIND', baseUri);
       req.headers.addAll({..._authHeaders(config), 'Depth': '0'});
       final streamed = await _client
@@ -113,14 +120,12 @@ class WebDavService {
       if (streamed.statusCode == 401 || streamed.statusCode == 403) {
         return WebDavTestResult(
           success: false,
-          statusCode: streamed.statusCode,
           message: 'Authentication failed (HTTP ${streamed.statusCode}).',
         );
       }
       if (streamed.statusCode < 200 || streamed.statusCode >= 400) {
         return WebDavTestResult(
           success: false,
-          statusCode: streamed.statusCode,
           message:
               'Server returned HTTP ${streamed.statusCode}: ${body.split('\n').first}',
         );
@@ -132,7 +137,6 @@ class WebDavService {
 
       return WebDavTestResult(
         success: true,
-        statusCode: streamed.statusCode,
         message:
             'Connected (HTTP ${streamed.statusCode}) & target folder ready.',
       );
@@ -148,12 +152,9 @@ class WebDavService {
     final cacheKey =
         '${config.serverUrl}|${config.remoteFolder}|${relativeDir.trim()}';
     if (_ensuredDirectories.contains(cacheKey)) return;
-    final base = config.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    final cleanFolder = config.remoteFolder.trim().replaceAll(
-      RegExp(r'^/+|/+$'),
-      '',
-    );
-    final cleanRel = relativeDir.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final base = _baseUrl(config);
+    final cleanFolder = _cleanFolder(config);
+    final cleanRel = relativeDir.trim().replaceAll(_edgeSlashes, '');
 
     final parts = <String>[
       ...cleanFolder.split('/').where((s) => s.isNotEmpty),
@@ -330,7 +331,7 @@ class WebDavService {
     final dateFolder = DateFormat('yyyy-MM-dd').format(cycle.startedAt);
 
     final jsonText = db.buildJsonExport(session, cycleDetections, cycle: cycle);
-    final tsvText = db.buildSelectionsTsv(session, cycleDetections);
+    final tsvText = db.buildSelectionsTsv(cycleDetections);
     final audioAssets = config.uploadAudio
         ? await collectCycleAudioAssets(
             cycle: cycle,
@@ -342,25 +343,28 @@ class WebDavService {
     if (config.packageAsChehakZip) {
       final zipPath = p.join(exportDir.path, '$baseName.zip');
       final encoder = ZipFileEncoder();
-      encoder.create(zipPath);
+      try {
+        encoder.create(zipPath);
 
-      if (config.uploadJson) {
-        final jsonBytes = utf8.encode(jsonText);
-        encoder.addArchiveFile(
-          ArchiveFile('$baseName.json', jsonBytes.length, jsonBytes),
-        );
-      }
-      if (config.uploadRavenSelections) {
-        final tsvBytes = utf8.encode(tsvText);
-        encoder.addArchiveFile(
-          ArchiveFile('$baseName.selections.txt', tsvBytes.length, tsvBytes),
-        );
-      }
+        if (config.uploadJson) {
+          final jsonBytes = utf8.encode(jsonText);
+          encoder.addArchiveFile(
+            ArchiveFile('$baseName.json', jsonBytes.length, jsonBytes),
+          );
+        }
+        if (config.uploadRavenSelections) {
+          final tsvBytes = utf8.encode(tsvText);
+          encoder.addArchiveFile(
+            ArchiveFile('$baseName.selections.txt', tsvBytes.length, tsvBytes),
+          );
+        }
 
-      for (final asset in audioAssets) {
-        await encoder.addFile(asset.file, asset.name);
+        for (final asset in audioAssets) {
+          await encoder.addFile(asset.file, asset.name);
+        }
+      } finally {
+        encoder.close();
       }
-      encoder.close();
 
       await db.enqueueUpload(
         UploadQueueItem(
@@ -410,7 +414,7 @@ class WebDavService {
         : 'Chehak_${session.mode.name}_${stamp}_$shortId';
 
     final jsonText = db.buildJsonExport(session, detections, cycles: cycles);
-    final tsvText = db.buildSelectionsTsv(session, detections);
+    final tsvText = db.buildSelectionsTsv(detections);
 
     if (isFinalScheduledManifest) {
       final manifestFile = File(p.join(exportDir.path, '$prefix.json'));
@@ -435,37 +439,40 @@ class WebDavService {
     if (config.packageAsChehakZip) {
       final zipPath = p.join(exportDir.path, '$prefix.zip');
       final encoder = ZipFileEncoder();
-      encoder.create(zipPath);
+      try {
+        encoder.create(zipPath);
 
-      if (config.uploadJson) {
-        final jsonBytes = utf8.encode(jsonText);
-        encoder.addArchiveFile(
-          ArchiveFile('$prefix.json', jsonBytes.length, jsonBytes),
-        );
-        final csvBytes = utf8.encode(db.buildCsvExport(session, detections));
-        encoder.addArchiveFile(
-          ArchiveFile('$prefix.csv', csvBytes.length, csvBytes),
-        );
-      }
-      if (config.uploadRavenSelections) {
-        final tsvBytes = utf8.encode(tsvText);
-        encoder.addArchiveFile(
-          ArchiveFile('$prefix.selections.txt', tsvBytes.length, tsvBytes),
-        );
-      }
-
-      if (config.uploadAudio) {
-        final audioAssets = await collectSessionAudioAssets(
-          session: session,
-          detections: detections,
-          cycles: cycles,
-          prefix: prefix,
-        );
-        for (final asset in audioAssets) {
-          await encoder.addFile(asset.file, asset.name);
+        if (config.uploadJson) {
+          final jsonBytes = utf8.encode(jsonText);
+          encoder.addArchiveFile(
+            ArchiveFile('$prefix.json', jsonBytes.length, jsonBytes),
+          );
+          final csvBytes = utf8.encode(db.buildCsvExport(session, detections));
+          encoder.addArchiveFile(
+            ArchiveFile('$prefix.csv', csvBytes.length, csvBytes),
+          );
         }
+        if (config.uploadRavenSelections) {
+          final tsvBytes = utf8.encode(tsvText);
+          encoder.addArchiveFile(
+            ArchiveFile('$prefix.selections.txt', tsvBytes.length, tsvBytes),
+          );
+        }
+
+        if (config.uploadAudio) {
+          final audioAssets = await collectSessionAudioAssets(
+            session: session,
+            detections: detections,
+            cycles: cycles,
+            prefix: prefix,
+          );
+          for (final asset in audioAssets) {
+            await encoder.addFile(asset.file, asset.name);
+          }
+        }
+      } finally {
+        encoder.close();
       }
-      encoder.close();
 
       await db.enqueueUpload(
         UploadQueueItem(
@@ -684,12 +691,9 @@ class WebDavService {
     }
 
     if (uploaded > 0) {
-      final now = DateTime.now();
-      await SettingsStorage.saveWebDavConfig(
-        config.copyWith(
-          lastSuccessAt: now,
-          lastSuccessMessage: 'Uploaded $uploaded item(s)',
-        ),
+      await SettingsStorage.updateWebDavLastSuccess(
+        DateTime.now(),
+        'Uploaded $uploaded item(s)',
       );
     }
     if (failed > 0 && appSettings.notifyUploadFailure) {

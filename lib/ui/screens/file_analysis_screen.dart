@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/models/app_settings.dart';
+import '../../core/models/bird_detection.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/database_service.dart';
 import '../../services/webdav_service.dart';
@@ -27,6 +28,20 @@ class FileAnalysisScreen extends ConsumerStatefulWidget {
 class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
   final AudioPlayer _player = AudioPlayer();
   String? _playingDetectionId;
+  List<BirdDetection>? _speciesSource;
+  List<MapEntry<String, int>> _topSpecies = const [];
+
+  List<MapEntry<String, int>> _topSpeciesFor(List<BirdDetection> detections) {
+    if (identical(detections, _speciesSource)) return _topSpecies;
+    final counts = <String, int>{};
+    for (final d in detections) {
+      counts[d.commonName] = (counts[d.commonName] ?? 0) + 1;
+    }
+    _speciesSource = detections;
+    _topSpecies = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return _topSpecies;
+  }
 
   @override
   void dispose() {
@@ -57,7 +72,9 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
     try {
       setState(() => _playingDetectionId = detectionId);
       await _player.setFilePath(filePath);
-      await _player.seek(Duration(milliseconds: (offsetSeconds * 1000).round()));
+      await _player.seek(
+        Duration(milliseconds: (offsetSeconds * 1000).round()),
+      );
       await _player.play();
     } catch (_) {
       if (mounted) setState(() => _playingDetectionId = null);
@@ -66,8 +83,10 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
 
   Future<void> _exportCsv(FileAnalysisState state) async {
     if (state.session == null) return;
-    final csv = DatabaseService.instance
-        .buildCsvExport(state.session!, state.detections);
+    final csv = DatabaseService.instance.buildCsvExport(
+      state.session!,
+      state.detections,
+    );
     final tempDir = await getTemporaryDirectory();
     final outFile = File(p.join(tempDir.path, '${state.session!.id}.csv'));
     await outFile.writeAsString(csv);
@@ -90,7 +109,15 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
     }
 
     final dav = WebDavService();
-    await dav.enqueueSessionExports(state.session!, state.detections, davConfig);
+    try {
+      await dav.enqueueSessionExports(
+        state.session!,
+        state.detections,
+        davConfig,
+      );
+    } finally {
+      dav.close();
+    }
     final summary = await ref.read(uploadQueueProvider.notifier).syncNow();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -106,17 +133,19 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final state = ref.watch(fileAnalysisProvider);
-    final settings =
-        ref.watch(appSettingsProvider).value ?? const AppSettings();
-
-    final speciesCounts = <String, int>{};
-    for (final d in state.detections) {
-      speciesCounts[d.commonName] = (speciesCounts[d.commonName] ?? 0) + 1;
-    }
-    final topSpecies = speciesCounts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final settings = ref.watch(
+      appSettingsProvider.select((a) {
+        final s = a.value ?? const AppSettings();
+        return (
+          analysisOverlapSeconds: s.analysisOverlapSeconds,
+          geoFilterEnabled: s.geoFilterEnabled,
+        );
+      }),
+    );
+    final topSpecies = _topSpeciesFor(state.detections);
 
     return Scaffold(
       appBar: ChehakMasthead(
@@ -189,12 +218,13 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
                           Expanded(
                             child: Text(
                               'File Analysis Overlap: ${settings.analysisOverlapSeconds.toStringAsFixed(1)}s',
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                           Tooltip(
-                          message:
-                              'How many seconds adjacent analysis windows overlap when scanning a recording. Higher overlap helps catch short calls on window boundaries.',
+                            message: 'How many seconds adjacent analysis windows overlap when scanning a recording. Higher overlap helps catch short calls on window boundaries.',
                             triggerMode: TooltipTriggerMode.tap,
                             child: Padding(
                               padding: const EdgeInsets.all(4),
@@ -217,7 +247,8 @@ class _FileAnalysisScreenState extends ConsumerState<FileAnalysisScreen> {
                             : (v) => ref
                                   .read(appSettingsProvider.notifier)
                                   .updateSettings(
-                                (s) => s.copyWith(analysisOverlapSeconds: v),
+                                    (s) =>
+                                        s.copyWith(analysisOverlapSeconds: v),
                                   ),
                       ),
                       const SizedBox(height: 6),

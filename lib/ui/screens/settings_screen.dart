@@ -154,10 +154,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Expanded(
                     child: Text(
                       'This server uses plain http://, so your WebDAV username and password will be sent unencrypted. Use https:// whenever possible.',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: tokens.warningFg,
-                      ),
+                      style: TextStyle(fontSize: 13, color: tokens.warningFg),
                     ),
                   ),
                 ],
@@ -200,7 +197,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _davButtonState = _DavButtonState.testing;
       _davTestStatus = null;
     });
-    final res = await WebDavService().testConnection(candidate);
+    final dav = WebDavService();
+    final WebDavTestResult res;
+    try {
+      res = await dav.testConnection(candidate);
+    } finally {
+      dav.close();
+    }
     if (!mounted) return;
     if (!res.success) {
       setState(() {
@@ -387,7 +390,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 AppLogService.instance.clear();
                                 setSheetState(() {});
                               },
-                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 17,
+                        ),
                         label: const Text('Clear'),
                       ),
                     ),
@@ -656,13 +662,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   static String _locationFilterOptionSummary(LocationFilterMode mode) {
     return switch (mode) {
-      LocationFilterMode.adaptive =>
-        'Keeps audio scores and raises the required confidence for locally rare species.',
+      LocationFilterMode.adaptive => 'Keeps audio scores and raises the required confidence for locally rare species.',
       LocationFilterMode.off => 'No geographic filtering applied.',
-      LocationFilterMode.locationFilter =>
-        'Excludes species below the geo threshold, then applies the audio threshold.',
-      LocationFilterMode.locationWeighting =>
-        'Multiplies audio confidence by geo occurrence, then applies the confidence threshold.',
+      LocationFilterMode.locationFilter => 'Excludes species below the geo threshold, then applies the audio threshold.',
+      LocationFilterMode.locationWeighting => 'Multiplies audio confidence by geo occurrence, then applies the confidence threshold.',
     };
   }
 
@@ -750,14 +753,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               fontWeight: FontWeight.w500,
               color: tokens.text,
             ),
-            subtitleTextStyle: TextStyle(
-              fontSize: 12,
-              color: tokens.muted,
-            ),
+            subtitleTextStyle: TextStyle(fontSize: 12, color: tokens.muted),
           ),
           inputDecorationTheme: InputDecorationTheme(
             labelStyle: TextStyle(fontSize: 13, color: tokens.muted),
-            floatingLabelStyle: TextStyle(fontSize: 12, color: tokens.accentText),
+            floatingLabelStyle: TextStyle(
+              fontSize: 12,
+              color: tokens.accentText,
+            ),
             hintStyle: TextStyle(fontSize: 13, color: tokens.mutedSoft),
           ),
         ),
@@ -1079,7 +1082,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 '"Adaptive location filter" raises the required audio confidence for locally rare species but keeps the reported score unchanged. '
                                 '"Location filter" excludes species below the geo threshold, then applies the normal audio threshold. '
                                 '"Location weighting" multiplies audio confidence by geo occurrence, then applies the confidence threshold.',
-                            isDefault: settings.locationFilterMode ==
+                            isDefault:
+                                settings.locationFilterMode ==
                                 LocationFilterMode.adaptive,
                             onReset: () => notifier.updateSettings(
                               (s) => s.copyWith(
@@ -1367,323 +1371,313 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       ),
                                     ),
                                   )
-                                : AnimatedOpacity(
-                                    duration: const Duration(milliseconds: 180),
-                                    opacity: dav.enabled ? 1.0 : 0.4,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        const SizedBox(height: 6),
-                                        TextField(
-                                          controller: _davUrlController,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: tokens.text,
-                                          ),
-                                          keyboardType: TextInputType.url,
-                                          autocorrect: false,
-                                          enableSuggestions: false,
-                                          textCapitalization:
-                                              TextCapitalization.none,
-                                          onChanged: (_) {
-                                            _resetDavButtonIfNeeded();
-                                            setState(() {});
-                                          },
-                                          decoration: const InputDecoration(
-                                            labelText: 'Server URL',
-                                            hintText: 'https://cloud.example.com/remote.php/dav/files/user',
-                                            border: OutlineInputBorder(),
-                                            isDense: true,
-                                          ),
+                                : Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const SizedBox(height: 6),
+                                      TextField(
+                                        controller: _davUrlController,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: tokens.text,
                                         ),
-                                        if (_davUrlController.text
-                                            .trim()
-                                            .toLowerCase()
-                                            .startsWith('http://'))
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 6,
-                                            ),
-                                            child: Row(
-                                              children: [
-                                                Icon(
-                                                  Icons.warning_amber_rounded,
-                                                  size: 16,
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .error,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Expanded(
-                                                  child: Text(
-                                                    'Plain http:// sends credentials unencrypted. Use https:// if supported.',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .error,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        const SizedBox(height: 10),
-                                        TextField(
-                                          controller: _davFolderController,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: tokens.text,
-                                          ),
-                                          keyboardType: TextInputType.url,
-                                          autocorrect: false,
-                                          enableSuggestions: false,
-                                          textCapitalization:
-                                              TextCapitalization.none,
-                                          onChanged: (_) =>
-                                              _resetDavButtonIfNeeded(),
-                                          decoration: const InputDecoration(
-                                            labelText: 'Remote Directory',
-                                            hintText: WebDavConfig
-                                                .defaultRemoteFolder,
-                                            border: OutlineInputBorder(),
-                                            isDense: true,
-                                          ),
+                                        keyboardType: TextInputType.url,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        textCapitalization:
+                                            TextCapitalization.none,
+                                        onChanged: (_) {
+                                          _resetDavButtonIfNeeded();
+                                          setState(() {});
+                                        },
+                                        decoration: const InputDecoration(
+                                          labelText: 'Server URL',
+                                          hintText: 'https://cloud.example.com/remote.php/dav/files/user',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
                                         ),
-                                        const SizedBox(height: 10),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: TextField(
-                                                controller: _davUserController,
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  color: tokens.text,
-                                                ),
-                                                keyboardType: TextInputType.url,
-                                                autocorrect: false,
-                                                enableSuggestions: false,
-                                                textCapitalization:
-                                                    TextCapitalization.none,
-                                                onChanged: (_) =>
-                                                    _resetDavButtonIfNeeded(),
-                                                decoration:
-                                                    const InputDecoration(
-                                                      labelText: 'Username',
-                                                      border:
-                                                          OutlineInputBorder(),
-                                                      isDense: true,
-                                                    ),
+                                      ),
+                                      if (_davUrlController.text
+                                          .trim()
+                                          .toLowerCase()
+                                          .startsWith('http://'))
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.warning_amber_rounded,
+                                                size: 16,
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .error,
                                               ),
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: TextField(
-                                                controller: _davPassController,
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  color: tokens.text,
-                                                ),
-                                                obscureText: _obscurePassword,
-                                                autocorrect: false,
-                                                enableSuggestions: false,
-                                                onChanged: (_) =>
-                                                    _resetDavButtonIfNeeded(),
-                                                decoration: InputDecoration(
-                                                  labelText: 'Password',
-                                                  border:
-                                                      const OutlineInputBorder(),
-                                                  isDense: true,
-                                                  suffixIcon: IconButton(
-                                                    icon: Icon(
-                                                      _obscurePassword
-                                                          ? Icons
-                                                                .visibility_off_outlined
-                                                          : Icons
-                                                                .visibility_outlined,
-                                                    ),
-                                                    onPressed: () => setState(
-                                                      () => _obscurePassword =
-                                                          !_obscurePassword,
-                                                    ),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: Text(
+                                                  'Plain http:// sends credentials unencrypted. Use https:// if supported.',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .error,
                                                   ),
                                                 ),
                                               ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Consumer(
-                                          builder: (context, ref, _) {
-                                            final schedCfg = ref
-                                                .watch(scheduleConfigProvider)
-                                                .value;
-                                            if (!dav.isConfigured ||
-                                                schedCfg == null) {
-                                              return const SizedBox.shrink();
-                                            }
-                                            return Padding(
-                                              padding: const EdgeInsets.only(
-                                                bottom: 6,
-                                              ),
-                                              child: _TooltipSwitchTile(
-                                                title: 'Auto-upload each cycle',
-                                                tooltip:
-                                                    'Automatically queue and upload each completed Auto ID cycle to WebDAV.',
-                                                value: schedCfg.autoUploadWebdav,
-                                                onChanged: (v) => ref
-                                                    .read(
-                                                      scheduleConfigProvider
-                                                          .notifier,
-                                                    )
-                                                    .updateConfig(
-                                                      (c) => c.copyWith(
-                                                        autoUploadWebdav: v,
-                                                      ),
-                                                    ),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                        _GlassSelectButton(
-                                          label: 'Upload Config',
-                                          valueLabel: _uploadConfigSummary(dav),
-                                          tokens: tokens,
-                                          onTap: () => _showUploadConfigDialog(
-                                            context,
-                                            tokens,
+                                            ],
                                           ),
                                         ),
-                                        const SizedBox(height: 12),
-                                        if (dav.lastSuccessAt != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 8,
-                                            ),
-                                            child: Text(
-                                              'Last upload: ${DateFormat('MMM d').format(dav.lastSuccessAt!)}, ${formatSessionTime(context, dav.lastSuccessAt!)} • ${dav.lastSuccessMessage ?? "OK"}',
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                        controller: _davFolderController,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: tokens.text,
+                                        ),
+                                        keyboardType: TextInputType.url,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        textCapitalization:
+                                            TextCapitalization.none,
+                                        onChanged: (_) =>
+                                            _resetDavButtonIfNeeded(),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Remote Directory',
+                                          hintText:
+                                              WebDavConfig.defaultRemoteFolder,
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _davUserController,
                                               style: TextStyle(
-                                                fontSize: 12,
-                                                color: tokens.accentText,
+                                                fontSize: 13,
+                                                color: tokens.text,
+                                              ),
+                                              keyboardType: TextInputType.url,
+                                              autocorrect: false,
+                                              enableSuggestions: false,
+                                              textCapitalization:
+                                                  TextCapitalization.none,
+                                              onChanged: (_) =>
+                                                  _resetDavButtonIfNeeded(),
+                                              decoration: const InputDecoration(
+                                                labelText: 'Username',
+                                                border: OutlineInputBorder(),
+                                                isDense: true,
                                               ),
                                             ),
                                           ),
-                                        if (_davTestStatus != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 8,
-                                            ),
-                                            child: Text(
-                                              _davTestStatus!,
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _davPassController,
                                               style: TextStyle(
-                                                fontSize: 12,
-                                                color: tokens.muted,
+                                                fontSize: 13,
+                                                color: tokens.text,
+                                              ),
+                                              obscureText: _obscurePassword,
+                                              autocorrect: false,
+                                              enableSuggestions: false,
+                                              onChanged: (_) =>
+                                                  _resetDavButtonIfNeeded(),
+                                              decoration: InputDecoration(
+                                                labelText: 'Password',
+                                                border:
+                                                    const OutlineInputBorder(),
+                                                isDense: true,
+                                                suffixIcon: IconButton(
+                                                  icon: Icon(
+                                                    _obscurePassword
+                                                        ? Icons
+                                                              .visibility_off_outlined
+                                                        : Icons
+                                                              .visibility_outlined,
+                                                  ),
+                                                  onPressed: () => setState(
+                                                    () => _obscurePassword =
+                                                        !_obscurePassword,
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: FilledButton(
-                                                onPressed:
-                                                    _davButtonState ==
-                                                        _DavButtonState.testing
-                                                    ? null
-                                                    : () =>
-                                                          _testAndSaveDav(dav),
-                                                child: AnimatedSwitcher(
-                                                  duration: const Duration(
-                                                    milliseconds: 200,
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Consumer(
+                                        builder: (context, ref, _) {
+                                          final schedCfg = ref
+                                              .watch(scheduleConfigProvider)
+                                              .value;
+                                          if (!dav.isConfigured ||
+                                              schedCfg == null) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          return Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 6,
+                                            ),
+                                            child: _TooltipSwitchTile(
+                                              title: 'Auto-upload each cycle',
+                                              tooltip: 'Automatically queue and upload each completed Auto ID cycle to WebDAV.',
+                                              value: schedCfg.autoUploadWebdav,
+                                              onChanged: (v) => ref
+                                                  .read(
+                                                    scheduleConfigProvider
+                                                        .notifier,
+                                                  )
+                                                  .updateConfig(
+                                                    (c) => c.copyWith(
+                                                      autoUploadWebdav: v,
+                                                    ),
                                                   ),
-                                                  child: switch (_davButtonState) {
-                                                    _DavButtonState.initial =>
-                                                      const Text(
-                                                        'Test Connection',
-                                                        key: ValueKey(
-                                                          'dav_initial',
-                                                        ),
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                    _DavButtonState.testing =>
-                                                      const Row(
-                                                        key: ValueKey(
-                                                          'dav_testing',
-                                                        ),
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          SizedBox(
-                                                            width: 14,
-                                                            height: 14,
-                                                            child:
-                                                                CircularProgressIndicator(
-                                                                  strokeWidth:
-                                                                      2,
-                                                                  color: Colors
-                                                                      .white,
-                                                                ),
-                                                          ),
-                                                          SizedBox(width: 8),
-                                                          Text('Testing...'),
-                                                        ],
-                                                      ),
-                                                    _DavButtonState
-                                                        .arrowSuccess =>
-                                                      const Icon(
-                                                        Icons
-                                                            .arrow_forward_rounded,
-                                                        key: ValueKey(
-                                                          'dav_arrow',
-                                                        ),
-                                                        size: 20,
-                                                      ),
-                                                    _DavButtonState.saved =>
-                                                      const Row(
-                                                        key: ValueKey(
-                                                          'dav_saved',
-                                                        ),
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          Icon(
-                                                            Icons.check_rounded,
-                                                            size: 18,
-                                                          ),
-                                                          SizedBox(width: 6),
-                                                          Text('Saved'),
-                                                        ],
-                                                      ),
-                                                  },
-                                                ),
-                                              ),
                                             ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: FilledButton.tonalIcon(
-                                                onPressed: _syncingQueue
-                                                    ? null
-                                                    : () => _syncQueue(dav),
-                                                icon: const Icon(
-                                                  Icons.sync_rounded,
-                                                  size: 18,
-                                                ),
-                                                label: Text(
-                                                  _syncingQueue
-                                                      ? 'Syncing...'
-                                                      : (pendingUploadCount > 0
-                                                            ? 'Sync Uploads ($pendingUploadCount)'
-                                                            : 'Sync Uploads'),
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
+                                          );
+                                        },
+                                      ),
+                                      _GlassSelectButton(
+                                        label: 'Upload Config',
+                                        valueLabel: _uploadConfigSummary(dav),
+                                        tokens: tokens,
+                                        onTap: () => _showUploadConfigDialog(
+                                          context,
+                                          tokens,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      if (dav.lastSuccessAt != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 8,
+                                          ),
+                                          child: Text(
+                                            'Last upload: ${DateFormat('MMM d').format(dav.lastSuccessAt!)}, ${formatSessionTime(context, dav.lastSuccessAt!)} • ${dav.lastSuccessMessage ?? "OK"}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: tokens.accentText,
+                                            ),
+                                          ),
+                                        ),
+                                      if (_davTestStatus != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 8,
+                                          ),
+                                          child: Text(
+                                            _davTestStatus!,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: tokens.muted,
+                                            ),
+                                          ),
+                                        ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: FilledButton(
+                                              onPressed:
+                                                  _davButtonState ==
+                                                      _DavButtonState.testing
+                                                  ? null
+                                                  : () => _testAndSaveDav(dav),
+                                              child: AnimatedSwitcher(
+                                                duration: const Duration(
+                                                  milliseconds: 200,
+                                                ),
+                                                child: switch (_davButtonState) {
+                                                  _DavButtonState.initial =>
+                                                    const Text(
+                                                      'Test Connection',
+                                                      key: ValueKey(
+                                                        'dav_initial',
+                                                      ),
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  _DavButtonState.testing =>
+                                                    const Row(
+                                                      key: ValueKey(
+                                                        'dav_testing',
+                                                      ),
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        SizedBox(
+                                                          width: 14,
+                                                          height: 14,
+                                                          child:
+                                                              CircularProgressIndicator(
+                                                                strokeWidth: 2,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                        ),
+                                                        SizedBox(width: 8),
+                                                        Text('Testing...'),
+                                                      ],
+                                                    ),
+                                                  _DavButtonState
+                                                      .arrowSuccess =>
+                                                    const Icon(
+                                                      Icons
+                                                          .arrow_forward_rounded,
+                                                      key: ValueKey(
+                                                        'dav_arrow',
+                                                      ),
+                                                      size: 20,
+                                                    ),
+                                                  _DavButtonState.saved =>
+                                                    const Row(
+                                                      key: ValueKey(
+                                                        'dav_saved',
+                                                      ),
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          Icons.check_rounded,
+                                                          size: 18,
+                                                        ),
+                                                        SizedBox(width: 6),
+                                                        Text('Saved'),
+                                                      ],
+                                                    ),
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: FilledButton.tonalIcon(
+                                              onPressed: _syncingQueue
+                                                  ? null
+                                                  : () => _syncQueue(dav),
+                                              icon: const Icon(
+                                                Icons.sync_rounded,
+                                                size: 18,
+                                              ),
+                                              label: Text(
+                                                _syncingQueue
+                                                    ? 'Syncing...'
+                                                    : (pendingUploadCount > 0
+                                                          ? 'Sync Uploads ($pendingUploadCount)'
+                                                          : 'Sync Uploads'),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ),
                           ),
                         ],
@@ -1993,4 +1987,3 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 }
-

@@ -35,9 +35,8 @@ class InferencePrediction {
 
 /// On-device BirdNET V2.4 inference engine running TFLite audio & geo models.
 ///
-/// Can run inside a dedicated background worker isolate (via [startWorker]) for
-/// jitter-free 60 FPS Live Mode UI, or directly inside an existing background
-/// isolate (e.g. Workmanager scheduled recording via [initializeDirect]).
+/// Runs inference in a dedicated background worker isolate for jitter-free
+/// 60 FPS Live Mode UI.
 class BirdNetService {
   static const String acousticModelAsset =
       'assets/models/BirdNET+_V3.0_Global_12K_FP16_pruned.tflite';
@@ -56,6 +55,11 @@ class BirdNetService {
 
   List<BirdSpeciesLabel> _labels = const [];
   List<BirdSpeciesLabel> get labels => _labels;
+  List<ExclusionCategory> _labelCategories = const [];
+  List<String>? _lowerCommonNames;
+  List<String>? _lowerScientificNames;
+  List<String>? _excludedSpeciesCacheKey;
+  Set<String> _excludedSpeciesCache = const {};
   Int32List _acousticToGeoIndex = Int32List(0);
   int _geoClassCount = 0;
 
@@ -65,12 +69,7 @@ class BirdNetService {
   int _nextReqId = 1;
   final Map<int, Completer<dynamic>> _pendingRequests = {};
 
-  // Direct interpreter fields (used when running directly in background task)
-  Interpreter? _directAcoustic;
-  Interpreter? _directGeo;
-
   bool _initialized = false;
-  bool get isInitialized => _initialized;
 
   /// Loads model bytes from Flutter assets and spins up a dedicated worker
   /// isolate for non-blocking TFLite inference.
@@ -83,11 +82,20 @@ class BirdNetService {
       final labels = parseCsvLabels(labelsText);
       final geoIds = parseGeoLabels(geoLabelsText);
       final mapping = buildAcousticToGeoIndex(labels, geoIds);
-      return (labels: labels, geoCount: geoIds.length, mapping: mapping);
+      final categories = labels
+          .map(classifyLabelCategory)
+          .toList(growable: false);
+      return (
+        labels: labels,
+        geoCount: geoIds.length,
+        mapping: mapping,
+        categories: categories,
+      );
     });
     _labels = parsed.labels;
     _geoClassCount = parsed.geoCount;
     _acousticToGeoIndex = parsed.mapping;
+    _labelCategories = parsed.categories;
     rootBundle.evict(labelsAsset);
     rootBundle.evict(geoLabelsAsset);
 
@@ -115,9 +123,7 @@ class BirdNetService {
         if (id != null && _pendingRequests.containsKey(id)) {
           final completer = _pendingRequests.remove(id)!;
           if (message.containsKey('error')) {
-            completer.completeError(
-              StateError(message['error'] as String),
-            );
+            completer.completeError(StateError(message['error'] as String));
           } else {
             completer.complete(message['result']);
           }
@@ -125,17 +131,13 @@ class BirdNetService {
       }
     });
 
-    _workerIsolate = await Isolate.spawn(
-      _birdNetWorkerEntryPoint,
-      {
-        'replyPort': receivePort.sendPort,
-        'acousticPath': acousticPath,
-        'geoPath': geoPath,
-        'classCount': _labels.length,
-        'geoClassCount': _geoClassCount,
-      },
-      debugName: 'BirdNetTfliteWorker',
-    );
+    _workerIsolate = await Isolate.spawn(_birdNetWorkerEntryPoint, {
+      'replyPort': receivePort.sendPort,
+      'acousticPath': acousticPath,
+      'geoPath': geoPath,
+      'classCount': _labels.length,
+      'geoClassCount': _geoClassCount,
+    }, debugName: 'BirdNetTfliteWorker');
 
     _workerSendPort = await readyCompleter.future;
     _initialized = true;
@@ -169,42 +171,6 @@ class BirdNetService {
     return file.path;
   }
 
-  /// Direct initialization (no nested isolate) for headless Workmanager jobs.
-  Future<void> initializeDirect() async {
-    if (_initialized && _directAcoustic != null) return;
-
-    final labelsText = await rootBundle.loadString(labelsAsset);
-    final geoLabelsText = await rootBundle.loadString(geoLabelsAsset);
-    final parsed = await Isolate.run(() {
-      final labels = parseCsvLabels(labelsText);
-      final geoIds = parseGeoLabels(geoLabelsText);
-      final mapping = buildAcousticToGeoIndex(labels, geoIds);
-      return (labels: labels, geoCount: geoIds.length, mapping: mapping);
-    });
-    _labels = parsed.labels;
-    _geoClassCount = parsed.geoCount;
-    _acousticToGeoIndex = parsed.mapping;
-    rootBundle.evict(labelsAsset);
-    rootBundle.evict(geoLabelsAsset);
-
-    final acousticPath = await _materializeAssetToFile(
-      acousticModelAsset,
-      expectedBytes: 70887084,
-    );
-    final geoPath = await _materializeAssetToFile(
-      geoModelAsset,
-      expectedBytes: 18885188,
-    );
-
-    final opts = InterpreterOptions()..threads = 2;
-    _directAcoustic = Interpreter.fromFile(File(acousticPath), options: opts);
-    _directGeo = Interpreter.fromFile(
-      File(geoPath),
-      options: InterpreterOptions()..threads = 1,
-    );
-    _initialized = true;
-  }
-
   Future<Float32List> computeGeoScores({
     required double latitude,
     required double longitude,
@@ -212,25 +178,17 @@ class BirdNetService {
   }) async {
     final targetWeek = (week ?? currentBirdNetWeek()).toDouble();
 
-    Float32List rawGeoScores;
-    if (_workerSendPort != null) {
-      final ttd = await _sendWorkerRequest('geo', {
-        'lat': latitude,
-        'lon': longitude,
-        'week': targetWeek,
-      });
-      rawGeoScores = (ttd as TransferableTypedData).materialize().asFloat32List();
-    } else if (_directGeo != null) {
-      rawGeoScores = _runGeoInterpreter(
-        _directGeo!,
-        latitude,
-        longitude,
-        targetWeek,
-        _geoClassCount,
-      );
-    } else {
+    if (_workerSendPort == null) {
       throw StateError('BirdNetService is not initialized.');
     }
+    final ttd = await _sendWorkerRequest('geo', {
+      'lat': latitude,
+      'lon': longitude,
+      'week': targetWeek,
+    });
+    final rawGeoScores = (ttd as TransferableTypedData)
+        .materialize()
+        .asFloat32List();
 
     return mapGeoScoresToAcoustic(rawGeoScores, _acousticToGeoIndex);
   }
@@ -250,8 +208,10 @@ class BirdNetService {
     final results = <GeoSpeciesScore>[];
     for (var i = 0; i < scores.length && i < _labels.length; i++) {
       final score = scores[i];
-      if (score >= minOccurrence &&
-          classifyLabelCategory(_labels[i]) == ExclusionCategory.birds) {
+      final category = i < _labelCategories.length
+          ? _labelCategories[i]
+          : classifyLabelCategory(_labels[i]);
+      if (score >= minOccurrence && category == ExclusionCategory.birds) {
         results.add(GeoSpeciesScore(label: _labels[i], occurrence: score));
       }
     }
@@ -283,11 +243,15 @@ class BirdNetService {
         if (geoScore >= locationOccurrenceThreshold) {
           return rawProb >= threshold ? rawProb : null;
         }
-        final rarity =
-            (1.0 - (geoScore / locationOccurrenceThreshold)).clamp(0.0, 1.0);
+        final rarity = (1.0 - (geoScore / locationOccurrenceThreshold)).clamp(
+          0.0,
+          1.0,
+        );
         final adaptiveThreshold =
-            (threshold + (1.0 - threshold) * 0.85 * rarity)
-                .clamp(threshold, math.max(threshold, 0.95));
+            (threshold + (1.0 - threshold) * 0.85 * rarity).clamp(
+              threshold,
+              math.max(threshold, 0.95),
+            );
         return rawProb >= adaptiveThreshold ? rawProb : null;
       case LocationFilterMode.locationWeighting:
         final weighted = rawProb * geoScore;
@@ -306,7 +270,6 @@ class BirdNetService {
     Float32List? geoScores,
     LocationFilterMode locationFilterMode = LocationFilterMode.adaptive,
     int maxResults = 5,
-    bool excludeNonBirdClasses = true,
     Set<ExclusionCategory>? excludedCategories,
     List<String> excludedSpecies = const [],
   }) async {
@@ -315,24 +278,33 @@ class BirdNetService {
     final predictions = <InferencePrediction>[];
     final len = math.min(scores.length, _labels.length);
 
-    final effectiveExcludedCategories = excludedCategories ??
-        (excludeNonBirdClasses
-            ? defaultExcludedCategories
-            : const <ExclusionCategory>{});
+    final effectiveExcludedCategories =
+        excludedCategories ?? defaultExcludedCategories;
 
-    final excludedNormalized = excludedSpecies
-        .map((e) => e.trim().toLowerCase())
-        .where((e) => e.isNotEmpty)
-        .toSet();
+    final excludedNormalized = _normalizeExcludedSpecies(excludedSpecies);
+    final filterExcludedSpecies = excludedNormalized.isNotEmpty;
+    final lowerCommon = filterExcludedSpecies
+        ? (_lowerCommonNames ??= _labels
+              .map((l) => l.commonName.toLowerCase())
+              .toList(growable: false))
+        : null;
+    final lowerScientific = filterExcludedSpecies
+        ? (_lowerScientificNames ??= _labels
+              .map((l) => l.scientificName.toLowerCase())
+              .toList(growable: false))
+        : null;
 
     for (var i = 0; i < len; i++) {
       final label = _labels[i];
-      if (effectiveExcludedCategories.contains(classifyLabelCategory(label))) {
+      final category = i < _labelCategories.length
+          ? _labelCategories[i]
+          : classifyLabelCategory(label);
+      if (effectiveExcludedCategories.contains(category)) {
         continue;
       }
-      if (excludedNormalized.isNotEmpty &&
-          (excludedNormalized.contains(label.commonName.toLowerCase()) ||
-              excludedNormalized.contains(label.scientificName.toLowerCase()))) {
+      if (filterExcludedSpecies &&
+          (excludedNormalized.contains(lowerCommon![i]) ||
+              excludedNormalized.contains(lowerScientific![i]))) {
         continue;
       }
 
@@ -341,8 +313,9 @@ class BirdNetService {
       final rawProb = applySensitivityBias(unshiftedProb, sensitivity);
       if (rawProb < threshold) continue;
 
-      final double? geoScore =
-          (geoScores != null && i < geoScores.length) ? geoScores[i] : null;
+      final double? geoScore = (geoScores != null && i < geoScores.length)
+          ? geoScores[i]
+          : null;
       final finalConf = evaluateLocationFilter(
         rawProb: rawProb,
         threshold: threshold,
@@ -376,21 +349,27 @@ class BirdNetService {
     return _runSinglePassScores(prepared);
   }
 
+  Set<String> _normalizeExcludedSpecies(List<String> excludedSpecies) {
+    if (identical(excludedSpecies, _excludedSpeciesCacheKey)) {
+      return _excludedSpeciesCache;
+    }
+    final normalized = excludedSpecies
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    _excludedSpeciesCacheKey = excludedSpecies;
+    _excludedSpeciesCache = normalized;
+    return normalized;
+  }
+
   Future<Float32List> _runSinglePassScores(Float32List preparedSamples) async {
-    if (_workerSendPort != null) {
-      final ttd = await _sendWorkerRequest('acoustic', {
-        'samples': TransferableTypedData.fromList([preparedSamples]),
-      });
-      return (ttd as TransferableTypedData).materialize().asFloat32List();
+    if (_workerSendPort == null) {
+      throw StateError('BirdNetService is not initialized.');
     }
-    if (_directAcoustic != null) {
-      return _runAcousticInterpreter(
-        _directAcoustic!,
-        preparedSamples,
-        _labels.length,
-      );
-    }
-    throw StateError('BirdNetService is not initialized.');
+    final ttd = await _sendWorkerRequest('acoustic', {
+      'samples': TransferableTypedData.fromList([preparedSamples]),
+    });
+    return (ttd as TransferableTypedData).materialize().asFloat32List();
   }
 
   /// BirdNET V2.4 uses 48 weeks/year (1..48).
@@ -398,18 +377,6 @@ class BirdNetService {
     final dt = now ?? DateTime.now();
     final dayOfYear = dt.difference(DateTime(dt.year, 1, 1)).inDays + 1;
     return ((dayOfYear * 48.0) / 366.0).ceil().clamp(1, 48);
-  }
-
-  /// BirdNET V2.4 MData_Model cyclical week encoding: cos(week * 7.5 deg) + 1.0.
-  static double weekToCosFeature(int week) {
-    final rad = week * 7.5 * math.pi / 180.0;
-    return math.cos(rad) + 1.0;
-  }
-
-  static double flatSigmoid(double logit, {double sensitivity = 0.0}) {
-    final baseClipped = logit.clamp(-15.0, 15.0);
-    final rawProb = 1.0 / (1.0 + math.exp(-baseClipped));
-    return applySensitivityBias(rawProb, sensitivity);
   }
 
   /// Converts a raw model probability back to logit space, adds the sensitivity
@@ -617,10 +584,7 @@ class BirdNetService {
     return out;
   }
 
-  Future<dynamic> _sendWorkerRequest(
-    String cmd,
-    Map<String, dynamic> payload,
-  ) {
+  Future<dynamic> _sendWorkerRequest(String cmd, Map<String, dynamic> payload) {
     final port = _workerSendPort;
     if (port == null) {
       throw StateError('Worker isolate not started');
@@ -636,10 +600,12 @@ class BirdNetService {
     _workerIsolate?.kill(priority: Isolate.immediate);
     _workerIsolate = null;
     _workerSendPort = null;
-    _directAcoustic?.close();
-    _directAcoustic = null;
-    _directGeo?.close();
-    _directGeo = null;
+    for (final pending in _pendingRequests.values) {
+      if (!pending.isCompleted) {
+        pending.completeError(StateError('BirdNetService disposed'));
+      }
+    }
+    _pendingRequests.clear();
     _initialized = false;
   }
 }
@@ -699,7 +665,9 @@ Float32List _runGeoInterpreter(
     inputFloats.lengthInBytes,
   );
   interpreter.invoke();
-  final outputBytes = Uint8List.fromList(interpreter.getOutputTensors().first.data);
+  final outputBytes = Uint8List.fromList(
+    interpreter.getOutputTensors().first.data,
+  );
   final outFloats = outputBytes.buffer.asFloat32List();
   final len = math.min(geoClassCount, outFloats.length);
   final result = Float32List(geoClassCount);

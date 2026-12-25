@@ -82,7 +82,15 @@ void main() {
       for (var i = 0; i < 1000; i++) {
         pcmView.setInt16(i * 2, 500, Endian.little);
       }
-      await WavUtils.writePcm16AsWav(srcPath, pcm, sampleRate: 32000);
+      await File(srcPath).writeAsBytes(
+        Uint8List.fromList([
+          ...WavUtils.buildPcm16WavHeader(
+            dataLength: pcm.length,
+            sampleRate: 32000,
+          ),
+          ...pcm,
+        ]),
+      );
 
       final outPath = await WavUtils.prepareLoudPlaybackPath(
         srcPath,
@@ -112,7 +120,15 @@ void main() {
       for (var i = 0; i < 100; i++) {
         ByteData.sublistView(pcm).setInt16(i * 2, 500, Endian.little);
       }
-      await WavUtils.writePcm16AsWav(srcPath, pcm, sampleRate: 32000);
+      await File(srcPath).writeAsBytes(
+        Uint8List.fromList([
+          ...WavUtils.buildPcm16WavHeader(
+            dataLength: pcm.length,
+            sampleRate: 32000,
+          ),
+          ...pcm,
+        ]),
+      );
 
       final outPath = await WavUtils.prepareLoudPlaybackPath(
         srcPath,

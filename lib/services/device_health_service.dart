@@ -5,7 +5,6 @@ class DeviceHealthSnapshot {
   final bool isCharging;
   final double temperatureC;
   final int availableStorageBytes;
-  final int totalStorageBytes;
   final double appMemoryMb;
   final int cpuCores;
   final double cpuLoadPercent;
@@ -15,14 +14,10 @@ class DeviceHealthSnapshot {
     required this.isCharging,
     required this.temperatureC,
     required this.availableStorageBytes,
-    required this.totalStorageBytes,
     required this.appMemoryMb,
     required this.cpuCores,
     required this.cpuLoadPercent,
   });
-
-  bool get isOverheating => temperatureC >= 42.0;
-  bool get isLowStorage => availableStorageBytes < 500 * 1024 * 1024;
 }
 
 class AudioInputDeviceInfo {
@@ -52,7 +47,6 @@ class DeviceHealthService {
         temperatureC: (raw['temperatureC'] as num?)?.toDouble() ?? 0.0,
         availableStorageBytes:
             (raw['availableStorageBytes'] as num?)?.toInt() ?? 0,
-        totalStorageBytes: (raw['totalStorageBytes'] as num?)?.toInt() ?? 0,
         appMemoryMb: (raw['appMemoryMb'] as num?)?.toDouble() ?? 0.0,
         cpuCores: (raw['cpuCores'] as num?)?.toInt() ?? 1,
         cpuLoadPercent: (raw['cpuLoadPercent'] as num?)?.toDouble() ?? 0.0,

@@ -16,13 +16,7 @@ class LaunchPermissionResult {
     required this.batteryOptimization,
   });
 
-  bool get microphoneGranted => _isGranted(microphone);
   bool get locationGranted => _isGranted(location);
-  bool get notificationsGranted =>
-      notifications.isGranted ||
-      notifications.isLimited ||
-      notifications.isProvisional;
-  bool get batteryOptimizationIgnored => batteryOptimization.isGranted;
 
   static bool _isGranted(PermissionStatus status) =>
       status.isGranted || status.isLimited;
@@ -49,10 +43,6 @@ class PermissionService {
   static const Duration _betweenPrompts = Duration(milliseconds: 350);
 
   Future<LaunchPermissionResult>? _launchRequest;
-  LaunchPermissionResult? _launchResult;
-
-  LaunchPermissionResult? get launchResult => _launchResult;
-  bool get hasRequestedLaunchPermissions => _launchRequest != null;
 
   Future<LaunchPermissionResult> requestOnLaunch() {
     return _launchRequest ??= _requestLaunchPermissions();
@@ -72,14 +62,12 @@ class PermissionService {
       Permission.ignoreBatteryOptimizations,
     );
 
-    final result = LaunchPermissionResult(
+    return LaunchPermissionResult(
       microphone: microphone.status,
       location: location.status,
       notifications: notifications.status,
       batteryOptimization: batteryOptimization.status,
     );
-    _launchResult = result;
-    return result;
   }
 
   Future<_PermissionOutcome> _requestIfDenied(Permission permission) async {
@@ -96,12 +84,11 @@ class PermissionService {
     }
   }
 
-  Future<void> _settleBetweenPrompts() =>
-      Future<void>.delayed(_betweenPrompts);
+  Future<void> _settleBetweenPrompts() => Future<void>.delayed(_betweenPrompts);
 
   /// Returns the current permission status, only prompting if the launch
   /// permission pass has not already run in this process.
-  Future<PermissionStatus> ensurePermission(Permission permission) async {
+  Future<PermissionStatus> _ensurePermission(Permission permission) async {
     try {
       final current = await permission.status;
       if (!current.isDenied) return current;
@@ -113,8 +100,8 @@ class PermissionService {
   }
 
   Future<PermissionStatus> ensureMicrophone() =>
-      ensurePermission(Permission.microphone);
+      _ensurePermission(Permission.microphone);
 
   Future<PermissionStatus> ensureNotification() =>
-      ensurePermission(Permission.notification);
+      _ensurePermission(Permission.notification);
 }

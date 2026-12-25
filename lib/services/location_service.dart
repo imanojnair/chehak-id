@@ -4,22 +4,15 @@ class LocationResult {
   final double latitude;
   final double longitude;
   final double? accuracyMeters;
-  final String source;
 
   const LocationResult({
     required this.latitude,
     required this.longitude,
     this.accuracyMeters,
-    required this.source,
   });
 }
 
 class LocationService {
-  Future<LocationPermission> checkPermission() => Geolocator.checkPermission();
-
-  Future<LocationPermission> requestPermission() =>
-      Geolocator.requestPermission();
-
   Future<LocationResult?> getCurrentLocation() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) return null;
@@ -43,7 +36,6 @@ class LocationService {
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracyMeters: pos.accuracy,
-        source: 'GPS',
       );
     } catch (_) {
       final last = await Geolocator.getLastKnownPosition();
@@ -52,7 +44,6 @@ class LocationService {
         latitude: last.latitude,
         longitude: last.longitude,
         accuracyMeters: last.accuracy,
-        source: 'Last Known',
       );
     }
   }

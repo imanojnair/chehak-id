@@ -80,7 +80,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
   final Color muted;
   final Color mutedSoft;
   final Color accent;
-  final Color accentHover;
   final Color accentSoft;
   final Color accentText;
   final Color border;
@@ -107,7 +106,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     required this.muted,
     required this.mutedSoft,
     required this.accent,
-    required this.accentHover,
     required this.accentSoft,
     required this.accentText,
     required this.border,
@@ -135,7 +133,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     muted: Color(0xFF3D5144),
     mutedSoft: Color(0xFF66776C),
     accent: Color(0xFF1E7844),
-    accentHover: Color(0xFF155931),
     accentSoft: Color(0xFFD9EDE1),
     accentText: Color(0xFF124A29),
     border: Color(0xFFDFE4DC),
@@ -163,7 +160,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     muted: Color(0xFFB1C4B8),
     mutedSoft: Color(0xFF7D9385),
     accent: Color(0xFF39A968),
-    accentHover: Color(0xFF2B8852),
     accentSoft: Color(0xFF173826),
     accentText: Color(0xFF9EE6BB),
     border: Color(0xFF25352C),
@@ -192,7 +188,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     Color? muted,
     Color? mutedSoft,
     Color? accent,
-    Color? accentHover,
     Color? accentSoft,
     Color? accentText,
     Color? border,
@@ -219,7 +214,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
       muted: muted ?? this.muted,
       mutedSoft: mutedSoft ?? this.mutedSoft,
       accent: accent ?? this.accent,
-      accentHover: accentHover ?? this.accentHover,
       accentSoft: accentSoft ?? this.accentSoft,
       accentText: accentText ?? this.accentText,
       border: border ?? this.border,
@@ -251,7 +245,6 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
       muted: Color.lerp(muted, other.muted, t)!,
       mutedSoft: Color.lerp(mutedSoft, other.mutedSoft, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
-      accentHover: Color.lerp(accentHover, other.accentHover, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       accentText: Color.lerp(accentText, other.accentText, t)!,
       border: Color.lerp(border, other.border, t)!,
@@ -261,7 +254,11 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
       glassHighlight: Color.lerp(glassHighlight, other.glassHighlight, t)!,
       glassBorder: Color.lerp(glassBorder, other.glassBorder, t)!,
       ambientPrimary: Color.lerp(ambientPrimary, other.ambientPrimary, t)!,
-      ambientSecondary: Color.lerp(ambientSecondary, other.ambientSecondary, t)!,
+      ambientSecondary: Color.lerp(
+        ambientSecondary,
+        other.ambientSecondary,
+        t,
+      )!,
       warningBg: Color.lerp(warningBg, other.warningBg, t)!,
       warningFg: Color.lerp(warningFg, other.warningFg, t)!,
       warningIcon: Color.lerp(warningIcon, other.warningIcon, t)!,
@@ -345,9 +342,7 @@ abstract final class AppTheme {
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return IconThemeData(
-            color: selected ? t.accentText : t.mutedSoft,
-          );
+          return IconThemeData(color: selected ? t.accentText : t.mutedSoft);
         }),
       ),
       chipTheme: ChipThemeData(
@@ -376,9 +371,7 @@ abstract final class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       extensions: const [ScoreColors.light, ChehakTokens.light],
     );
@@ -453,9 +446,7 @@ abstract final class AppTheme {
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return IconThemeData(
-            color: selected ? t.accentText : t.mutedSoft,
-          );
+          return IconThemeData(color: selected ? t.accentText : t.mutedSoft);
         }),
       ),
       chipTheme: ChipThemeData(
@@ -484,9 +475,7 @@ abstract final class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       extensions: const [ScoreColors.dark, ChehakTokens.dark],
     );
