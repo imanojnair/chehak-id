@@ -184,9 +184,28 @@ class _ActiveMonitoringScreenState
                         showPulsingDot: status.pulse,
                         dotColor: tokens.accent,
                       ),
-                      const Spacer(),
-                      if (settings.showSpectrogram && live.isListening)
+                      if (detail != null)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(
+                              detail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.dangerFg,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      if (settings.showSpectrogram && live.isListening) ...[
+                        const SizedBox(width: 8),
                         _LevelPill(tokens: tokens, levelDb: live.levelDb),
+                      ],
                     ],
                   ),
                 ),
@@ -201,11 +220,7 @@ class _ActiveMonitoringScreenState
                     ),
                   )
                 else
-                  _LiveElapsedHero(
-                    tokens: tokens,
-                    elapsed: live.elapsed,
-                    detail: detail,
-                  ),
+                  _LiveElapsedHero(tokens: tokens, elapsed: live.elapsed),
                 Divider(height: 1, color: tokens.border),
                 _HeroFooterBar(
                   tokens: tokens,
@@ -747,13 +762,8 @@ class _LevelPill extends StatelessWidget {
 class _LiveElapsedHero extends StatelessWidget {
   final ChehakTokens tokens;
   final Duration elapsed;
-  final String? detail;
 
-  const _LiveElapsedHero({
-    required this.tokens,
-    required this.elapsed,
-    this.detail,
-  });
+  const _LiveElapsedHero({required this.tokens, required this.elapsed});
 
   @override
   Widget build(BuildContext context) {
@@ -782,20 +792,6 @@ class _LiveElapsedHero extends StatelessWidget {
               height: 1.0,
             ),
           ),
-          if (detail != null) ...[
-            const SizedBox(height: 7),
-            Text(
-              detail!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: tokens.muted,
-              ),
-            ),
-          ],
         ],
       ),
     );

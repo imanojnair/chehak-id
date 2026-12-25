@@ -188,6 +188,68 @@ void main() {
   );
 
   testWidgets(
+    'Active Live ID shows input diagnostics inline without changing hero height',
+    (tester) async {
+      Future<double> pumpWith({required bool inputIssue}) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              appSettingsProvider.overrideWith(
+                () => _FakeAppSettingsNotifier(
+                  const AppSettings(showSpectrogram: false),
+                ),
+              ),
+              liveControllerProvider.overrideWith(
+                () => _FakeLiveController(
+                  inputIssue
+                      ? const LiveListeningState(
+                          isListening: true,
+                          elapsed: Duration(minutes: 1, seconds: 23),
+                          statusMessage:
+                              'Mic silent. Check Input & Permissions',
+                          inferenceStatus: 'Microphone input issue',
+                        )
+                      : const LiveListeningState(
+                          isListening: true,
+                          elapsed: Duration(minutes: 1, seconds: 23),
+                          statusMessage: 'Listening at 32 kHz mono...',
+                          inferenceStatus: 'Mic active',
+                        ),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: ActiveMonitoringScreen(
+                  mode: ActiveMonitorMode.live,
+                  batteryOptIgnored: true,
+                  onFixBatteryOpt: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        return tester.getSize(find.byType(Card)).height;
+      }
+
+      final normalHeight = await pumpWith(inputIssue: false);
+      final issueHeight = await pumpWith(inputIssue: true);
+      expect(find.text('Input issue'), findsOneWidget);
+      expect(
+        find.text('Mic silent. Check Input & Permissions'),
+        findsOneWidget,
+      );
+      expect(find.text('01:23'), findsOneWidget);
+      expect(issueHeight, normalHeight);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Active Auto ID waiting hero keeps the compact layout and plan caption',
     (tester) async {
       const cfg = ScheduleConfig(
