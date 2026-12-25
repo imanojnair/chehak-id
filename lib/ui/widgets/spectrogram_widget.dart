@@ -6,19 +6,13 @@ import '../../core/theme/app_theme.dart';
 
 class ScrollingSpectrogram extends StatelessWidget {
   final List<Float32List> columns;
-  final double levelDb;
-  final bool isListening;
 
-  const ScrollingSpectrogram({
-    super.key,
-    required this.columns,
-    required this.levelDb,
-    required this.isListening,
-  });
+  const ScrollingSpectrogram({super.key, required this.columns});
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgStart = isDark ? const Color(0xFF16241C) : const Color(0xFFE7EFE9);
     final bgEnd = isDark ? const Color(0xFF111C15) : const Color(0xFFF3F6F0);
@@ -40,7 +34,9 @@ class ScrollingSpectrogram extends StatelessWidget {
               painter: _SpectrogramPainter(
                 columns: columns,
                 isDark: isDark,
-                gridColor: tokens.borderStrong.withValues(alpha: isDark ? 0.35 : 0.65),
+                gridColor: tokens.borderStrong.withValues(
+                  alpha: isDark ? 0.35 : 0.65,
+                ),
               ),
             ),
           ),
@@ -60,40 +56,7 @@ class ScrollingSpectrogram extends StatelessWidget {
               ],
             ),
           ),
-          Positioned(
-            right: 10,
-            top: 8,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isListening) ...[
-                  const _PulsingRecordingDot(),
-                  const SizedBox(width: 6),
-                ],
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.surface.withValues(alpha: 0.84),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: tokens.border),
-                  ),
-                  child: Text(
-                    isListening ? '${levelDb.toStringAsFixed(0)} dBFS' : 'IDLE',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: isListening ? tokens.accentText : tokens.muted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (!isListening && columns.isEmpty)
+          if (columns.isEmpty)
             Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -208,9 +171,7 @@ class _SpectrogramPainter extends CustomPainter {
             .clamp(0, _colorBuckets - 1);
         final path = bucketPaths[bucket] ??= Path();
         final top = size.height - ((b + 2) * binHeight);
-        path.addRect(
-          Rect.fromLTWH(x, top, colWidth + 0.6, binHeight * 2.1),
-        );
+        path.addRect(Rect.fromLTWH(x, top, colWidth + 0.6, binHeight * 2.1));
       }
     }
 
@@ -286,42 +247,4 @@ class _SpectrogramPainter extends CustomPainter {
       !identical(oldDelegate.columns, columns) ||
       oldDelegate.isDark != isDark ||
       oldDelegate.gridColor != gridColor;
-}
-
-class _PulsingRecordingDot extends StatefulWidget {
-  const _PulsingRecordingDot();
-
-  @override
-  State<_PulsingRecordingDot> createState() => _PulsingRecordingDotState();
-}
-
-class _PulsingRecordingDotState extends State<_PulsingRecordingDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 800),
-  )..repeat(reverse: true);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0.25, end: 1.0).animate(
-        CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-      ),
-      child: Container(
-        width: 9,
-        height: 9,
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          color: Color(0xFFDC2626),
-        ),
-      ),
-    );
-  }
 }

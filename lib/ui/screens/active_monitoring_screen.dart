@@ -144,10 +144,27 @@ class _ActiveMonitoringScreenState
         .toSet()
         .length;
 
+    final inputProblem =
+        live.inferenceStatus == 'Microphone input issue' ||
+        live.inferenceStatus == 'Changing microphone input' ||
+        live.inferenceStatus == 'Stream error' ||
+        live.inferenceStatus == 'Stream ended' ||
+        live.inferenceStatus == 'Microphone error';
+    final modelError =
+        live.inferenceStatus == 'Error' ||
+        live.inferenceStatus == 'Inference error';
+    final status = _resolveLiveStatus(
+      live,
+      tokens,
+      inputProblem: inputProblem,
+      modelError: modelError,
+    );
+    final detail = (inputProblem || modelError) ? live.statusMessage : null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Panel 2: Fixed-height Hero Card (Spectrogram)
+        // Panel 2: Hero Card — unified status header + spectrogram or elapsed clock
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
           child: Card(
@@ -155,23 +172,41 @@ class _ActiveMonitoringScreenState
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (settings.showSpectrogram) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                  child: Row(
+                    children: [
+                      _StatusBadge(
+                        label: status.label,
+                        backgroundColor: status.bg,
+                        foregroundColor: status.fg,
+                        icon: status.icon,
+                        showPulsingDot: status.pulse,
+                        dotColor: tokens.accent,
+                      ),
+                      const Spacer(),
+                      if (settings.showSpectrogram && live.isListening)
+                        _LevelPill(tokens: tokens, levelDb: live.levelDb),
+                    ],
+                  ),
+                ),
+                if (settings.showSpectrogram)
                   SizedBox(
                     height: _heroBodyHeight,
                     width: double.infinity,
                     child: RepaintBoundary(
                       child: ScrollingSpectrogram(
                         columns: live.spectrogramColumns,
-                        isListening: live.isListening,
-                        levelDb: live.levelDb,
                       ),
                     ),
+                  )
+                else
+                  _LiveElapsedHero(
+                    tokens: tokens,
+                    elapsed: live.elapsed,
+                    detail: detail,
                   ),
-                  Divider(height: 1, color: tokens.border),
-                ] else ...[
-                  _LiveStatusHero(tokens: tokens, live: live),
-                  Divider(height: 1, color: tokens.border),
-                ],
+                Divider(height: 1, color: tokens.border),
                 _HeroFooterBar(
                   tokens: tokens,
                   detections: live.detections.length,
@@ -197,9 +232,7 @@ class _ActiveMonitoringScreenState
                 settings.locationFilterMode != LocationFilterMode.off,
             playingId: _playingId,
             onPlay: live.isListening ? null : _togglePlayClip,
-            emptyText: live.isStarting
-                ? 'Preparing microphone and model…'
-                : 'Listening for bird calls…',
+            emptyText: 'No detections yet',
           ),
         ),
 
@@ -347,35 +380,13 @@ class _ActiveMonitoringScreenState
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: badgeBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (isListening) ...[
-                              _PulsingDot(color: tokens.accent),
-                              const SizedBox(width: 7),
-                            ] else ...[
-                              Icon(icon, size: 14, color: badgeFg),
-                              const SizedBox(width: 6),
-                            ],
-                            Text(
-                              badgeLabel,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: badgeFg,
-                              ),
-                            ),
-                          ],
-                        ),
+                      _StatusBadge(
+                        label: badgeLabel,
+                        backgroundColor: badgeBg,
+                        foregroundColor: badgeFg,
+                        icon: icon,
+                        showPulsingDot: isListening,
+                        dotColor: tokens.accent,
                       ),
                       const SizedBox(height: 9),
                       Text(
@@ -595,93 +606,162 @@ class _ActiveMonitoringScreenState
   }
 }
 
-class _LiveStatusHero extends StatelessWidget {
-  final ChehakTokens tokens;
-  final LiveListeningState live;
+({String label, Color bg, Color fg, IconData icon, bool pulse})
+_resolveLiveStatus(
+  LiveListeningState live,
+  ChehakTokens tokens, {
+  required bool inputProblem,
+  required bool modelError,
+}) {
+  if (modelError) {
+    return (
+      label: 'Error',
+      bg: tokens.dangerBg,
+      fg: tokens.dangerFg,
+      icon: Icons.error_outline_rounded,
+      pulse: false,
+    );
+  }
+  if (inputProblem) {
+    return (
+      label: 'Input issue',
+      bg: tokens.dangerBg,
+      fg: tokens.dangerFg,
+      icon: Icons.warning_amber_rounded,
+      pulse: false,
+    );
+  }
+  if (live.isStarting) {
+    return (
+      label: 'Starting',
+      bg: tokens.warningBg,
+      fg: tokens.warningFg,
+      icon: Icons.hourglass_top_rounded,
+      pulse: false,
+    );
+  }
+  if (live.isPaused) {
+    return (
+      label: 'Paused',
+      bg: tokens.infoBg,
+      fg: tokens.infoFg,
+      icon: Icons.pause_rounded,
+      pulse: false,
+    );
+  }
+  if (live.isListening) {
+    return (
+      label: 'Listening',
+      bg: tokens.accentSoft,
+      fg: tokens.accentText,
+      icon: Icons.mic_rounded,
+      pulse: true,
+    );
+  }
+  return (
+    label: 'Standby',
+    bg: tokens.surfaceTint,
+    fg: tokens.muted,
+    icon: Icons.mic_none_rounded,
+    pulse: false,
+  );
+}
 
-  const _LiveStatusHero({required this.tokens, required this.live});
+class _StatusBadge extends StatelessWidget {
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final IconData icon;
+  final bool showPulsingDot;
+  final Color dotColor;
+
+  const _StatusBadge({
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.icon,
+    required this.showPulsingDot,
+    required this.dotColor,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final inputProblem =
-        live.inferenceStatus == 'Microphone input issue' ||
-        live.inferenceStatus == 'Changing microphone input' ||
-        live.inferenceStatus == 'Stream error' ||
-        live.inferenceStatus == 'Stream ended' ||
-        live.inferenceStatus == 'Microphone error';
-    final modelError =
-        live.inferenceStatus == 'Error' ||
-        live.inferenceStatus == 'Inference error';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showPulsingDot) ...[
+            _PulsingDot(color: dotColor),
+            const SizedBox(width: 7),
+          ] else ...[
+            Icon(icon, size: 14, color: foregroundColor),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: foregroundColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-    final (
-      String badgeLabel,
-      Color badgeBg,
-      Color badgeFg,
-      IconData badgeIcon,
-    ) = modelError || inputProblem
-        ? (
-            modelError ? 'Error' : 'Input issue',
-            tokens.dangerBg,
-            tokens.dangerFg,
-            Icons.warning_amber_rounded,
-          )
-        : live.isStarting
-        ? (
-            'Starting',
-            tokens.warningBg,
-            tokens.warningFg,
-            Icons.hourglass_top_rounded,
-          )
-        : live.isPaused
-        ? ('Paused', tokens.infoBg, tokens.infoFg, Icons.pause_rounded)
-        : live.isListening
-        ? ('Listening', tokens.accentSoft, tokens.accentText, Icons.mic_rounded)
-        : ('Standby', tokens.surfaceTint, tokens.muted, Icons.mic_none_rounded);
+class _LevelPill extends StatelessWidget {
+  final ChehakTokens tokens;
+  final double levelDb;
 
-    final isLive = live.isListening && !live.isPaused;
-    final statusCaption =
-        live.statusMessage ??
-        (live.isStarting
-            ? 'Preparing microphone and model…'
-            : live.isPaused
-            ? 'Listening paused'
-            : live.isListening
-            ? 'Listening at 32 kHz mono'
-            : 'Listening not active');
+  const _LevelPill({required this.tokens, required this.levelDb});
 
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: tokens.surface.withValues(alpha: 0.84),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tokens.border),
+      ),
+      child: Text(
+        '${levelDb.toStringAsFixed(0)} dBFS',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: tokens.accentText,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveElapsedHero extends StatelessWidget {
+  final ChehakTokens tokens;
+  final Duration elapsed;
+  final String? detail;
+
+  const _LiveElapsedHero({
+    required this.tokens,
+    required this.elapsed,
+    this.detail,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: badgeBg,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isLive) ...[
-                  _PulsingDot(color: tokens.accent),
-                  const SizedBox(width: 7),
-                ] else ...[
-                  Icon(badgeIcon, size: 14, color: badgeFg),
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  badgeLabel,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: badgeFg,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 9),
           Text(
             'ELAPSED',
             style: TextStyle(
@@ -693,7 +773,7 @@ class _LiveStatusHero extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            _ActiveMonitoringScreenState._fmtClock(live.elapsed),
+            _ActiveMonitoringScreenState._fmtClock(elapsed),
             style: TextStyle(
               fontSize: 42,
               fontWeight: FontWeight.w700,
@@ -702,18 +782,20 @@ class _LiveStatusHero extends StatelessWidget {
               height: 1.0,
             ),
           ),
-          const SizedBox(height: 7),
-          Text(
-            statusCaption,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: tokens.muted,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          if (detail != null) ...[
+            const SizedBox(height: 7),
+            Text(
+              detail!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: tokens.muted,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

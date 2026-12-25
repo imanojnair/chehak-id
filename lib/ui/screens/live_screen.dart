@@ -201,77 +201,77 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
       appBar: widget.embedded
           ? null
           : ChehakMasthead(
-        extraActions: [
-          IconButton(
-            tooltip: 'GPS Status',
-            onPressed: () {
-              final msg = hasCoords
-                  ? 'GPS Locked: ${settings.latitude!.toStringAsFixed(4)}, ${settings.longitude!.toStringAsFixed(4)}'
-                        '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
-                  : (isAcquiringGps
-                        ? 'Acquiring GPS lock...'
-                        : 'No GPS lock yet');
-              _showFloatingTooltip(
-                icon: Icons.public_rounded,
-                color: hasCoords ? tokens.accent : tokens.muted,
-                message: msg,
-                showGpsRefresh: true,
-              );
-            },
-            icon: isAcquiringGps
-                ? FadeTransition(
-                    opacity: Tween<double>(
-                      begin: 0.25,
-                      end: 1.0,
-                    ).animate(_blinkController),
-                    child: Icon(
-                      Icons.public_rounded,
-                      size: 21,
-                      color: hasCoords
-                          ? tokens.accent
-                          : const Color(0xFF2E9E5B),
-                    ),
-                  )
-                : Icon(Icons.public_rounded, size: 21, color: gpsColor),
-          ),
-          IconButton(
-            tooltip: 'Model Status',
-            onPressed: () {
-              final msg = live.inferenceStatus == 'Error'
-                  ? 'Model error: ${live.statusMessage ?? "Initialization failed"}'
-                  : live.isStarting
-                  ? 'Model loading…'
-                  : (live.isListening ? 'Model running' : 'Model ready');
-              _showFloatingTooltip(
-                icon: Icons.memory_rounded,
-                color: modelColor,
-                message: msg,
-              );
-            },
-            icon: live.isListening
-                ? FadeTransition(
-                    opacity: Tween<double>(
-                      begin: 0.25,
-                      end: 1.0,
-                    ).animate(_blinkController),
-                    child: Icon(
-                      Icons.memory_rounded,
-                      size: 21,
+              extraActions: [
+                IconButton(
+                  tooltip: 'GPS Status',
+                  onPressed: () {
+                    final msg = hasCoords
+                        ? 'GPS Locked: ${settings.latitude!.toStringAsFixed(4)}, ${settings.longitude!.toStringAsFixed(4)}'
+                              '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
+                        : (isAcquiringGps
+                              ? 'Acquiring GPS lock...'
+                              : 'No GPS lock yet');
+                    _showFloatingTooltip(
+                      icon: Icons.public_rounded,
+                      color: hasCoords ? tokens.accent : tokens.muted,
+                      message: msg,
+                      showGpsRefresh: true,
+                    );
+                  },
+                  icon: isAcquiringGps
+                      ? FadeTransition(
+                          opacity: Tween<double>(
+                            begin: 0.25,
+                            end: 1.0,
+                          ).animate(_blinkController),
+                          child: Icon(
+                            Icons.public_rounded,
+                            size: 21,
+                            color: hasCoords
+                                ? tokens.accent
+                                : const Color(0xFF2E9E5B),
+                          ),
+                        )
+                      : Icon(Icons.public_rounded, size: 21, color: gpsColor),
+                ),
+                IconButton(
+                  tooltip: 'Model Status',
+                  onPressed: () {
+                    final msg = live.inferenceStatus == 'Error'
+                        ? 'Model error: ${live.statusMessage ?? "Initialization failed"}'
+                        : live.isStarting
+                        ? 'Model loading…'
+                        : (live.isListening ? 'Model running' : 'Model ready');
+                    _showFloatingTooltip(
+                      icon: Icons.memory_rounded,
                       color: modelColor,
-                    ),
-                  )
-                : Icon(Icons.memory_rounded, size: 21, color: modelColor),
-          ),
-        ],
-      ),
+                      message: msg,
+                    );
+                  },
+                  icon: live.isListening
+                      ? FadeTransition(
+                          opacity: Tween<double>(
+                            begin: 0.25,
+                            end: 1.0,
+                          ).animate(_blinkController),
+                          child: Icon(
+                            Icons.memory_rounded,
+                            size: 21,
+                            color: modelColor,
+                          ),
+                        )
+                      : Icon(Icons.memory_rounded, size: 21, color: modelColor),
+                ),
+              ],
+            ),
       body: Stack(
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Compact single-line frosted weather pill (standalone only)
-                if (!widget.embedded)
-                  Padding(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Compact single-line frosted weather pill (standalone only)
+              if (!widget.embedded)
+                Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                   child: GlassContainer(
                     blur: 14,
@@ -361,351 +361,346 @@ class _LiveScreenState extends ConsumerState<LiveScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                // Spectrogram card with bottom live metrics footer
-                if (settings.showSpectrogram || live.isListening) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Card(
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (settings.showSpectrogram)
-                            RepaintBoundary(
-                              child: ScrollingSpectrogram(
-                                columns: live.spectrogramColumns,
-                                levelDb: live.levelDb,
-                                isListening: live.isListening,
-                              ),
+              const SizedBox(height: 8),
+              // Spectrogram card with bottom live metrics footer
+              if (settings.showSpectrogram || live.isListening) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (settings.showSpectrogram)
+                          RepaintBoundary(
+                            child: ScrollingSpectrogram(
+                              columns: live.spectrogramColumns,
                             ),
-                          if (settings.showSpectrogram)
-                            Divider(height: 1, color: tokens.border),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            child: audioInputProblem
-                                ? Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        Icons.warning_amber_rounded,
-                                        size: 16,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.error,
+                          ),
+                        if (settings.showSpectrogram)
+                          Divider(height: 1, color: tokens.border),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          child: audioInputProblem
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 16,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        live.statusMessage ??
+                                            'Microphone input issue',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error,
+                                        ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: Text(
-                                          live.statusMessage ??
-                                              'Microphone input issue',
+                                    ),
+                                  ],
+                                )
+                              : Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.graphic_eq_rounded,
+                                          size: 15,
+                                          color: tokens.muted,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          '${live.detections.length} '
+                                          '${live.detections.length == 1 ? "detection" : "detections"}',
                                           style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.error,
+                                            fontSize: 13,
+                                            color: tokens.text,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
                                         ),
+                                      ],
+                                    ),
+                                    Text(
+                                      '•',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: tokens.muted,
                                       ),
-                                    ],
-                                  )
-                                : Wrap(
-                                    alignment: WrapAlignment.center,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    spacing: 8,
-                                    runSpacing: 4,
-                                    children: [
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.graphic_eq_rounded,
-                                            size: 15,
-                                            color: tokens.muted,
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        MiniBirdIcon(color: tokens.muted),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          '${live.detections.map((d) => d.scientificName).toSet().length} species',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: tokens.text,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            '${live.detections.length} '
-                                            '${live.detections.length == 1 ? "detection" : "detections"}',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: tokens.text,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
+                                        ),
+                                      ],
+                                    ),
+                                    Text(
+                                      '•',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: tokens.muted,
                                       ),
-                                      Text(
-                                        '•',
-                                        style: TextStyle(
-                                          fontSize: 13,
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.schedule_rounded,
+                                          size: 15,
                                           color: tokens.muted,
                                         ),
-                                      ),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          MiniBirdIcon(color: tokens.muted),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            '${live.detections.map((d) => d.scientificName).toSet().length} species',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: tokens.text,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          _formatDuration(live.elapsed),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: tokens.text,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
-                                        ],
-                                      ),
-                                      Text(
-                                        '•',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: tokens.muted,
                                         ),
-                                      ),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.schedule_rounded,
-                                            size: 15,
-                                            color: tokens.muted,
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            _formatDuration(live.elapsed),
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: tokens.text,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                          ),
-                        ],
-                      ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 10),
-                ],
-                Expanded(
-                  child: live.detections.isEmpty
-                      ? Padding(
-                          padding: EdgeInsets.only(bottom: bottomInset + 140),
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24,
-                              ),
-                              child: Text(
-                                live.isListening
-                                    ? 'Detected species will appear here'
-                                    : 'Tap the microphone to start listening',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: tokens.mutedSoft,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            0,
-                            16,
-                            bottomInset + 144,
-                          ),
-                          itemCount: live.detections.length,
-                          itemBuilder: (context, index) {
-                            final det = live.detections[index];
-                            return DetectionCard(
-                              detection: det,
-                              geoFilterEnabled: settings.geoFilterEnabled,
-                              isPlaying: _playingId == det.id,
-                              onPlay: det.clipPath == null
-                                  ? null
-                                  : () => _togglePlayClip(det.id, det.clipPath),
-                            );
-                          },
-                        ),
                 ),
+                const SizedBox(height: 10),
               ],
-            ),
-
-            // Auto-dismissing floating frosted status tooltip (GPS / Model / Mic)
-            if (_floatingTooltipText != null)
-              Positioned(
-                top: 8,
-                left: 16,
-                right: 16,
-                child: GestureDetector(
-                  onTap: () => setState(() => _floatingTooltipText = null),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: GlassContainer(
-                      blur: 20,
-                      borderRadius: BorderRadius.circular(16),
-                      tintColor: tokens.text.withValues(alpha: 0.78),
-                      borderColor: Colors.white.withValues(alpha: 0.25),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 32),
-                        child: Row(
-                          children: [
-                            if (_floatingTooltipIcon != null) ...[
-                              Icon(
-                                _floatingTooltipIcon,
-                                size: 18,
-                                color: _floatingTooltipColor ?? Colors.white,
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                            Expanded(
-                              child: Text(
-                                _floatingTooltipText!,
-                                style: TextStyle(
-                                  color: tokens.bg,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
+              Expanded(
+                child: live.detections.isEmpty
+                    ? Padding(
+                        padding: EdgeInsets.only(bottom: bottomInset + 140),
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: Text(
+                              live.isListening
+                                  ? 'Detected species will appear here'
+                                  : 'Tap the microphone to start listening',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: tokens.mutedSoft,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
-                            if (_tooltipHasGpsRefresh)
-                              IconButton(
-                                tooltip: 'Refresh GPS',
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 32,
-                                  minHeight: 32,
-                                ),
-                                onPressed: () {
-                                  setState(() => _floatingTooltipText = null);
-                                  ref
-                                      .read(appSettingsProvider.notifier)
-                                      .refreshLocation();
-                                },
-                                icon: Icon(
-                                  Icons.refresh_rounded,
-                                  size: 20,
-                                  color: tokens.accentSoft,
-                                ),
-                              ),
-                          ],
+                          ),
                         ),
+                      )
+                    : ListView.builder(
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          0,
+                          16,
+                          bottomInset + 144,
+                        ),
+                        itemCount: live.detections.length,
+                        itemBuilder: (context, index) {
+                          final det = live.detections[index];
+                          return DetectionCard(
+                            detection: det,
+                            geoFilterEnabled: settings.geoFilterEnabled,
+                            isPlaying: _playingId == det.id,
+                            onPlay: det.clipPath == null
+                                ? null
+                                : () => _togglePlayClip(det.id, det.clipPath),
+                          );
+                        },
                       ),
-                    ),
-                  ),
-                ),
               ),
+            ],
+          ),
 
-            // Round floating microphone / stop button: centered just above bottom bar when idle, bottom-right when listening
+          // Auto-dismissing floating frosted status tooltip (GPS / Model / Mic)
+          if (_floatingTooltipText != null)
             Positioned(
-              left: 18,
-              right: 18,
-              bottom: bottomInset + 68,
-              child: AnimatedAlign(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                alignment: live.isListening
-                    ? Alignment.bottomRight
-                    : Alignment.bottomCenter,
+              top: 8,
+              left: 16,
+              right: 16,
+              child: GestureDetector(
+                onTap: () => setState(() => _floatingTooltipText = null),
                 child: Material(
                   color: Colors.transparent,
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: live.isStarting
-                        ? null
-                        : () {
-                            if (live.isListening) {
-                              controller.stopListening();
-                            } else {
-                              controller.startListening();
-                            }
-                          },
-                    onLongPress: () {
-                      _showFloatingTooltip(
-                        icon: Icons.mic_rounded,
-                        color: live.isListening
-                            ? const Color(0xFFDC2626)
-                            : tokens.accentSoft,
-                        message: live.isListening
-                            ? 'Microphone Active (${live.levelDb.toStringAsFixed(0)} dBFS) • 32 kHz Mono'
-                            : 'Microphone Standby • 32 kHz Mono (${settings.audioSource.name})',
-                      );
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: live.isListening
-                            ? Theme.of(context).colorScheme.error
-                            : tokens.accent,
-                        boxShadow: [
-                          BoxShadow(
-                            color:
-                                (live.isListening
-                                        ? Theme.of(context).colorScheme.error
-                                        : tokens.accent)
-                                    .withValues(alpha: 0.34),
-                            blurRadius: 18,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.45),
-                          width: 2,
-                        ),
-                      ),
-                      child: live.isStarting
-                          ? const Center(
-                              child: SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.8,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            )
-                          : Icon(
-                              live.isListening
-                                  ? Icons.stop_rounded
-                                  : Icons.mic_rounded,
-                              color: Colors.white,
-                              size: 28,
+                  child: GlassContainer(
+                    blur: 20,
+                    borderRadius: BorderRadius.circular(16),
+                    tintColor: tokens.text.withValues(alpha: 0.78),
+                    borderColor: Colors.white.withValues(alpha: 0.25),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 32),
+                      child: Row(
+                        children: [
+                          if (_floatingTooltipIcon != null) ...[
+                            Icon(
+                              _floatingTooltipIcon,
+                              size: 18,
+                              color: _floatingTooltipColor ?? Colors.white,
                             ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Text(
+                              _floatingTooltipText!,
+                              style: TextStyle(
+                                color: tokens.bg,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (_tooltipHasGpsRefresh)
+                            IconButton(
+                              tooltip: 'Refresh GPS',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 32,
+                                minHeight: 32,
+                              ),
+                              onPressed: () {
+                                setState(() => _floatingTooltipText = null);
+                                ref
+                                    .read(appSettingsProvider.notifier)
+                                    .refreshLocation();
+                              },
+                              icon: Icon(
+                                Icons.refresh_rounded,
+                                size: 20,
+                                color: tokens.accentSoft,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+
+          // Round floating microphone / stop button: centered just above bottom bar when idle, bottom-right when listening
+          Positioned(
+            left: 18,
+            right: 18,
+            bottom: bottomInset + 68,
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              alignment: live.isListening
+                  ? Alignment.bottomRight
+                  : Alignment.bottomCenter,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: live.isStarting
+                      ? null
+                      : () {
+                          if (live.isListening) {
+                            controller.stopListening();
+                          } else {
+                            controller.startListening();
+                          }
+                        },
+                  onLongPress: () {
+                    _showFloatingTooltip(
+                      icon: Icons.mic_rounded,
+                      color: live.isListening
+                          ? const Color(0xFFDC2626)
+                          : tokens.accentSoft,
+                      message: live.isListening
+                          ? 'Microphone Active (${live.levelDb.toStringAsFixed(0)} dBFS) • 32 kHz Mono'
+                          : 'Microphone Standby • 32 kHz Mono (${settings.audioSource.name})',
+                    );
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: live.isListening
+                          ? Theme.of(context).colorScheme.error
+                          : tokens.accent,
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              (live.isListening
+                                      ? Theme.of(context).colorScheme.error
+                                      : tokens.accent)
+                                  .withValues(alpha: 0.34),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.45),
+                        width: 2,
+                      ),
+                    ),
+                    child: live.isStarting
+                        ? const Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.8,
+                                color: Colors.white,
+                              ),
+                            ),
+                          )
+                        : Icon(
+                            live.isListening
+                                ? Icons.stop_rounded
+                                : Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 28,
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

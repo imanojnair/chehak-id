@@ -167,6 +167,9 @@ void main() {
 
       await pumpWith(showSpectrogram: true);
       expect(find.byType(ScrollingSpectrogram), findsOneWidget);
+      expect(find.text('Listening'), findsOneWidget);
+      expect(find.text('-60 dBFS'), findsOneWidget);
+      expect(find.text('Listening at 32 kHz mono...'), findsNothing);
       expect(find.text('ELAPSED'), findsNothing);
       // Spectrogram mode keeps elapsed time in the footer.
       expect(find.text('01:23'), findsOneWidget);
@@ -174,9 +177,10 @@ void main() {
       await pumpWith(showSpectrogram: false);
       expect(find.byType(ScrollingSpectrogram), findsNothing);
       expect(find.text('Listening'), findsOneWidget);
+      expect(find.text('-60 dBFS'), findsNothing);
+      expect(find.text('Listening at 32 kHz mono...'), findsNothing);
       expect(find.text('ELAPSED'), findsOneWidget);
       expect(find.text('01:23'), findsOneWidget);
-      expect(find.text('Listening at 32 kHz mono...'), findsOneWidget);
       expect(find.text('2 detections'), findsOneWidget);
       expect(find.text('1 species'), findsOneWidget);
       expect(tester.takeException(), isNull);
