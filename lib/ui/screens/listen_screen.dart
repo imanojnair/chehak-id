@@ -10,7 +10,6 @@ import '../../core/theme/app_theme.dart';
 import '../../services/permission_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
-import '../widgets/glass_surface.dart';
 import '../widgets/listen_status_bar.dart';
 import '../widgets/schedule_auto_id_sheet.dart';
 import 'active_monitoring_screen.dart';
@@ -28,12 +27,6 @@ class ListenScreen extends ConsumerStatefulWidget {
 class _ListenScreenState extends ConsumerState<ListenScreen>
     with WidgetsBindingObserver {
   static bool _promptedOnLaunch = false;
-
-  Timer? _tooltipTimer;
-  String? _floatingTooltipText;
-  IconData? _floatingTooltipIcon;
-  Color? _floatingTooltipColor;
-  bool _tooltipHasGpsRefresh = false;
 
   bool _batteryOptIgnored = true;
   bool _startingLive = false;
@@ -66,7 +59,6 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _tooltipTimer?.cancel();
     super.dispose();
   }
 
@@ -93,26 +85,6 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
     } catch (_) {
       // Unsupported on non-Android platforms or headless tests.
     }
-  }
-
-  void _showFloatingTooltip({
-    required IconData icon,
-    required Color color,
-    required String message,
-    bool showGpsRefresh = false,
-  }) {
-    _tooltipTimer?.cancel();
-    setState(() {
-      _floatingTooltipIcon = icon;
-      _floatingTooltipColor = color;
-      _floatingTooltipText = message;
-      _tooltipHasGpsRefresh = showGpsRefresh;
-    });
-    _tooltipTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) {
-        setState(() => _floatingTooltipText = null);
-      }
-    });
   }
 
   Future<void> _startLiveId() async {
@@ -216,123 +188,51 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: const ChehakMasthead(),
-      body: Stack(
+      body: Column(
         children: [
-          Column(
-            children: [
-              const SizedBox(height: 8),
-              ListenStatusBar(
-                batteryOptIgnored: _batteryOptIgnored,
-                onRefreshPermissions: _checkPermissions,
-                onShowTooltip: _showFloatingTooltip,
-              ),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 280),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(
-                        begin: 0.96,
-                        end: 1.0,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  ),
-                  child: isLiveActive
-                      ? ActiveMonitoringScreen(
-                          key: const ValueKey('monitor-live'),
-                          mode: ActiveMonitorMode.live,
-                          batteryOptIgnored: _batteryOptIgnored,
-                          onFixBatteryOpt: _fixBatteryOpt,
-                        )
-                      : isAutoRunning
-                      ? ActiveMonitoringScreen(
-                          key: const ValueKey('monitor-auto'),
-                          mode: ActiveMonitorMode.auto,
-                          batteryOptIgnored: _batteryOptIgnored,
-                          onFixBatteryOpt: _fixBatteryOpt,
-                        )
-                      : _IdleStatusHub(
-                          key: const ValueKey('monitor-idle'),
-                          tokens: tokens,
-                          startingLive: _startingLive,
-                          onStartLive: _startLiveId,
-                          onScheduleAuto: _openScheduleSheet,
-                        ),
-                ),
-              ),
-            ],
+          const SizedBox(height: 8),
+          ListenStatusBar(
+            batteryOptIgnored: _batteryOptIgnored,
+            onRefreshPermissions: _checkPermissions,
           ),
-          if (_floatingTooltipText != null)
-            Positioned(
-              top: 8,
-              left: 16,
-              right: 16,
-              child: GestureDetector(
-                onTap: () => setState(() => _floatingTooltipText = null),
-                child: Material(
-                  color: Colors.transparent,
-                  child: GlassContainer(
-                    blur: 20,
-                    borderRadius: BorderRadius.circular(16),
-                    tintColor: tokens.text.withValues(alpha: 0.78),
-                    borderColor: Colors.white.withValues(alpha: 0.25),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 32),
-                      child: Row(
-                        children: [
-                          if (_floatingTooltipIcon != null) ...[
-                            Icon(
-                              _floatingTooltipIcon,
-                              size: 18,
-                              color: _floatingTooltipColor ?? Colors.white,
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          Expanded(
-                            child: Text(
-                              _floatingTooltipText!,
-                              style: TextStyle(
-                                color: tokens.bg,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (_tooltipHasGpsRefresh)
-                            IconButton(
-                              tooltip: 'Refresh GPS',
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 32,
-                                minHeight: 32,
-                              ),
-                              onPressed: () {
-                                setState(() => _floatingTooltipText = null);
-                                ref
-                                    .read(appSettingsProvider.notifier)
-                                    .refreshLocation();
-                              },
-                              icon: Icon(
-                                Icons.refresh_rounded,
-                                size: 20,
-                                color: tokens.accentSoft,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(
+                    begin: 0.96,
+                    end: 1.0,
+                  ).animate(animation),
+                  child: child,
                 ),
               ),
+              child: isLiveActive
+                  ? ActiveMonitoringScreen(
+                      key: const ValueKey('monitor-live'),
+                      mode: ActiveMonitorMode.live,
+                      batteryOptIgnored: _batteryOptIgnored,
+                      onFixBatteryOpt: _fixBatteryOpt,
+                    )
+                  : isAutoRunning
+                  ? ActiveMonitoringScreen(
+                      key: const ValueKey('monitor-auto'),
+                      mode: ActiveMonitorMode.auto,
+                      batteryOptIgnored: _batteryOptIgnored,
+                      onFixBatteryOpt: _fixBatteryOpt,
+                    )
+                  : _IdleStatusHub(
+                      key: const ValueKey('monitor-idle'),
+                      tokens: tokens,
+                      startingLive: _startingLive,
+                      onStartLive: _startLiveId,
+                      onScheduleAuto: _openScheduleSheet,
+                    ),
             ),
+          ),
         ],
       ),
     );

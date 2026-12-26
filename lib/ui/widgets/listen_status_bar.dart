@@ -2,35 +2,27 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/upload_queue_item.dart';
 import '../../core/models/webdav_config.dart';
 import '../../core/theme/app_theme.dart';
-import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
+import 'system_status_sheet.dart';
 import 'weather_summary_line.dart';
 
 /// Pure 5-icon readiness strip (GPS, Model, Storage, Battery, WebDAV)
 /// paired with a slim weather summary row across Idle, Active Live,
-/// and Active Auto states.
+/// and Active Auto states. Tapping any icon opens the unified
+/// [showSystemStatusSheet] bottom sheet.
 class ListenStatusBar extends ConsumerStatefulWidget {
   final bool batteryOptIgnored;
   final VoidCallback onRefreshPermissions;
-  final void Function({
-    required IconData icon,
-    required Color color,
-    required String message,
-    bool showGpsRefresh,
-  })
-  onShowTooltip;
 
   const ListenStatusBar({
     super.key,
     required this.batteryOptIgnored,
     required this.onRefreshPermissions,
-    required this.onShowTooltip,
   });
 
   @override
@@ -40,7 +32,6 @@ class ListenStatusBar extends ConsumerStatefulWidget {
 class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
     with WidgetsBindingObserver {
   Timer? _healthPollTimer;
-  bool _syncing = false;
   bool _refreshingWeather = false;
   bool _appActive = true;
 
@@ -65,34 +56,12 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
     super.dispose();
   }
 
-  Future<void> _syncNow(WebDavConfig dav) async {
-    if (_syncing) return;
-    setState(() => _syncing = true);
-    try {
-      final service = WebDavService();
-      try {
-        await service.syncPendingQueue(dav);
-      } finally {
-        service.close();
-      }
-      ref.invalidate(uploadQueueProvider);
-      ref.invalidate(sessionsProvider);
-    } finally {
-      if (mounted) setState(() => _syncing = false);
-    }
-  }
-
-  Future<void> _requestBatteryUnrestricted() async {
-    try {
-      final status = await Permission.ignoreBatteryOptimizations.request();
-      if (!status.isGranted) {
-        await openAppSettings();
-      }
-    } catch (_) {
-      // Unsupported on non-Android platforms or headless tests.
-    } finally {
-      widget.onRefreshPermissions();
-    }
+  void _openSystemStatus() {
+    showSystemStatusSheet(
+      context,
+      batteryOptIgnored: widget.batteryOptIgnored,
+      onRefreshPermissions: widget.onRefreshPermissions,
+    );
   }
 
   Future<void> _refreshWeather(bool hasCoords) async {
@@ -111,12 +80,6 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
     }
   }
 
-  static String _formatGb(int bytes) {
-    final gb = bytes / (1024 * 1024 * 1024);
-    if (gb >= 10) return '${gb.toStringAsFixed(0)} GB';
-    return '${gb.toStringAsFixed(1)} GB';
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens =
@@ -127,24 +90,21 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
         return (
           latitude: s.latitude,
           longitude: s.longitude,
-          gpsAccuracyMeters: s.gpsAccuracyMeters,
           weatherEnabled: s.weatherEnabled,
           useMetricUnits: s.useMetricUnits,
         );
       }),
     );
     final isAcquiringGps = ref.watch(gpsAcquiringProvider);
-    final (isLiveListening, isModelError, isModelLoading, statusMessage) = ref
-        .watch(
-          liveControllerProvider.select(
-            (s) => (
-              s.isListening,
-              s.inferenceStatus == 'Error',
-              s.isStarting,
-              s.statusMessage,
-            ),
-          ),
-        );
+    final (isLiveListening, isModelError, isModelLoading) = ref.watch(
+      liveControllerProvider.select(
+        (s) => (
+          s.isListening,
+          s.inferenceStatus == 'Error',
+          s.isStarting,
+        ),
+      ),
+    );
     final scheduledPhase = ref.watch(
       scheduledControllerProvider.select((s) => s.phase),
     );
@@ -166,30 +126,18 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
     final hasCoords = settings.latitude != null && settings.longitude != null;
     final gpsNeedsAttention = !hasCoords && !isAcquiringGps;
     final gpsColor = gpsNeedsAttention ? tokens.warningIcon : tokens.accent;
-    final gpsMsg = hasCoords
-        ? 'GPS locked: ${settings.latitude!.toStringAsFixed(4)}, ${settings.longitude!.toStringAsFixed(4)}'
-              '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
-        : (isAcquiringGps ? 'Acquiring GPS lock…' : 'No GPS lock yet');
 
     final isModelListening =
         isLiveListening || scheduledPhase == ScheduledPhase.listeningCycle;
     final modelColor = isModelError
         ? tokens.dangerFg
         : (isModelLoading ? tokens.warningIcon : tokens.accent);
-    final modelMsg = isModelError
-        ? 'Model error: ${statusMessage ?? "Initialization failed"}'
-        : isModelLoading
-        ? 'Model loading…'
-        : (isModelListening ? 'Model running' : 'Model ready');
 
     final availBytes = health?.availableStorageBytes ?? -1;
     final storageLow = availBytes >= 0 && availBytes < 1024 * 1024 * 1024;
     final storageColor = availBytes < 0
         ? tokens.mutedSoft
         : (storageLow ? tokens.warningIcon : tokens.accent);
-    final storageMsg = availBytes >= 0
-        ? '${_formatGb(availBytes)} free${storageLow ? " • Low storage" : ""}'
-        : 'Storage unavailable';
 
     final batteryLevel = health?.batteryLevel ?? -1;
     final isCharging = health?.isCharging ?? false;
@@ -204,9 +152,6 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
         : (batteryNeedsAttention
               ? Icons.battery_alert_rounded
               : Icons.battery_std_rounded);
-    final batteryMsg = batteryLevel >= 0
-        ? '$batteryLevel% • ${isCharging ? "Charging" : "Discharging"}'
-        : 'Battery unavailable';
 
     final davConfigured = dav.enabled && dav.isConfigured;
     final davNeedsAttention = !davConfigured || failedCount > 0;
@@ -218,13 +163,6 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
         : (pendingCount > 0
               ? Icons.cloud_queue_rounded
               : Icons.cloud_done_outlined);
-    final davMsg = !davConfigured
-        ? 'WebDAV not set up'
-        : (failedCount > 0
-              ? '$failedCount failed • $pendingCount queued'
-              : (pendingCount > 0
-                    ? 'WebDAV Connected · $pendingCount queued'
-                    : 'WebDAV Connected · Synced'));
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
@@ -237,7 +175,7 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // 5-icon readiness strip (icons colored directly, no tinted pills)
+            // 5-icon readiness strip (tapping any icon opens System Status sheet)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
               child: Row(
@@ -246,78 +184,36 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
                     icon: Icons.public_rounded,
                     iconColor: gpsColor,
                     pulse: isAcquiringGps,
-                    tooltip: 'GPS Status',
-                    onTap: () => widget.onShowTooltip(
-                      icon: Icons.public_rounded,
-                      color: gpsColor,
-                      message: gpsMsg,
-                      showGpsRefresh: true,
-                    ),
+                    tooltip: 'System Status',
+                    onTap: _openSystemStatus,
                   ),
                   _StatusIconCell(
                     icon: Icons.memory_rounded,
                     iconColor: modelColor,
                     pulse: isModelListening || isModelLoading,
-                    tooltip: 'Model Status',
-                    onTap: () => widget.onShowTooltip(
-                      icon: Icons.memory_rounded,
-                      color: modelColor,
-                      message: modelMsg,
-                    ),
+                    tooltip: 'System Status',
+                    onTap: _openSystemStatus,
                   ),
                   _StatusIconCell(
                     icon: Icons.sd_storage_rounded,
                     iconColor: storageColor,
                     pulse: false,
-                    tooltip: 'Storage Status',
-                    onTap: () {
-                      ref.invalidate(deviceHealthProvider);
-                      widget.onShowTooltip(
-                        icon: Icons.sd_storage_rounded,
-                        color: storageColor,
-                        message: storageMsg,
-                      );
-                    },
+                    tooltip: 'System Status',
+                    onTap: _openSystemStatus,
                   ),
                   _StatusIconCell(
                     icon: batteryIcon,
                     iconColor: batteryColor,
                     pulse: isCharging,
-                    tooltip: batteryOptOn
-                        ? 'Allow background runs'
-                        : 'Battery Status',
-                    onTap: batteryOptOn
-                        ? _requestBatteryUnrestricted
-                        : () {
-                            ref.invalidate(deviceHealthProvider);
-                            widget.onShowTooltip(
-                              icon: batteryIcon,
-                              color: batteryColor,
-                              message: batteryMsg,
-                            );
-                          },
+                    tooltip: 'System Status',
+                    onTap: _openSystemStatus,
                   ),
                   _StatusIconCell(
                     icon: davIcon,
                     iconColor: davColor,
-                    pulse: _syncing,
-                    tooltip: davNeedsAttention
-                        ? 'Configure WebDAV'
-                        : 'WebDAV Status',
-                    onTap: davNeedsAttention
-                        ? () {
-                            ref.read(activeTabProvider.notifier).setTab(2);
-                            ref
-                                .read(settingsJumpProvider.notifier)
-                                .jumpTo(SettingsJumpTarget.webDav);
-                          }
-                        : pendingCount > 0
-                        ? () => _syncNow(dav)
-                        : () => widget.onShowTooltip(
-                            icon: davIcon,
-                            color: davColor,
-                            message: davMsg,
-                          ),
+                    pulse: false,
+                    tooltip: 'System Status',
+                    onTap: _openSystemStatus,
                   ),
                 ],
               ),

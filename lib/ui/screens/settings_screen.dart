@@ -276,6 +276,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           );
         }
       });
+    } else if (req.target == SettingsJumpTarget.storage) {
+      setState(() => _expandedSectionId = 'storage');
     } else if (req.target == SettingsJumpTarget.webDav) {
       setState(() => _expandedSectionId = 'webdav');
       Future<void>.delayed(const Duration(milliseconds: 300), () {
@@ -749,11 +751,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         data: Theme.of(context).copyWith(
           listTileTheme: ListTileThemeData(
             titleTextStyle: TextStyle(
-              fontSize: 14,
+              fontSize: 15,
               fontWeight: FontWeight.w500,
               color: tokens.text,
             ),
-            subtitleTextStyle: TextStyle(fontSize: 12, color: tokens.muted),
+            subtitleTextStyle: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w400,
+              color: tokens.muted,
+            ),
           ),
           inputDecorationTheme: InputDecorationTheme(
             labelStyle: TextStyle(fontSize: 13, color: tokens.muted),
@@ -772,13 +778,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             104 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            GlassContainer(
-              blur: 14,
-              borderRadius: BorderRadius.circular(20),
-              padding: EdgeInsets.zero,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
                   // General
                   _CollapsibleSection(
                     title: 'General',
@@ -835,15 +834,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text(
+                                    Text(
                                       'Appearance',
-                                      style: TextStyle(fontSize: 14),
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.text,
+                                      ),
                                     ),
+                                    const SizedBox(height: 1.5),
                                     Text(
                                       settings.themePreset.label,
                                       style: TextStyle(
-                                        fontSize: 12,
-                                        color: tokens.mutedSoft,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w400,
+                                        color: tokens.muted,
                                       ),
                                     ),
                                   ],
@@ -882,35 +887,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           const SizedBox(height: 14),
                           Row(
                             children: [
-                              const Text(
-                                'Units',
-                                style: TextStyle(fontSize: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Units',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.text,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1.5),
+                                    Text(
+                                      settings.useMetricUnits
+                                          ? '°C, km/h, mm'
+                                          : '°F, mph, in',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w400,
+                                        color: tokens.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                               const SizedBox(width: 12),
-                              Expanded(
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: _SegmentedPillToggle<bool>(
-                                      value: settings.useMetricUnits,
-                                      tokens: tokens,
-                                      onChanged: (v) => notifier.updateSettings(
-                                        (s) => s.copyWith(useMetricUnits: v),
+                              _SegmentedPillToggle<bool>(
+                                value: settings.useMetricUnits,
+                                tokens: tokens,
+                                onChanged: (v) => notifier.updateSettings(
+                                  (s) => s.copyWith(useMetricUnits: v),
+                                ),
+                                options: const [
+                                  _SegmentedOption(
+                                    value: true,
+                                    child: Text(
+                                      'Metric',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
                                       ),
-                                      options: const [
-                                        _SegmentedOption(
-                                          value: true,
-                                          child: Text('Metric (°C, km/h, mm)'),
-                                        ),
-                                        _SegmentedOption(
-                                          value: false,
-                                          child: Text('Imperial (°F, mph, in)'),
-                                        ),
-                                      ],
                                     ),
                                   ),
-                                ),
+                                  _SegmentedOption(
+                                    value: false,
+                                    child: Text(
+                                      'Imperial',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -961,7 +992,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: tokens.glassBorder),
+                  const SizedBox(height: 8),
 
                   // Detection
                   _CollapsibleSection(
@@ -1140,7 +1171,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: tokens.glassBorder),
+                  const SizedBox(height: 8),
 
                   // Audio & Recording
                   _CollapsibleSection(
@@ -1315,7 +1346,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: tokens.glassBorder),
+                  const SizedBox(height: 8),
 
                   // WebDAV Server Config
                   _CollapsibleSection(
@@ -1329,17 +1360,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ? 'Offline'
                           : (dav.isConfigured ? 'Connected' : 'Setup'),
                       dotColor: !dav.enabled
-                          ? tokens.mutedSoft
+                          ? tokens.warningIcon
                           : (dav.isConfigured
                                 ? tokens.accent
                                 : tokens.warningIcon),
                       backgroundColor: !dav.enabled
-                          ? tokens.surfaceTint.withValues(alpha: 0.7)
+                          ? tokens.warningBg
                           : (dav.isConfigured
                                 ? tokens.accentSoft
                                 : tokens.warningBg),
                       textColor: !dav.enabled
-                          ? tokens.muted
+                          ? tokens.warningFg
                           : (dav.isConfigured
                                 ? tokens.accentText
                                 : tokens.warningFg),
@@ -1688,7 +1719,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: tokens.glassBorder),
+                  const SizedBox(height: 8),
 
                   // Storage & Data Retention
                   _CollapsibleSection(
@@ -1820,7 +1851,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: tokens.glassBorder),
+                  const SizedBox(height: 8),
 
                   // Device & System Health
                   _CollapsibleSection(
@@ -1930,7 +1961,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: tokens.glassBorder),
+                  const SizedBox(height: 8),
 
                   // Tools
                   _CollapsibleSection(
@@ -1992,9 +2023,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
             const SizedBox(height: 24),
           ],
         ),

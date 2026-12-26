@@ -86,7 +86,7 @@ class GpsAcquiringNotifier extends Notifier<bool> {
   void setAcquiring(bool value) => state = value;
 }
 
-enum SettingsJumpTarget { weatherLookup, webDav }
+enum SettingsJumpTarget { weatherLookup, webDav, storage }
 
 class SettingsJumpRequest {
   final int seq;
