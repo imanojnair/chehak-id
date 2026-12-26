@@ -37,27 +37,29 @@ class ChehakGlassBackdrop extends StatelessWidget {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
 
-    if (Theme.of(context).brightness == Brightness.dark) {
-      return ColoredBox(color: tokens.bg, child: child);
-    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // Keep the same Stack structure in both light and dark modes so toggling
+    // Dark Forest never unmounts IndexedStack / SettingsScreen state.
     return Stack(
       fit: StackFit.passthrough,
       children: [
         Positioned.fill(
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    tokens.bg,
-                    Color.alphaBlend(
-                      tokens.ambientPrimary.withValues(alpha: 0.25),
-                      tokens.bg,
-                    ),
-                    Color.alphaBlend(
+          child: isDark
+              ? ColoredBox(color: tokens.bg)
+              : IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          tokens.bg,
+                          Color.alphaBlend(
+                            tokens.ambientPrimary.withValues(alpha: 0.25),
+                            tokens.bg,
+                          ),
+                          Color.alphaBlend(
                       tokens.ambientSecondary.withValues(alpha: 0.35),
                       tokens.bg,
                     ),

@@ -23,17 +23,19 @@ class ChehakApp extends ConsumerWidget {
     );
     final activePreset = themePreset ?? AppThemePreset.chehak;
 
+    final activeTheme = switch (activePreset) {
+      AppThemePreset.chehak => AppTheme.light(),
+      AppThemePreset.iris => AppTheme.iris(),
+      AppThemePreset.darkForest => AppTheme.dark(),
+    };
+
     return MaterialApp(
       title: 'Chehak ID',
       debugShowCheckedModeBanner: false,
       locale: (language ?? AppLanguageOption.system).locale,
-      theme: activePreset == AppThemePreset.iris
-          ? AppTheme.iris()
-          : AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: activePreset == AppThemePreset.darkForest
-          ? ThemeMode.dark
-          : ThemeMode.light,
+      theme: activeTheme,
+      darkTheme: activeTheme,
+      themeMode: ThemeMode.light,
       home: const WithForegroundTask(child: HomeShell()),
     );
   }
