@@ -840,9 +840,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       style: TextStyle(fontSize: 14),
                                     ),
                                     Text(
-                                      settings.themeMode == ThemeMode.dark
-                                          ? 'Dark Forest Field'
-                                          : 'Chehak',
+                                      settings.themePreset.label,
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: tokens.mutedSoft,
@@ -852,22 +850,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ),
                               ),
                               const SizedBox(width: 12),
-                              _SegmentedPillToggle<ThemeMode>(
-                                value: settings.themeMode == ThemeMode.dark
-                                    ? ThemeMode.dark
-                                    : ThemeMode.light,
+                              _SegmentedPillToggle<AppThemePreset>(
+                                value: settings.themePreset,
                                 tokens: tokens,
-                                onChanged: (m) => notifier.updateSettings(
-                                  (s) => s.copyWith(themeMode: m),
+                                onChanged: (preset) => notifier.updateSettings(
+                                  (s) => s.copyWith(
+                                    themePreset: preset,
+                                    themeMode: preset.themeMode,
+                                  ),
                                 ),
                                 options: const [
                                   _SegmentedOption(
-                                    value: ThemeMode.light,
+                                    value: AppThemePreset.chehak,
                                     tooltip: 'Chehak (Day)',
                                     child: Icon(Icons.light_mode_rounded),
                                   ),
                                   _SegmentedOption(
-                                    value: ThemeMode.dark,
+                                    value: AppThemePreset.iris,
+                                    tooltip: 'Iris (Warm Marigold)',
+                                    child: Icon(Icons.local_florist_rounded),
+                                  ),
+                                  _SegmentedOption(
+                                    value: AppThemePreset.darkForest,
                                     tooltip: 'Dark Forest Field (Night)',
                                     child: Icon(Icons.dark_mode_rounded),
                                   ),

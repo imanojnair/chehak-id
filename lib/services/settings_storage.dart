@@ -30,6 +30,7 @@ class SettingsStorage {
   static const _kPostBuffer = 'post_buffer_sec';
   static const _kShowSpectrogram = 'show_spectrogram';
   static const _kThemeMode = 'theme_mode';
+  static const _kThemePreset = 'theme_preset';
   static const _kAppLanguage = 'app_language';
 
   static const _kSiteName = 'site_name';
@@ -90,6 +91,17 @@ class SettingsStorage {
     final themeMode = themeStr == ThemeMode.dark.name
         ? ThemeMode.dark
         : ThemeMode.light;
+    final presetStr = prefs.getString(_kThemePreset);
+    final themePreset = presetStr != null
+        ? AppThemePreset.values.firstWhere(
+            (p) => p.name == presetStr,
+            orElse: () => themeMode == ThemeMode.dark
+                ? AppThemePreset.darkForest
+                : AppThemePreset.chehak,
+          )
+        : (themeMode == ThemeMode.dark
+              ? AppThemePreset.darkForest
+              : AppThemePreset.chehak);
 
     final langStr = prefs.getString(_kAppLanguage) ?? 'system';
     final appLanguage = AppLanguageOption.values.firstWhere(
@@ -179,6 +191,7 @@ class SettingsStorage {
       postDetectionBufferSeconds: prefs.getInt(_kPostBuffer) ?? 1,
       showSpectrogram: prefs.getBool(_kShowSpectrogram) ?? true,
       themeMode: themeMode,
+      themePreset: themePreset,
       appLanguage: appLanguage,
       siteName: prefs.getString(_kSiteName) ?? 'Field Site',
       defaultObserver: prefs.getString(_kDefaultObserver) ?? 'Field Observer',
@@ -227,7 +240,8 @@ class SettingsStorage {
     await prefs.setInt(_kPreBuffer, s.preDetectionBufferSeconds);
     await prefs.setInt(_kPostBuffer, s.postDetectionBufferSeconds);
     await prefs.setBool(_kShowSpectrogram, s.showSpectrogram);
-    await prefs.setString(_kThemeMode, s.themeMode.name);
+    await prefs.setString(_kThemeMode, s.themePreset.themeMode.name);
+    await prefs.setString(_kThemePreset, s.themePreset.name);
     await prefs.setString(_kAppLanguage, s.appLanguage.name);
 
     await prefs.setString(_kSiteName, s.siteName);

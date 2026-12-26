@@ -59,6 +59,18 @@ const Set<ExclusionCategory> defaultExcludedCategories = {
   ExclusionCategory.nonAnimal,
 };
 
+enum AppThemePreset {
+  chehak('Chehak'),
+  iris('Iris'),
+  darkForest('Dark Forest Field');
+
+  final String label;
+  const AppThemePreset(this.label);
+
+  ThemeMode get themeMode =>
+      this == AppThemePreset.darkForest ? ThemeMode.dark : ThemeMode.light;
+}
+
 class AppSettings {
   // 1. Detection Configuration
   final double windowDurationSeconds;
@@ -81,6 +93,7 @@ class AppSettings {
   final int postDetectionBufferSeconds;
   final bool showSpectrogram;
   final ThemeMode themeMode;
+  final AppThemePreset themePreset;
   final AppLanguageOption appLanguage;
 
   // 3. Location & Weather
@@ -125,6 +138,7 @@ class AppSettings {
     this.postDetectionBufferSeconds = 1,
     this.showSpectrogram = true,
     this.themeMode = ThemeMode.light,
+    this.themePreset = AppThemePreset.chehak,
     this.appLanguage = AppLanguageOption.system,
     this.siteName = 'Field Site',
     this.defaultObserver = 'Field Observer',
@@ -177,6 +191,7 @@ class AppSettings {
     int? postDetectionBufferSeconds,
     bool? showSpectrogram,
     ThemeMode? themeMode,
+    AppThemePreset? themePreset,
     AppLanguageOption? appLanguage,
     String? siteName,
     String? defaultObserver,
@@ -225,6 +240,7 @@ class AppSettings {
           postDetectionBufferSeconds ?? this.postDetectionBufferSeconds,
       showSpectrogram: showSpectrogram ?? this.showSpectrogram,
       themeMode: themeMode ?? this.themeMode,
+      themePreset: themePreset ?? this.themePreset,
       appLanguage: appLanguage ?? this.appLanguage,
       siteName: siteName ?? this.siteName,
       defaultObserver: defaultObserver ?? this.defaultObserver,

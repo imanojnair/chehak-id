@@ -15,20 +15,23 @@ class ChehakApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeMode = ref.watch(
-      appSettingsProvider.select((value) => value.value?.themeMode),
+    final themePreset = ref.watch(
+      appSettingsProvider.select((value) => value.value?.themePreset),
     );
     final language = ref.watch(
       appSettingsProvider.select((value) => value.value?.appLanguage),
     );
+    final activePreset = themePreset ?? AppThemePreset.chehak;
 
     return MaterialApp(
       title: 'Chehak ID',
       debugShowCheckedModeBanner: false,
       locale: (language ?? AppLanguageOption.system).locale,
-      theme: AppTheme.light(),
+      theme: activePreset == AppThemePreset.iris
+          ? AppTheme.iris()
+          : AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: (themeMode ?? ThemeMode.light) == ThemeMode.dark
+      themeMode: activePreset == AppThemePreset.darkForest
           ? ThemeMode.dark
           : ThemeMode.light,
       home: const WithForegroundTask(child: HomeShell()),

@@ -179,6 +179,34 @@ class ChehakTokens extends ThemeExtension<ChehakTokens> {
     dangerFg: Color(0xFFF28B82),
   );
 
+  /// Warm cream & golden marigold palette inspired by yellow Iris botanicals.
+  static const iris = ChehakTokens(
+    bg: Color(0xFFEDE2D0),
+    surface: Color(0xFFFAF3E6),
+    surfaceTint: Color(0xFFE6D7BE),
+    text: Color(0xFF223328),
+    muted: Color(0xFF4A5B4F),
+    mutedSoft: Color(0xFF727C6F),
+    accent: Color(0xFFD9952B),
+    accentSoft: Color(0xFFF6E4BE),
+    accentText: Color(0xFF8A5600),
+    border: Color(0xFFDCCEB5),
+    borderStrong: Color(0xFFC4B395),
+    glassFill: Color(0xC9FAF3E6),
+    glassNavFill: Color(0xCCF3E9D8),
+    glassHighlight: Color(0xE6FFFBF2),
+    glassBorder: Color(0xB3FFF9ED),
+    ambientPrimary: Color(0x33DF9A36),
+    ambientSecondary: Color(0x2E3B6B4C),
+    warningBg: Color(0xFFFBF0D3),
+    warningFg: Color(0xFF7A5200),
+    warningIcon: Color(0xFFA06A00),
+    infoBg: Color(0xFFE1ECE8),
+    infoFg: Color(0xFF265C4B),
+    dangerBg: Color(0xFFFBE9E5),
+    dangerFg: Color(0xFFA83226),
+  );
+
   @override
   ChehakTokens copyWith({
     Color? bg,
@@ -374,6 +402,111 @@ abstract final class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       extensions: const [ScoreColors.light, ChehakTokens.light],
+    );
+  }
+
+  static ThemeData iris() {
+    const t = ChehakTokens.iris;
+    const onPrimary = Color(0xFF261A05);
+    final colorScheme = ColorScheme.light(
+      primary: t.accent,
+      onPrimary: onPrimary,
+      primaryContainer: t.accentSoft,
+      onPrimaryContainer: t.accentText,
+      secondary: t.muted,
+      onSecondary: Colors.white,
+      secondaryContainer: t.surfaceTint,
+      onSecondaryContainer: t.text,
+      tertiary: const Color(0xFF3E6B4F),
+      onTertiary: Colors.white,
+      tertiaryContainer: const Color(0xFFDCE9DF),
+      onTertiaryContainer: const Color(0xFF1E3A28),
+      error: t.dangerFg,
+      onError: Colors.white,
+      surface: t.surface,
+      onSurface: t.text,
+      surfaceContainerHighest: t.surfaceTint,
+      onSurfaceVariant: t.muted,
+      outline: t.borderStrong,
+      outlineVariant: t.border,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: t.bg,
+      cardTheme: CardThemeData(
+        color: t.glassFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        shadowColor: const Color(0xFF4A3818).withValues(alpha: 0.10),
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: t.glassBorder, width: 1.1),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: t.surface.withValues(alpha: 0.94),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: t.glassBorder, width: 1.1),
+        ),
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
+        foregroundColor: t.text,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: t.surface,
+        indicatorColor: t.accentSoft,
+        surfaceTintColor: Colors.transparent,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? t.accentText : t.mutedSoft,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(color: selected ? t.accentText : t.mutedSoft);
+        }),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: t.surface,
+        selectedColor: t.accentSoft,
+        side: BorderSide(color: t.border),
+        shape: const StadiumBorder(),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: t.accent,
+          foregroundColor: onPrimary,
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: t.accentText,
+          side: BorderSide(color: t.borderStrong),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      dividerTheme: DividerThemeData(color: t.border, space: 1),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      extensions: const [ScoreColors.light, ChehakTokens.iris],
     );
   }
 
