@@ -412,6 +412,9 @@ class _GlassSelectField<T> extends StatelessWidget {
   final List<_GlassPickerOption<T>> options;
   final ValueChanged<T> onSelected;
   final ChehakTokens tokens;
+  final String? tooltip;
+  final bool isDefault;
+  final VoidCallback? onReset;
 
   const _GlassSelectField({
     this.label,
@@ -421,6 +424,9 @@ class _GlassSelectField<T> extends StatelessWidget {
     required this.options,
     required this.onSelected,
     required this.tokens,
+    this.tooltip,
+    this.isDefault = true,
+    this.onReset,
   });
 
   @override
@@ -429,6 +435,9 @@ class _GlassSelectField<T> extends StatelessWidget {
       label: label,
       valueLabel: valueLabel,
       tokens: tokens,
+      tooltip: tooltip,
+      isDefault: isDefault,
+      onReset: onReset,
       onTap: () async {
         final chosen = await _showGlassPickerDialog<T>(
           context: context,
@@ -450,12 +459,18 @@ class _GlassSelectButton extends StatelessWidget {
   final String valueLabel;
   final ChehakTokens tokens;
   final VoidCallback onTap;
+  final String? tooltip;
+  final bool isDefault;
+  final VoidCallback? onReset;
 
   const _GlassSelectButton({
     this.label,
     required this.valueLabel,
     required this.tokens,
     required this.onTap,
+    this.tooltip,
+    this.isDefault = true,
+    this.onReset,
   });
 
   @override
@@ -472,13 +487,24 @@ class _GlassSelectButton extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (label != null) ...[
-                    Text(
-                      label!,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: tokens.text,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            label!,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.text,
+                            ),
+                          ),
+                        ),
+                        if (tooltip != null) ...[
+                          const SizedBox(width: 4),
+                          _InfoTooltipIcon(tooltip: tooltip!),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 1.5),
                     Text(
@@ -501,6 +527,24 @@ class _GlassSelectButton extends StatelessWidget {
                 ],
               ),
             ),
+            if (onReset != null)
+              Tooltip(
+                message: 'Reset to default',
+                child: InkWell(
+                  onTap: isDefault ? null : onReset,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      Icons.restart_alt_rounded,
+                      size: 18,
+                      color: isDefault
+                          ? tokens.mutedSoft.withValues(alpha: 0.35)
+                          : tokens.accent,
+                    ),
+                  ),
+                ),
+              ),
             Icon(
               Icons.chevron_right_rounded,
               size: 20,

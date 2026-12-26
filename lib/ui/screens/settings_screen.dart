@@ -548,7 +548,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 for (final category in ExclusionCategory.values)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(category.label),
+                    title: Text(
+                      !defaultExcludedCategories.contains(category)
+                          ? '${category.label} (Recommended)'
+                          : category.label,
+                    ),
                     subtitle: category == ExclusionCategory.nonAnimal
                         ? const Text(
                             'Also report sounds such as engines, sirens, chain saws & music',
@@ -1109,25 +1113,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             rightLabel: '4.0/s (Fast)',
                             tokens: tokens,
                           ),
-                          const SizedBox(height: 12),
-                          _SettingTooltipHeader(
-                            label: 'Location & Species Filter',
-                            tooltip:
-                                'Restrict detections by geographic likelihood using the on-device location model. '
-                                '"Adaptive location filter" raises the required audio confidence for locally rare species but keeps the reported score unchanged. '
-                                '"Location filter" excludes species below the geo threshold, then applies the normal audio threshold. '
-                                '"Location weighting" multiplies audio confidence by geo occurrence, then applies the confidence threshold.',
-                            isDefault:
-                                settings.locationFilterMode ==
-                                LocationFilterMode.adaptive,
-                            onReset: () => notifier.updateSettings(
-                              (s) => s.copyWith(
-                                locationFilterMode: LocationFilterMode.adaptive,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           _GlassSelectField<LocationFilterMode>(
+                            label: 'Location & Species Filter',
                             dialogTitle: 'Location & Species Filter',
                             value: settings.locationFilterMode,
                             valueLabel: settings.locationFilterMode.label,
@@ -1136,7 +1124,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               for (final mode in LocationFilterMode.values)
                                 _GlassPickerOption(
                                   value: mode,
-                                  title: mode.label,
+                                  title: mode == LocationFilterMode.adaptive
+                                      ? '${mode.label} (Recommended)'
+                                      : mode.label,
                                   subtitle: _locationFilterOptionSummary(mode),
                                 ),
                             ],
@@ -1144,24 +1134,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               (s) => s.copyWith(locationFilterMode: mode),
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          _SettingTooltipHeader(
-                            label: 'Sound Categories to Detect',
-                            tooltip: 'Choose which sound categories BirdNET reports in detections.',
-                            isDefault:
-                                settings.excludedCategories.length ==
-                                    defaultExcludedCategories.length &&
-                                settings.excludedCategories.containsAll(
-                                  defaultExcludedCategories,
-                                ),
-                            onReset: () => notifier.updateSettings(
-                              (s) => s.copyWith(
-                                excludedCategories: defaultExcludedCategories,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 4),
                           _GlassSelectButton(
+                            label: 'Sound Categories to Detect',
                             valueLabel: _detectedCategoriesSummary(settings),
                             tokens: tokens,
                             onTap: () =>
