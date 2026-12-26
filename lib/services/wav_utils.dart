@@ -394,78 +394,86 @@ abstract final class WavUtils {
       final pathHash = sourcePath.hashCode.toUnsigned(32).toRadixString(16);
       final outPath =
           '$tempDir${Platform.pathSeparator}chehak_play_$pathHash.wav';
-      return await Isolate.run(() {
-        try {
-          final rawBytes = src.readAsBytesSync();
-          final bytes = isFlac ? _decodeChehakFlacToWav(rawBytes) : rawBytes;
-          if (bytes == null || bytes.length <= 44) return sourcePath;
-          // Locate 'fmt ' and 'data' chunks; only normalize 16-bit integer PCM.
-          var offset = 12;
-          var dataOffset = -1;
-          var dataSize = 0;
-          var audioFormat = 0;
-          var bitsPerSample = 0;
-          while (offset + 8 <= bytes.length) {
-            final id = String.fromCharCodes(
-              bytes.sublist(offset, offset + 4),
-            );
-            final chunkLen = ByteData.sublistView(
-              bytes,
-              offset + 4,
-              offset + 8,
-            ).getUint32(0, Endian.little);
-            if (id == 'fmt ' && chunkLen >= 16 && offset + 24 <= bytes.length) {
-              final fmt = ByteData.sublistView(
-                bytes,
-                offset + 8,
-                offset + 24,
-              );
-              audioFormat = fmt.getUint16(0, Endian.little);
-              bitsPerSample = fmt.getUint16(14, Endian.little);
-            } else if (id == 'data') {
-              dataOffset = offset + 8;
-              dataSize = math.min(chunkLen, bytes.length - dataOffset);
-            }
-            offset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
-          }
-          if (audioFormat != 1 || bitsPerSample != 16) return sourcePath;
-          if (dataOffset < 0 || dataSize < 2) return sourcePath;
-
-          final outBytes = isFlac ? bytes : Uint8List.fromList(bytes);
-          final pcm = ByteData.sublistView(
-            outBytes,
-            dataOffset,
-            dataOffset + dataSize,
-          );
-          final sampleCount = dataSize ~/ 2;
-          var peak = 0;
-          for (var i = 0; i < sampleCount; i++) {
-            final s = pcm.getInt16(i * 2, Endian.little).abs();
-            if (s > peak) peak = s;
-          }
-          // If virtually silent (< -50 dBFS) or already loud (> -3 dBFS), skip.
-          if (peak < 100 || peak > 23000) return sourcePath;
-
-          const targetPeak = 29500.0; // ~0.90 full scale
-          final gain = math.min(targetPeak / peak, 20.0); // cap at +26 dB
-          for (var i = 0; i < sampleCount; i++) {
-            final v = (pcm.getInt16(i * 2, Endian.little) * gain).round().clamp(
-              -32768,
-              32767,
-            );
-            pcm.setInt16(i * 2, v, Endian.little);
-          }
-          final out = File(outPath);
-          out.parent.createSync(recursive: true);
-          out.writeAsBytesSync(outBytes, flush: true);
-          return outPath;
-        } catch (_) {
-          return sourcePath;
-        }
-      });
+      return await _normalizeAudioFileInIsolate(sourcePath, outPath, isFlac);
     } catch (_) {
       return sourcePath;
     }
+  }
+
+  static Future<String> _normalizeAudioFileInIsolate(
+    String sourcePath,
+    String outPath,
+    bool isFlac,
+  ) {
+    return Isolate.run(() {
+      try {
+        final rawBytes = File(sourcePath).readAsBytesSync();
+        final bytes = isFlac ? _decodeChehakFlacToWav(rawBytes) : rawBytes;
+        if (bytes == null || bytes.length <= 44) return sourcePath;
+        // Locate 'fmt ' and 'data' chunks; only normalize 16-bit integer PCM.
+        var offset = 12;
+        var dataOffset = -1;
+        var dataSize = 0;
+        var audioFormat = 0;
+        var bitsPerSample = 0;
+        while (offset + 8 <= bytes.length) {
+          final id = String.fromCharCodes(
+            bytes.sublist(offset, offset + 4),
+          );
+          final chunkLen = ByteData.sublistView(
+            bytes,
+            offset + 4,
+            offset + 8,
+          ).getUint32(0, Endian.little);
+          if (id == 'fmt ' && chunkLen >= 16 && offset + 24 <= bytes.length) {
+            final fmt = ByteData.sublistView(
+              bytes,
+              offset + 8,
+              offset + 24,
+            );
+            audioFormat = fmt.getUint16(0, Endian.little);
+            bitsPerSample = fmt.getUint16(14, Endian.little);
+          } else if (id == 'data') {
+            dataOffset = offset + 8;
+            dataSize = math.min(chunkLen, bytes.length - dataOffset);
+          }
+          offset += 8 + chunkLen + (chunkLen.isOdd ? 1 : 0);
+        }
+        if (audioFormat != 1 || bitsPerSample != 16) return sourcePath;
+        if (dataOffset < 0 || dataSize < 2) return sourcePath;
+
+        final outBytes = isFlac ? bytes : Uint8List.fromList(bytes);
+        final pcm = ByteData.sublistView(
+          outBytes,
+          dataOffset,
+          dataOffset + dataSize,
+        );
+        final sampleCount = dataSize ~/ 2;
+        var peak = 0;
+        for (var i = 0; i < sampleCount; i++) {
+          final s = pcm.getInt16(i * 2, Endian.little).abs();
+          if (s > peak) peak = s;
+        }
+        // If virtually silent (< -50 dBFS) or already loud (> -3 dBFS), skip.
+        if (peak < 100 || peak > 23000) return sourcePath;
+
+        const targetPeak = 29500.0; // ~0.90 full scale
+        final gain = math.min(targetPeak / peak, 20.0); // cap at +26 dB
+        for (var i = 0; i < sampleCount; i++) {
+          final v = (pcm.getInt16(i * 2, Endian.little) * gain).round().clamp(
+            -32768,
+            32767,
+          );
+          pcm.setInt16(i * 2, v, Endian.little);
+        }
+        final out = File(outPath);
+        out.parent.createSync(recursive: true);
+        out.writeAsBytesSync(outBytes, flush: true);
+        return outPath;
+      } catch (_) {
+        return sourcePath;
+      }
+    });
   }
 
   /// Decodes mono 16-bit PCM FLAC files produced by [FlacFrameBuilder]

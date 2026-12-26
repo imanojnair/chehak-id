@@ -11,6 +11,7 @@ import '../../services/permission_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
+import '../widgets/identify_split_capsule.dart';
 import '../widgets/listen_status_bar.dart';
 import '../widgets/schedule_auto_id_sheet.dart';
 import 'active_monitoring_screen.dart';
@@ -339,7 +340,7 @@ class _IdleStatusHub extends StatelessWidget {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 26),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -381,76 +382,12 @@ class _IdleStatusHub extends StatelessWidget {
             ),
           ),
           const Spacer(),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    backgroundColor: tokens.accent,
-                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                    disabledBackgroundColor: startingLive
-                        ? tokens.accent.withValues(alpha: 0.85)
-                        : null,
-                    disabledForegroundColor: startingLive
-                        ? Theme.of(context).colorScheme.onPrimary
-                        : null,
-                    shape: const StadiumBorder(),
-                  ),
-                  onPressed: startingLive ? null : onStartLive,
-                  icon: startingLive
-                      ? SizedBox(
-                          width: 17,
-                          height: 17,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        )
-                      : const Icon(Icons.mic_rounded, size: 19),
-                  label: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      startingLive ? 'Starting…' : 'Start Live ID',
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    foregroundColor: tokens.accentText,
-                    side: BorderSide(
-                      color: tokens.accent.withValues(alpha: 0.45),
-                    ),
-                    backgroundColor: tokens.accentSoft.withValues(alpha: 0.45),
-                    shape: const StadiumBorder(),
-                  ),
-                  onPressed: startingLive ? null : onScheduleAuto,
-                  icon: const Icon(Icons.schedule_rounded, size: 19),
-                  label: const FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      'Schedule Auto ID',
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          IdentifySplitCapsule(
+            tokens: tokens,
+            isLive: false,
+            isStarting: startingLive,
+            onStartLive: onStartLive,
+            onScheduleAuto: onScheduleAuto,
           ),
         ],
       ),

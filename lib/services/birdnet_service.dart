@@ -86,20 +86,7 @@ class BirdNetService {
 
     final labelsText = await rootBundle.loadString(labelsAsset);
     final geoLabelsText = await rootBundle.loadString(geoLabelsAsset);
-    final parsed = await Isolate.run(() {
-      final labels = parseCsvLabels(labelsText);
-      final geoIds = parseGeoLabels(geoLabelsText);
-      final mapping = buildAcousticToGeoIndex(labels, geoIds);
-      final categories = labels
-          .map(classifyLabelCategory)
-          .toList(growable: false);
-      return (
-        labels: labels,
-        geoCount: geoIds.length,
-        mapping: mapping,
-        categories: categories,
-      );
-    });
+    final parsed = await _parseLabelsInIsolate(labelsText, geoLabelsText);
     _labels = parsed.labels;
     _geoClassCount = parsed.geoCount;
     _acousticToGeoIndex = parsed.mapping;
@@ -150,6 +137,31 @@ class BirdNetService {
 
     _workerSendPort = await readyCompleter.future;
     _initialized = true;
+  }
+
+  static Future<
+    ({
+      List<BirdSpeciesLabel> labels,
+      int geoCount,
+      Int32List mapping,
+      List<ExclusionCategory> categories,
+    })
+  >
+  _parseLabelsInIsolate(String labelsText, String geoLabelsText) {
+    return Isolate.run(() {
+      final labels = parseCsvLabels(labelsText);
+      final geoIds = parseGeoLabels(geoLabelsText);
+      final mapping = buildAcousticToGeoIndex(labels, geoIds);
+      final categories = labels
+          .map(classifyLabelCategory)
+          .toList(growable: false);
+      return (
+        labels: labels,
+        geoCount: geoIds.length,
+        mapping: mapping,
+        categories: categories,
+      );
+    });
   }
 
   /// Extracts a bundled TFLite model asset to app support storage once so the

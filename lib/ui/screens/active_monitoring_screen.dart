@@ -16,6 +16,7 @@ import '../../services/solar_calculator.dart';
 import '../../services/wav_utils.dart';
 import '../../state/app_providers.dart';
 import '../widgets/detection_card.dart';
+import '../widgets/identify_split_capsule.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/spectrogram_widget.dart';
 
@@ -342,22 +343,14 @@ class _ActiveMonitoringScreenState
           ),
         ),
 
-        // Panel 4: Docked bottom Stop button (1-tap crimson)
+        // Panel 4: Docked bottom Stop button (unified crimson capsule)
         Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 12),
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              backgroundColor: const Color(0xFFB3261E),
-              foregroundColor: Colors.white,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: live.isStarting ? null : controller.stopListening,
-            icon: const Icon(Icons.stop_rounded, size: 22),
-            label: const Text(
-              'Stop Live ID',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
+          child: IdentifySplitCapsule(
+            tokens: tokens,
+            isLive: true,
+            isStarting: live.isStarting,
+            onStopLive: controller.stopListening,
           ),
         ),
       ],
