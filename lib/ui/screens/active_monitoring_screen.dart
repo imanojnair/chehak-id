@@ -15,8 +15,6 @@ import '../../core/utils/session_format.dart';
 import '../../services/solar_calculator.dart';
 import '../../services/wav_utils.dart';
 import '../../state/app_providers.dart';
-import '../widgets/detection_card.dart';
-import '../widgets/identify_split_capsule.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/spectrogram_widget.dart';
 
@@ -343,14 +341,22 @@ class _ActiveMonitoringScreenState
           ),
         ),
 
-        // Panel 4: Docked bottom Stop button (unified crimson capsule)
+        // Panel 4: Docked bottom Stop button (full-width matte crimson pill)
         Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 12),
-          child: IdentifySplitCapsule(
-            tokens: tokens,
-            isLive: true,
-            isStarting: live.isStarting,
-            onStopLive: controller.stopListening,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              backgroundColor: const Color(0xFFB3261E),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            onPressed: live.isStarting ? null : controller.stopListening,
+            icon: const Icon(Icons.stop_rounded, size: 22),
+            label: const Text(
+              'Stop Live ID',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
           ),
         ),
       ],
@@ -1064,7 +1070,25 @@ class _HeroFooterBar extends StatelessWidget {
   }
 }
 
-class _DetectionsList extends StatelessWidget {
+class _LiveSpeciesGroup {
+  final String scientificName;
+  final String commonName;
+  final int count;
+  final double peakConfidence;
+  final DateTime latestTimestamp;
+  final BirdDetection latestDetection;
+
+  const _LiveSpeciesGroup({
+    required this.scientificName,
+    required this.commonName,
+    required this.count,
+    required this.peakConfidence,
+    required this.latestTimestamp,
+    required this.latestDetection,
+  });
+}
+
+class _DetectionsList extends ConsumerStatefulWidget {
   final List<BirdDetection> detections;
   final ChehakTokens tokens;
   final bool geoFilterEnabled;
@@ -1082,29 +1106,346 @@ class _DetectionsList extends StatelessWidget {
   });
 
   @override
+  ConsumerState<_DetectionsList> createState() => _DetectionsListState();
+}
+
+class _DetectionsListState extends ConsumerState<_DetectionsList> {
+  List<BirdDetection>? _lastSource;
+  List<_LiveSpeciesGroup> _groups = const [];
+  final Map<String, int> _lastCounts = <String, int>{};
+  final Map<String, int> _pulseNonce = <String, int>{};
+
+  @override
+  void didUpdateWidget(covariant _DetectionsList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.detections, _lastSource)) {
+      _recomputeGroups(recordPulses: true);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _recomputeGroups(recordPulses: false);
+  }
+
+  void _recomputeGroups({required bool recordPulses}) {
+    _lastSource = widget.detections;
+    final map = <String, List<BirdDetection>>{};
+    for (final d in widget.detections) {
+      map.putIfAbsent(d.scientificName, () => <BirdDetection>[]).add(d);
+    }
+
+    final nextGroups = <_LiveSpeciesGroup>[];
+    for (final entry in map.entries) {
+      final calls = entry.value;
+      var peak = 0.0;
+      var latest = calls.first;
+      for (final c in calls) {
+        if (c.confidence > peak) peak = c.confidence;
+        if (c.timestamp.isAfter(latest.timestamp)) latest = c;
+      }
+      final prevCount = _lastCounts[entry.key] ?? 0;
+      if (recordPulses && calls.length > prevCount) {
+        _pulseNonce[entry.key] = (_pulseNonce[entry.key] ?? 0) + 1;
+      }
+      _lastCounts[entry.key] = calls.length;
+
+      nextGroups.add(
+        _LiveSpeciesGroup(
+          scientificName: entry.key,
+          commonName: latest.commonName,
+          count: calls.length,
+          peakConfidence: peak,
+          latestTimestamp: latest.timestamp,
+          latestDetection: latest,
+        ),
+      );
+    }
+
+    // Most recently detected species always moves to the top.
+    nextGroups.sort((a, b) => b.latestTimestamp.compareTo(a.latestTimestamp));
+    _groups = nextGroups;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (detections.isEmpty) {
+    if (_groups.isEmpty) {
       return Center(
         child: Text(
-          emptyText,
-          style: TextStyle(fontSize: 13.5, color: tokens.mutedSoft),
+          widget.emptyText,
+          style: TextStyle(fontSize: 13.5, color: widget.tokens.mutedSoft),
         ),
       );
     }
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-      itemCount: detections.length,
+      itemCount: _groups.length,
       itemBuilder: (context, index) {
-        final d = detections[index];
-        return DetectionCard(
-          detection: d,
-          geoFilterEnabled: geoFilterEnabled,
-          isPlaying: playingId == d.id,
-          onPlay: (onPlay != null && d.clipPath != null)
-              ? () => onPlay!(d.id, d.clipPath)
+        final group = _groups[index];
+        final latest = group.latestDetection;
+        final canPlay = widget.onPlay != null && latest.clipPath != null;
+        return _LiveSpeciesCard(
+          key: ValueKey(group.scientificName),
+          group: group,
+          tokens: widget.tokens,
+          pulseNonce: _pulseNonce[group.scientificName] ?? 0,
+          isPlaying: widget.playingId == latest.id,
+          onPlay: canPlay
+              ? () => widget.onPlay!(latest.id, latest.clipPath)
               : null,
         );
       },
+    );
+  }
+}
+
+class _LiveSpeciesCard extends ConsumerStatefulWidget {
+  final _LiveSpeciesGroup group;
+  final ChehakTokens tokens;
+  final int pulseNonce;
+  final bool isPlaying;
+  final VoidCallback? onPlay;
+
+  const _LiveSpeciesCard({
+    super.key,
+    required this.group,
+    required this.tokens,
+    required this.pulseNonce,
+    required this.isPlaying,
+    this.onPlay,
+  });
+
+  @override
+  ConsumerState<_LiveSpeciesCard> createState() => _LiveSpeciesCardState();
+}
+
+class _LiveSpeciesCardState extends ConsumerState<_LiveSpeciesCard>
+    with SingleTickerProviderStateMixin {
+  static const _birdLogoAsset = 'assets/images/chehak_logo.png';
+  late final AnimationController _pulseCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _requestThumbnail();
+    if (widget.pulseNonce > 0) {
+      _pulseCtrl.forward(from: 0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveSpeciesCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.group.scientificName != widget.group.scientificName) {
+      _requestThumbnail();
+    }
+    if (widget.pulseNonce > oldWidget.pulseNonce) {
+      _pulseCtrl.forward(from: 0);
+    }
+  }
+
+  void _requestThumbnail() {
+    final sci = widget.group.scientificName;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(birdThumbnailServiceProvider).requestThumbnail(sci);
+    });
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _logoPlaceholder() {
+    return Image.asset(
+      _birdLogoAsset,
+      width: 68,
+      height: 68,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.medium,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = widget.tokens;
+    final group = widget.group;
+    final service = ref.watch(birdThumbnailServiceProvider);
+    final pct = (group.peakConfidence * 100).round();
+    final isStrong = group.peakConfidence >= 0.75;
+    final pillBg = isStrong ? tokens.accentSoft : tokens.warningBg;
+    final pillFg = isStrong ? tokens.accentText : tokens.warningFg;
+
+    return AnimatedBuilder(
+      animation: _pulseCtrl,
+      builder: (context, child) {
+        final t = _pulseCtrl.value;
+        // Smooth bell curve: 0 -> 1 -> 0 over 650ms.
+        final wave = t == 0.0 || t == 1.0
+            ? 0.0
+            : (t < 0.35 ? t / 0.35 : (1.0 - t) / 0.65);
+        final scale = 1.0 + wave * 0.018;
+        return Transform.scale(
+          scale: scale,
+          child: Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(
+                color: wave > 0
+                    ? tokens.accent.withValues(alpha: 0.2 + wave * 0.55)
+                    : tokens.border,
+                width: wave > 0 ? 1.0 + wave * 0.6 : 0.8,
+              ),
+            ),
+            color: wave > 0
+                ? Color.lerp(
+                    tokens.surface,
+                    tokens.accentSoft,
+                    wave * 0.45,
+                  )
+                : tokens.surface,
+            child: child,
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            ListenableBuilder(
+              listenable: service,
+              builder: (context, _) {
+                final file = service.cachedFileFor(group.scientificName);
+                return Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: tokens.accentSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: tokens.accent.withValues(alpha: 0.22),
+                      width: 0.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: file == null
+                      ? _logoPlaceholder()
+                      : Image.file(
+                          file,
+                          width: 68,
+                          height: 68,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.center,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) => _logoPlaceholder(),
+                        ),
+                );
+              },
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    group.commonName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.text,
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  Text(
+                    group.scientificName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontStyle: FontStyle.italic,
+                      color: tokens.mutedSoft,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.graphic_eq_rounded,
+                            size: 14,
+                            color: tokens.muted,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${group.count} ${group.count == 1 ? 'detection' : 'detections'}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.text,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pillBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Max Confidence: $pct%',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: pillFg,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (widget.onPlay != null)
+              IconButton(
+                onPressed: widget.onPlay,
+                tooltip: widget.isPlaying ? 'Pause audio' : 'Play audio',
+                icon: Icon(
+                  widget.isPlaying
+                      ? Icons.pause_circle_outline_rounded
+                      : Icons.play_circle_outline_rounded,
+                  size: 30,
+                  color: tokens.accentText,
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

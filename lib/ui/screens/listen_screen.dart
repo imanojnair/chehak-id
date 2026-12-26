@@ -11,7 +11,6 @@ import '../../services/permission_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
-import '../widgets/identify_split_capsule.dart';
 import '../widgets/listen_status_bar.dart';
 import '../widgets/schedule_auto_id_sheet.dart';
 import 'active_monitoring_screen.dart';
@@ -228,24 +227,42 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
                 onShowTooltip: _showFloatingTooltip,
               ),
               Expanded(
-                child: isLiveActive
-                    ? ActiveMonitoringScreen(
-                        mode: ActiveMonitorMode.live,
-                        batteryOptIgnored: _batteryOptIgnored,
-                        onFixBatteryOpt: _fixBatteryOpt,
-                      )
-                    : isAutoRunning
-                    ? ActiveMonitoringScreen(
-                        mode: ActiveMonitorMode.auto,
-                        batteryOptIgnored: _batteryOptIgnored,
-                        onFixBatteryOpt: _fixBatteryOpt,
-                      )
-                    : _IdleStatusHub(
-                        tokens: tokens,
-                        startingLive: _startingLive,
-                        onStartLive: _startLiveId,
-                        onScheduleAuto: _openScheduleSheet,
-                      ),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.96,
+                        end: 1.0,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: isLiveActive
+                      ? ActiveMonitoringScreen(
+                          key: const ValueKey('monitor-live'),
+                          mode: ActiveMonitorMode.live,
+                          batteryOptIgnored: _batteryOptIgnored,
+                          onFixBatteryOpt: _fixBatteryOpt,
+                        )
+                      : isAutoRunning
+                      ? ActiveMonitoringScreen(
+                          key: const ValueKey('monitor-auto'),
+                          mode: ActiveMonitorMode.auto,
+                          batteryOptIgnored: _batteryOptIgnored,
+                          onFixBatteryOpt: _fixBatteryOpt,
+                        )
+                      : _IdleStatusHub(
+                          key: const ValueKey('monitor-idle'),
+                          tokens: tokens,
+                          startingLive: _startingLive,
+                          onStartLive: _startLiveId,
+                          onScheduleAuto: _openScheduleSheet,
+                        ),
+                ),
               ),
             ],
           ),
@@ -329,6 +346,7 @@ class _IdleStatusHub extends StatelessWidget {
   final VoidCallback onScheduleAuto;
 
   const _IdleStatusHub({
+    super.key,
     required this.tokens,
     required this.startingLive,
     required this.onStartLive,
@@ -349,47 +367,175 @@ class _IdleStatusHub extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 68,
-                  height: 68,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: tokens.accentSoft,
-                  ),
-                  child: Icon(
-                    Icons.graphic_eq_rounded,
-                    size: 32,
-                    color: tokens.accent,
-                  ),
+                _HeroAcousticOrb(
+                  tokens: tokens,
+                  starting: startingLive,
+                  onTap: onStartLive,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
                 Text(
-                  'Ready to Identify',
+                  startingLive ? 'Starting Live ID…' : 'Ready To Identify',
                   style: TextStyle(
                     fontFamily: AppTheme.serifFont,
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: FontWeight.w700,
                     color: tokens.text,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
-                  'Start Live ID or schedule an Auto ID session',
+                  startingLive
+                      ? 'Preparing microphone & model'
+                      : 'Tap the orb to start Live ID',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13.5, color: tokens.muted),
+                  style: TextStyle(fontSize: 13, color: tokens.muted),
                 ),
               ],
             ),
           ),
           const Spacer(),
-          IdentifySplitCapsule(
-            tokens: tokens,
-            isLive: false,
-            isStarting: startingLive,
-            onStartLive: onStartLive,
-            onScheduleAuto: onScheduleAuto,
+          Center(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 10,
+                ),
+                foregroundColor: tokens.accentText,
+                backgroundColor: tokens.accentSoft.withValues(alpha: 0.55),
+                side: BorderSide(
+                  color: tokens.accent.withValues(alpha: 0.35),
+                  width: 1.0,
+                ),
+                shape: const StadiumBorder(),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: startingLive ? null : onScheduleAuto,
+              icon: const Icon(Icons.schedule_rounded, size: 17),
+              label: const Text(
+                'Schedule Auto ID',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HeroAcousticOrb extends StatefulWidget {
+  final ChehakTokens tokens;
+  final bool starting;
+  final VoidCallback onTap;
+
+  const _HeroAcousticOrb({
+    required this.tokens,
+    required this.starting,
+    required this.onTap,
+  });
+
+  @override
+  State<_HeroAcousticOrb> createState() => _HeroAcousticOrbState();
+}
+
+class _HeroAcousticOrbState extends State<_HeroAcousticOrb>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rippleCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2800),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _rippleCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _ring(double phase, Color color) {
+    final t = (_rippleCtrl.value + phase) % 1.0;
+    final eased = Curves.easeOut.transform(t);
+    final size = 88.0 + eased * 64.0;
+    final opacity = (1.0 - eased) * 0.28;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: color.withValues(alpha: opacity),
+          width: 1.8,
+        ),
+        color: color.withValues(alpha: opacity * 0.32),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = widget.tokens;
+    final onPrimary = Theme.of(context).colorScheme.onPrimary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Semantics(
+      button: true,
+      label: widget.starting ? 'Starting Live ID' : 'Start Live ID',
+      child: Tooltip(
+        message: 'Start Live ID',
+        child: RepaintBoundary(
+          child: SizedBox(
+            width: 156,
+            height: 156,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                AnimatedBuilder(
+                  animation: _rippleCtrl,
+                  builder: (context, _) => Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      _ring(0.0, tokens.accent),
+                      _ring(0.5, tokens.accent),
+                    ],
+                  ),
+                ),
+                Material(
+                  color: widget.starting
+                      ? tokens.accent.withValues(alpha: 0.85)
+                      : tokens.accent,
+                  shape: const CircleBorder(),
+                  elevation: isDark ? 0 : 4,
+                  shadowColor: tokens.accent.withValues(alpha: 0.38),
+                  child: InkWell(
+                    onTap: widget.starting ? null : widget.onTap,
+                    customBorder: const CircleBorder(),
+                    child: SizedBox(
+                      width: 88,
+                      height: 88,
+                      child: Center(
+                        child: widget.starting
+                            ? SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.8,
+                                  color: onPrimary,
+                                ),
+                              )
+                            : Icon(
+                                Icons.mic_rounded,
+                                size: 36,
+                                color: onPrimary,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
