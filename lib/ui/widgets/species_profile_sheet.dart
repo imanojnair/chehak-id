@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -127,16 +128,34 @@ class _SpeciesProfileSheetState extends ConsumerState<SpeciesProfileSheet> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (displayFile != null)
+                            if (displayFile != null) ...[
+                              ImageFiltered(
+                                imageFilter: ImageFilter.blur(
+                                  sigmaX: 18,
+                                  sigmaY: 18,
+                                  tileMode: TileMode.mirror,
+                                ),
+                                child: Image.file(
+                                  displayFile,
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.center,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (_, _, _) =>
+                                      const SizedBox.shrink(),
+                                ),
+                              ),
+                              ColoredBox(
+                                color: Colors.black.withValues(alpha: 0.14),
+                              ),
                               Image.file(
                                 displayFile,
-                                fit: BoxFit.cover,
+                                fit: BoxFit.contain,
                                 alignment: Alignment.center,
                                 gaplessPlayback: true,
                                 errorBuilder: (_, _, _) =>
                                     const BirdPlaceholderLogo(),
-                              )
-                            else
+                              ),
+                            ] else
                               const BirdPlaceholderLogo(),
                             if (loadingFull)
                               Positioned(
