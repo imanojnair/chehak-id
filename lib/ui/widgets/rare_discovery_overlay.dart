@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../state/app_providers.dart';
+import 'bird_placeholder_logo.dart';
 
 /// Displays the celebratory botanical-foil **Rare Discovery** moment over a
 /// deep emerald-forest scrim with warm sunlit rays, drifting leaf motes,
@@ -280,25 +281,14 @@ class _RareDiscoveryOverlayState extends ConsumerState<_RareDiscoveryOverlay>
                                             ),
                                             clipBehavior: Clip.antiAlias,
                                             child: file == null
-                                                ? Image.asset(
-                                                    'assets/images/chehak_logo.png',
-                                                    fit: BoxFit.cover,
-                                                    filterQuality:
-                                                        FilterQuality.medium,
-                                                  )
+                                                ? const BirdPlaceholderLogo()
                                                 : Image.file(
                                                     file,
                                                     fit: BoxFit.cover,
                                                     alignment: Alignment.center,
                                                     gaplessPlayback: true,
                                                     errorBuilder: (_, _, _) =>
-                                                        Image.asset(
-                                                          'assets/images/chehak_logo.png',
-                                                          fit: BoxFit.cover,
-                                                          filterQuality:
-                                                              FilterQuality
-                                                                  .medium,
-                                                        ),
+                                                        const BirdPlaceholderLogo(),
                                                   ),
                                           ),
                                         ),

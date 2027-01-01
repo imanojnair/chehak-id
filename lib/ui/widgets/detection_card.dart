@@ -5,6 +5,7 @@ import '../../core/models/bird_detection.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
 import '../../state/app_providers.dart';
+import 'bird_placeholder_logo.dart';
 
 class DetectionCard extends ConsumerStatefulWidget {
   final BirdDetection detection;
@@ -29,7 +30,6 @@ class DetectionCard extends ConsumerStatefulWidget {
 }
 
 class _DetectionCardState extends ConsumerState<DetectionCard> {
-  static const _birdLogoAsset = 'assets/images/chehak_logo.png';
 
   @override
   void initState() {
@@ -183,13 +183,8 @@ class _DetectionCardState extends ConsumerState<DetectionCard> {
   }
 
   Widget _logoPlaceholder() {
-    return Image.asset(
-      _birdLogoAsset,
-      key: const ValueKey('detection-species-thumbnail-placeholder'),
-      width: 68,
-      height: 68,
-      fit: BoxFit.cover,
-      filterQuality: FilterQuality.medium,
+    return const BirdPlaceholderLogo(
+      key: ValueKey('detection-species-thumbnail-placeholder'),
     );
   }
 

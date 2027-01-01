@@ -15,7 +15,9 @@ import '../../core/utils/session_format.dart';
 import '../../services/solar_calculator.dart';
 import '../../services/wav_utils.dart';
 import '../../state/app_providers.dart';
+import '../widgets/bird_placeholder_logo.dart';
 import '../widgets/mini_bird_icon.dart';
+import '../widgets/species_profile_sheet.dart';
 import '../widgets/spectrogram_widget.dart';
 
 enum ActiveMonitorMode { live, auto }
@@ -1124,6 +1126,7 @@ class _LiveSpeciesGroup {
   final double peakConfidence;
   final DateTime latestTimestamp;
   final BirdDetection latestDetection;
+  final List<BirdDetection> calls;
 
   const _LiveSpeciesGroup({
     required this.scientificName,
@@ -1132,6 +1135,7 @@ class _LiveSpeciesGroup {
     required this.peakConfidence,
     required this.latestTimestamp,
     required this.latestDetection,
+    required this.calls,
   });
 }
 
@@ -1198,6 +1202,9 @@ class _DetectionsListState extends ConsumerState<_DetectionsList> {
       }
       _lastCounts[entry.key] = calls.length;
 
+      final sortedCalls = List<BirdDetection>.from(calls)
+        ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
       nextGroups.add(
         _LiveSpeciesGroup(
           scientificName: entry.key,
@@ -1206,6 +1213,7 @@ class _DetectionsListState extends ConsumerState<_DetectionsList> {
           peakConfidence: peak,
           latestTimestamp: latest.timestamp,
           latestDetection: latest,
+          calls: sortedCalls,
         ),
       );
     }
@@ -1269,7 +1277,6 @@ class _LiveSpeciesCard extends ConsumerStatefulWidget {
 
 class _LiveSpeciesCardState extends ConsumerState<_LiveSpeciesCard>
     with SingleTickerProviderStateMixin {
-  static const _birdLogoAsset = 'assets/images/chehak_logo.png';
   late final AnimationController _pulseCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 650),
@@ -1309,15 +1316,17 @@ class _LiveSpeciesCardState extends ConsumerState<_LiveSpeciesCard>
     super.dispose();
   }
 
-  Widget _logoPlaceholder() {
-    return Image.asset(
-      _birdLogoAsset,
-      width: 68,
-      height: 68,
-      fit: BoxFit.cover,
-      filterQuality: FilterQuality.medium,
+  void _openBirdProfile(BuildContext context) {
+    final group = widget.group;
+    showSpeciesProfileSheet(
+      context,
+      commonName: group.commonName,
+      scientificName: group.scientificName,
+      tokens: widget.tokens,
     );
   }
+
+  Widget _logoPlaceholder() => const BirdPlaceholderLogo();
 
   @override
   Widget build(BuildContext context) {
@@ -1398,12 +1407,24 @@ class _LiveSpeciesCardState extends ConsumerState<_LiveSpeciesCard>
                           errorBuilder: (_, _, _) => _logoPlaceholder(),
                         ),
                 );
-                if (attribution == null) return thumbnail;
+                final tappable = Semantics(
+                  button: true,
+                  label: 'View details for ${group.commonName}',
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _openBirdProfile(context),
+                      child: thumbnail,
+                    ),
+                  ),
+                );
+                if (attribution == null) return tappable;
                 return Tooltip(
                   message: attribution.displayText,
                   child: Semantics(
                     label: attribution.displayText,
-                    child: thumbnail,
+                    child: tappable,
                   ),
                 );
               },

@@ -1,24 +1,18 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models/app_settings.dart';
-import '../../core/models/bird_detection.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/session_format.dart';
 import '../../services/birdnet_service.dart';
 import '../../services/database_service.dart';
-import '../../services/wav_utils.dart';
 import '../../state/app_providers.dart';
-import '../widgets/chehak_bottom_sheet_frame.dart';
+import '../widgets/bird_placeholder_logo.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/rare_discovery_overlay.dart';
-import '../widgets/species_external_links.dart';
+import '../widgets/species_profile_sheet.dart';
 
 enum _ExplorePeriod { now, thisMonth, allYear }
 
@@ -99,6 +93,7 @@ class _ExploreRarityPalette {
 typedef _SpeciesStat = ({
   int count,
   double maxConfidence,
+  DateTime? maxConfidenceAt,
   DateTime firstSeen,
   DateTime lastSeen,
   double? lastLatitude,
@@ -466,57 +461,98 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Row 1: Explore title + dynamic subtitle + inline Now | Month | Year toggle
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  // Row 1: Progress card (x of y expected here + progress bar + % + Now | Month | Year toggle)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 12, 12),
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: tokens.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Text(
-                              'Explore',
-                              style: TextStyle(
-                                fontFamily: AppTheme.serifFont,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.text,
-                                height: 1.08,
+                            Expanded(
+                              child: Text(
+                                _loading
+                                    ? 'Expected here'
+                                    : '$totalFound of ${allSpecies.length} expected here',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.text,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _loading
-                                  ? 'Expected here'
-                                  : 'Expected here · $totalFound/${allSpecies.length}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.muted,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                            const SizedBox(width: 8),
+                            _PeriodSegmentedToggle(
+                              period: _period,
+                              nowLabel: 'Now',
+                              tokens: tokens,
+                              onChanged: (next) {
+                                if (next == _period) return;
+                                setState(() => _period = next);
+                                unawaited(_loadData());
+                              },
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      _PeriodSegmentedToggle(
-                        period: _period,
-                        nowLabel: 'Now',
-                        tokens: tokens,
-                        onChanged: (next) {
-                          if (next == _period) return;
-                          setState(() => _period = next);
-                          unawaited(_loadData());
-                        },
-                      ),
-                    ],
+                        const SizedBox(height: 9),
+                        Builder(
+                          builder: (_) {
+                            final total = allSpecies.length;
+                            final ratio = (_loading || total <= 0)
+                                ? 0.0
+                                : (totalFound / total).clamp(0.0, 1.0);
+                            final pct = ratio * 100;
+                            final pctLabel = (_loading || total <= 0)
+                                ? '—'
+                                : (pct > 0 && pct < 1
+                                      ? '${pct.toStringAsFixed(1)}%'
+                                      : '${pct.round()}%');
+                            return Row(
+                              children: [
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: LinearProgressIndicator(
+                                      value: ratio,
+                                      minHeight: 6,
+                                      backgroundColor: tokens.surfaceTint,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        tokens.accent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  pctLabel,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.muted,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
 
                   // Row 2: Single horizontally scrollable strip (All ⌄ + rarity pills + 🔍)
                   AnimatedSwitcher(
@@ -716,7 +752,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                       itemCount: foundItems.length,
                                       itemBuilder: (context, idx) => Padding(
                                         padding: const EdgeInsets.only(
-                                          bottom: 8,
+                                          bottom: 6,
                                         ),
                                         child: _buildCard(
                                           foundItems[idx],
@@ -740,7 +776,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                   SliverList.builder(
                                     itemCount: unfoundItems.length,
                                     itemBuilder: (context, idx) => Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
+                                      padding: const EdgeInsets.only(bottom: 6),
                                       child: _buildCard(
                                         unfoundItems[idx],
                                         tokens,
@@ -1058,22 +1094,13 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
     );
   }
 
-  Widget _logoPlaceholder() {
-    return Center(
-      child: FractionallySizedBox(
-        widthFactor: 0.9,
-        heightFactor: 0.9,
-        child: Image.asset(
-          'assets/images/chehak_logo.png',
-          fit: BoxFit.contain,
-          alignment: Alignment.center,
-          filterQuality: FilterQuality.medium,
-        ),
-      ),
-    );
-  }
+  Widget _logoPlaceholder() => const BirdPlaceholderLogo();
 
-  Widget _photoPane({required double opacity}) {
+  Widget _photoPane({
+    required ChehakTokens tokens,
+    required double opacity,
+    required VoidCallback onTap,
+  }) {
     final service = ref.watch(birdThumbnailServiceProvider);
     return Opacity(
       opacity: opacity,
@@ -1081,15 +1108,41 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
         listenable: service,
         builder: (context, _) {
           final file = service.cachedFileFor(widget.item.label.scientificName);
-          if (file == null) {
-            return _logoPlaceholder();
-          }
-          return Image.file(
-            file,
-            fit: BoxFit.cover,
-            alignment: Alignment.center,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => _logoPlaceholder(),
+          final frame = Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              color: tokens.accentSoft,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: tokens.accent.withValues(alpha: 0.22),
+                width: 0.5,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: file == null
+                ? _logoPlaceholder()
+                : Image.file(
+                    file,
+                    width: 68,
+                    height: 68,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.center,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => _logoPlaceholder(),
+                  ),
+          );
+          return Semantics(
+            button: true,
+            label: 'View details for ${widget.item.label.commonName}',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(12),
+                child: frame,
+              ),
+            ),
           );
         },
       ),
@@ -1125,102 +1178,81 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
               ),
             ),
           ),
-        ConstrainedBox(
-          constraints: BoxConstraints(minHeight: isFound ? 68 : 54),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Full-bleed bird photo filling the left edge of the card
-                Semantics(
-                  button: true,
-                  label: 'View details for ${widget.item.label.commonName}',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _openBirdSummary(context),
-                    child: SizedBox(
-                      width: 54,
-                      child: _photoPane(opacity: isFound ? 1.0 : 0.72),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // Padded 68×68 rounded-square photo matching Session Summary & Monitoring
+              _photoPane(
+                tokens: tokens,
+                opacity: isFound ? 1.0 : 0.72,
+                onTap: () => _openBirdSummary(context),
+              ),
+              const SizedBox(width: 12),
+              // Center details: common name, scientific name, optional found stats
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      widget.item.label.commonName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.text,
+                        height: 1.18,
+                      ),
                     ),
-                  ),
-                ),
-                // Center details: common name, scientific name, optional found stats
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      10,
-                      isFound ? 7 : 4,
-                      6,
-                      isFound ? 7 : 4,
+                    const SizedBox(height: 1.5),
+                    Text(
+                      widget.item.label.scientificName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                        color: tokens.mutedSoft,
+                        height: 1.18,
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          widget.item.label.commonName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: tokens.text,
-                            height: 1.18,
-                          ),
+                    if (isFound) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${(widget.stat!.maxConfidence * 100).round()}% · ${widget.stat!.count}×',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                          color: isRare
+                              ? palette.rareStar
+                              : (isUncommon
+                                    ? palette.uncommonStar
+                                    : palette.commonStar),
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                        const SizedBox(height: 1.5),
-                        Text(
-                          widget.item.label.scientificName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontStyle: FontStyle.italic,
-                            color: tokens.mutedSoft,
-                            height: 1.18,
-                          ),
-                        ),
-                        if (isFound) ...[
-                          const SizedBox(height: 3.5),
-                          Text(
-                            '${(widget.stat!.maxConfidence * 100).round()}% · ${widget.stat!.count}×',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              height: 1.15,
-                              color: isRare
-                                  ? palette.rareStar
-                                  : (isUncommon
-                                        ? palette.uncommonStar
-                                        : palette.commonStar),
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                      ),
+                    ],
+                  ],
                 ),
-                // Right column: 3-slot stars + matching check/bell badge
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    2,
-                    isFound ? 7 : 4,
-                    10,
-                    isFound ? 7 : 4,
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
+              ),
+              const SizedBox(width: 8),
+              // Right column: 3-slot stars + matching check/bell badge
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
                     isFound
                         ? Tooltip(
                             message: 'Found',
                             child: Container(
-                              width: 20,
-                              height: 20,
+                              width: 22,
+                              height: 22,
                               decoration: BoxDecoration(
                                 color: isRare
                                     ? const Color(0xFF9B7A3B)
@@ -1233,7 +1265,7 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
                               ),
                               child: Icon(
                                 Icons.check_rounded,
-                                size: 12.5,
+                                size: 13.5,
                                 color: isRare
                                     ? Colors.white
                                     : Theme.of(context).colorScheme.onPrimary,
@@ -1244,10 +1276,10 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
                             message: widget.watched ? 'Remove alert' : 'Alert me',
                             child: InkResponse(
                               onTap: widget.onToggleWatch,
-                              radius: 18,
+                              radius: 20,
                               child: Container(
-                                width: 20,
-                                height: 20,
+                                width: 22,
+                                height: 22,
                                 decoration: BoxDecoration(
                                   color: widget.watched
                                       ? (isRare
@@ -1258,15 +1290,15 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
                                   border: Border.all(
                                     color: widget.watched
                                         ? Colors.white.withValues(alpha: 0.35)
-                                        : borderColor.withValues(alpha: 0.7),
-                                    width: 0.6,
+                                        : borderColor.withValues(alpha: 0.75),
+                                    width: 0.8,
                                   ),
                                 ),
                                 child: Icon(
                                   widget.watched
                                       ? Icons.notifications_active_rounded
                                       : Icons.notifications_none_rounded,
-                                  size: 12.5,
+                                  size: 14.5,
                                   color: widget.watched
                                       ? (isRare
                                             ? Colors.white
@@ -1282,9 +1314,7 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
                     _starRow(starColor),
                   ],
                 ),
-              ),
-              ],
-            ),
+            ],
           ),
         ),
       ],
@@ -1357,625 +1387,11 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
   }
 
   void _openBirdSummary(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _ExploreBirdSummarySheet(
-        commonName: widget.item.label.commonName,
-        scientificName: widget.item.label.scientificName,
-        rarity: widget.rarity,
-        stat: widget.stat,
-        tokens: widget.tokens,
-      ),
-    );
-  }
-}
-
-class _ExploreBirdSummarySheet extends ConsumerStatefulWidget {
-  final String commonName;
-  final String scientificName;
-  final _RarityTier rarity;
-  final _SpeciesStat? stat;
-  final ChehakTokens tokens;
-
-  const _ExploreBirdSummarySheet({
-    required this.commonName,
-    required this.scientificName,
-    required this.rarity,
-    required this.stat,
-    required this.tokens,
-  });
-
-  @override
-  ConsumerState<_ExploreBirdSummarySheet> createState() =>
-      _ExploreBirdSummarySheetState();
-}
-
-class _ExploreBirdSummarySheetState
-    extends ConsumerState<_ExploreBirdSummarySheet> {
-  final AudioPlayer _player = AudioPlayer();
-  StreamSubscription<PlayerState>? _playerStateSub;
-  List<BirdDetection> _calls = const [];
-  bool _loadingCalls = true;
-  String? _playingId;
-  int _playSeq = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _playerStateSub = _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed && mounted) {
-        setState(() => _playingId = null);
-      }
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final service = ref.read(birdThumbnailServiceProvider);
-      service.requestThumbnail(widget.scientificName);
-      service.requestFullPhoto(widget.scientificName);
-    });
-    _loadCalls();
-  }
-
-  Future<void> _loadCalls() async {
-    if (widget.stat == null) {
-      if (mounted) setState(() => _loadingCalls = false);
-      return;
-    }
-    try {
-      final rows = await DatabaseService.instance.getDetectionsForSpecies(
-        widget.scientificName,
-      );
-      if (!mounted) return;
-      setState(() {
-        _calls = rows;
-        _loadingCalls = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loadingCalls = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _playerStateSub?.cancel();
-    _player.dispose();
-    super.dispose();
-  }
-
-  bool _canPlay(BirdDetection call) {
-    final path = call.clipPath;
-    if (path == null || path.isEmpty) return false;
-    return File(path).existsSync();
-  }
-
-  Future<void> _togglePlay(BirdDetection call) async {
-    final path = call.clipPath;
-    if (path == null || path.isEmpty) return;
-
-    if (_playingId == call.id) {
-      _playSeq++;
-      await _player.stop();
-      if (mounted) setState(() => _playingId = null);
-      return;
-    }
-
-    final seq = ++_playSeq;
-    try {
-      await _player.stop();
-      final playablePath = await WavUtils.prepareLoudPlaybackPath(path);
-      if (!mounted || seq != _playSeq) return;
-      await _player.setFilePath(playablePath);
-      if (!mounted || seq != _playSeq) return;
-      setState(() => _playingId = call.id);
-      await _player.play();
-    } catch (_) {
-      if (mounted && seq == _playSeq) {
-        setState(() => _playingId = null);
-      }
-    }
-  }
-
-  static String _formatOffset(double seconds) {
-    final total = seconds.round();
-    final mins = total ~/ 60;
-    final secs = total % 60;
-    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
-  }
-
-  Widget _confidencePill(double confidence, {String label = 'Confidence'}) {
-    final tokens = widget.tokens;
-    final pct = (confidence * 100).round();
-    final isStrong = confidence >= 0.75;
-    final bg = isStrong ? tokens.accentSoft : tokens.warningBg;
-    final fg = isStrong ? tokens.accentText : tokens.warningFg;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        '$label: $pct%',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: fg,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = widget.tokens;
-    final service = ref.watch(birdThumbnailServiceProvider);
-    final isFound = widget.stat != null;
-    final maxConf = widget.stat?.maxConfidence ?? 0.0;
-    final totalCount = _calls.isNotEmpty
-        ? _calls.length
-        : (widget.stat?.count ?? 0);
-
-    return ChehakBottomSheetFrame(
-      title: widget.commonName,
-      tokens: tokens,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            widget.scientificName,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontStyle: FontStyle.italic,
-              color: tokens.mutedSoft,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ListenableBuilder(
-            listenable: service,
-            builder: (context, _) {
-              final fullFile = service.cachedFullPhotoFor(
-                widget.scientificName,
-              );
-              final thumbFile = service.cachedFileFor(widget.scientificName);
-              final displayFile = fullFile ?? thumbFile;
-              final attribution = displayFile == null
-                  ? null
-                  : service.attributionFor(widget.scientificName);
-              final loadingFull = service.isFullPhotoLoading(
-                widget.scientificName,
-              );
-              final isOnline = service.isOnline;
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 260),
-                    child: AspectRatio(
-                      aspectRatio: 4 / 3,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: tokens.accentSoft,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: tokens.accent.withValues(alpha: 0.22),
-                            width: 0.5,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (displayFile != null)
-                              Image.file(
-                                displayFile,
-                                fit: BoxFit.cover,
-                                alignment: Alignment.center,
-                                gaplessPlayback: true,
-                                errorBuilder: (_, _, _) => Image.asset(
-                                  'assets/images/chehak_logo.png',
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.center,
-                                  filterQuality: FilterQuality.medium,
-                                ),
-                              )
-                            else
-                              Image.asset(
-                                'assets/images/chehak_logo.png',
-                                fit: BoxFit.cover,
-                                alignment: Alignment.center,
-                                filterQuality: FilterQuality.medium,
-                              ),
-                            if (loadingFull)
-                              Positioned(
-                                right: 10,
-                                bottom: 10,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.55),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SizedBox(
-                                        width: 11,
-                                        height: 11,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 1.8,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                      SizedBox(width: 6),
-                                      Text(
-                                        'Loading full photo',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (attribution != null) ...[
-                    const SizedBox(height: 5),
-                    Text(
-                      attribution.displayText,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        height: 1.3,
-                        color: tokens.mutedSoft,
-                      ),
-                    ),
-                  ],
-                  if (fullFile == null && !isOnline) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.cloud_off_rounded,
-                          size: 13,
-                          color: tokens.muted,
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            'Offline - unable to fetch picture',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: tokens.muted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 14),
-          if (isFound) ...[
-            Wrap(
-              spacing: 10,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.graphic_eq_rounded,
-                      size: 15,
-                      color: tokens.muted,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '$totalCount ${totalCount == 1 ? 'detection' : 'detections'}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.text,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                _confidencePill(maxConf, label: 'Max Confidence'),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _buildDiscoverySummaryCard(context, widget.stat!, tokens),
-            const SizedBox(height: 12),
-            SpeciesExternalLinks(
-              scientificName: widget.scientificName,
-              commonName: widget.commonName,
-              tokens: tokens,
-            ),
-            const SizedBox(height: 12),
-            Divider(height: 1, color: tokens.border),
-            const SizedBox(height: 8),
-            if (_loadingCalls)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Center(
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: tokens.accent,
-                    ),
-                  ),
-                ),
-              )
-            else if (_calls.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'Previously discovered — original sessions were deleted, so audio clips are no longer stored.',
-                  style: TextStyle(fontSize: 12.5, color: tokens.muted),
-                ),
-              )
-            else
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < _calls.length; i++) ...[
-                    if (i > 0) Divider(height: 1, color: tokens.border),
-                    _buildCallRow(context, _calls[i], tokens),
-                  ],
-                ],
-              ),
-          ] else ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: tokens.surfaceTint,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.border),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.hearing_disabled_rounded,
-                    size: 16,
-                    color: tokens.mutedSoft,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Not heard yet — detections will appear here once recorded.',
-                      style: TextStyle(fontSize: 12.5, color: tokens.muted),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            SpeciesExternalLinks(
-              scientificName: widget.scientificName,
-              commonName: widget.commonName,
-              tokens: tokens,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Future<void> _openInMaps(
-    BuildContext context,
-    double lat,
-    double lon,
-  ) async {
-    final uri = Uri.https('maps.google.com', '/', {'q': '$lat,$lon'});
-    try {
-      final launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open maps app.')),
-        );
-      }
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open maps app.')),
-        );
-      }
-    }
-  }
-
-  Widget _buildDiscoverySummaryCard(
-    BuildContext context,
-    _SpeciesStat stat,
-    ChehakTokens tokens,
-  ) {
-    final lastDate = formatSessionDateHeader(stat.lastSeen);
-    final lastTime = formatSessionTime(context, stat.lastSeen);
-    final firstDate = formatSessionDateHeader(stat.firstSeen);
-    final firstTime = formatSessionTime(context, stat.firstSeen);
-    final showFirstSeen =
-        stat.lastSeen.difference(stat.firstSeen).inMinutes >= 1;
-
-    // Prefer persisted GPS on discovered_species; fall back to newest loaded call.
-    double? lat = stat.lastLatitude;
-    double? lon = stat.lastLongitude;
-    if (lat == null || lon == null) {
-      for (final c in _calls) {
-        if (c.latitude != null && c.longitude != null) {
-          lat = c.latitude;
-          lon = c.longitude;
-          break;
-        }
-      }
-    }
-    final hasGps = lat != null && lon != null;
-    final gpsText = hasGps
-        ? '${lat.toStringAsFixed(4)}, ${lon.toStringAsFixed(4)}'
-        : 'Unavailable';
-
-    Widget infoRow({
-      required IconData icon,
-      required String label,
-      required String value,
-      VoidCallback? onTap,
-    }) {
-      final content = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(
-          children: [
-            Icon(icon, size: 15, color: tokens.muted),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(fontSize: 12, color: tokens.muted),
-            ),
-            const Spacer(),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: onTap != null ? tokens.accentText : tokens.text,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            if (onTap != null) ...[
-              const SizedBox(width: 4),
-              Icon(
-                Icons.open_in_new_rounded,
-                size: 12.5,
-                color: tokens.muted,
-              ),
-            ],
-          ],
-        ),
-      );
-      if (onTap == null) return content;
-      return InkWell(onTap: onTap, child: content);
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: tokens.surfaceTint,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tokens.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          infoRow(
-            icon: Icons.schedule_rounded,
-            label: 'Last found',
-            value: '$lastDate • $lastTime',
-          ),
-          if (showFirstSeen) ...[
-            Divider(height: 1, color: tokens.border),
-            infoRow(
-              icon: Icons.history_rounded,
-              label: 'First found',
-              value: '$firstDate • $firstTime',
-            ),
-          ],
-          Divider(height: 1, color: tokens.border),
-          infoRow(
-            icon: Icons.location_on_outlined,
-            label: 'Last location',
-            value: gpsText,
-            onTap: hasGps ? () => _openInMaps(context, lat!, lon!) : null,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCallRow(
-    BuildContext context,
-    BirdDetection call,
-    ChehakTokens tokens,
-  ) {
-    final playable = _canPlay(call);
-    final isPlaying = _playingId == call.id;
-    final dateStr = formatSessionDateHeader(call.timestamp);
-    final timeStr = formatSessionTimeWithSeconds(context, call.timestamp);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$dateStr • $timeStr • @ ${_formatOffset(call.offsetSeconds)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.text,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(height: 3),
-                _confidencePill(call.confidence),
-              ],
-            ),
-          ),
-          if (playable) ...[
-            const SizedBox(width: 10),
-            InkWell(
-              onTap: () => _togglePlay(call),
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isPlaying ? tokens.accentSoft : Colors.transparent,
-                  border: Border.all(
-                    color: tokens.accent.withValues(alpha: 0.45),
-                    width: 1.0,
-                  ),
-                ),
-                child: Icon(
-                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  size: 19,
-                  color: tokens.accentText,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
+    showSpeciesProfileSheet(
+      context,
+      commonName: widget.item.label.commonName,
+      scientificName: widget.item.label.scientificName,
+      tokens: widget.tokens,
     );
   }
 }

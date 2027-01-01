@@ -151,15 +151,21 @@ class DatabaseService {
         common_name TEXT NOT NULL,
         detection_count INTEGER NOT NULL DEFAULT 0,
         max_confidence REAL NOT NULL DEFAULT 0.0,
+        max_confidence_at INTEGER,
         first_seen INTEGER NOT NULL,
         last_seen INTEGER NOT NULL,
         last_latitude REAL,
         last_longitude REAL
       )
     ''');
-    // Safely add GPS columns for databases created before these fields existed.
+    // Safely add columns for databases created before these fields existed.
     final cols = await db.rawQuery('PRAGMA table_info(discovered_species)');
     final colNames = {for (final c in cols) c['name'] as String?};
+    if (!colNames.contains('max_confidence_at')) {
+      await db.execute(
+        'ALTER TABLE discovered_species ADD COLUMN max_confidence_at INTEGER',
+      );
+    }
     if (!colNames.contains('last_latitude')) {
       await db.execute(
         'ALTER TABLE discovered_species ADD COLUMN last_latitude REAL',
@@ -238,6 +244,24 @@ class DatabaseService {
         whereArgs: [sciKey],
       );
     }
+    // Populate timestamp of each species' highest-confidence detection.
+    final peakRows = await db.rawQuery('''
+      SELECT LOWER(TRIM(scientific_name)) AS sci_key, confidence, timestamp
+      FROM detections
+      WHERE TRIM(scientific_name) != ''
+      ORDER BY confidence DESC, timestamp DESC
+    ''');
+    final peakSeen = <String>{};
+    for (final row in peakRows) {
+      final sciKey = row['sci_key'] as String?;
+      if (sciKey == null || !peakSeen.add(sciKey)) continue;
+      await db.update(
+        'discovered_species',
+        {'max_confidence_at': row['timestamp']},
+        where: 'scientific_key = ? AND max_confidence_at IS NULL',
+        whereArgs: [sciKey],
+      );
+    }
   }
 
   Future<void> _recordSpeciesDiscoveryTxn(
@@ -255,16 +279,23 @@ class DatabaseService {
         common_name,
         detection_count,
         max_confidence,
+        max_confidence_at,
         first_seen,
         last_seen,
         last_latitude,
         last_longitude
-      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(scientific_key) DO UPDATE SET
         scientific_name = excluded.scientific_name,
         common_name = excluded.common_name,
         detection_count = discovered_species.detection_count + 1,
         max_confidence = MAX(discovered_species.max_confidence, excluded.max_confidence),
+        max_confidence_at = CASE
+          WHEN excluded.max_confidence > discovered_species.max_confidence
+               OR discovered_species.max_confidence_at IS NULL
+            THEN excluded.max_confidence_at
+          ELSE discovered_species.max_confidence_at
+        END,
         first_seen = MIN(discovered_species.first_seen, excluded.first_seen),
         last_seen = MAX(discovered_species.last_seen, excluded.last_seen),
         last_latitude = CASE
@@ -285,6 +316,7 @@ class DatabaseService {
         d.scientificName,
         d.commonName,
         d.confidence,
+        tsMs,
         tsMs,
         tsMs,
         d.latitude,
@@ -505,6 +537,7 @@ class DatabaseService {
       ({
         int count,
         double maxConfidence,
+        DateTime? maxConfidenceAt,
         DateTime firstSeen,
         DateTime lastSeen,
         double? lastLatitude,
@@ -521,6 +554,7 @@ class DatabaseService {
           ({
             int count,
             double maxConfidence,
+            DateTime? maxConfidenceAt,
             DateTime firstSeen,
             DateTime lastSeen,
             double? lastLatitude,
@@ -532,11 +566,15 @@ class DatabaseService {
       if (sci.isEmpty) continue;
       final cnt = (row['detection_count'] as num?)?.toInt() ?? 0;
       final maxConf = (row['max_confidence'] as num?)?.toDouble() ?? 0.0;
+      final maxConfMs = (row['max_confidence_at'] as num?)?.toInt();
       final firstMs = (row['first_seen'] as num?)?.toInt() ?? 0;
       final lastMs = (row['last_seen'] as num?)?.toInt() ?? firstMs;
       stats[sci] = (
         count: cnt,
         maxConfidence: maxConf,
+        maxConfidenceAt: maxConfMs != null
+            ? DateTime.fromMillisecondsSinceEpoch(maxConfMs)
+            : null,
         firstSeen: DateTime.fromMillisecondsSinceEpoch(firstMs),
         lastSeen: DateTime.fromMillisecondsSinceEpoch(lastMs),
         lastLatitude: (row['last_latitude'] as num?)?.toDouble(),
