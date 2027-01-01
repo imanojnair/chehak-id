@@ -76,7 +76,10 @@ class _DetectionCardState extends ConsumerState<DetectionCard> {
               listenable: service,
               builder: (context, _) {
                 final file = service.cachedFileFor(detection.scientificName);
-                return Container(
+                final attribution = file == null
+                    ? null
+                    : service.attributionFor(detection.scientificName);
+                final thumbnail = Container(
                   key: const ValueKey('detection-species-thumbnail'),
                   width: 68,
                   height: 68,
@@ -103,6 +106,14 @@ class _DetectionCardState extends ConsumerState<DetectionCard> {
                           gaplessPlayback: true,
                           errorBuilder: (_, _, _) => _logoPlaceholder(),
                         ),
+                );
+                if (attribution == null) return thumbnail;
+                return Tooltip(
+                  message: attribution.displayText,
+                  child: Semantics(
+                    label: attribution.displayText,
+                    child: thumbnail,
+                  ),
                 );
               },
             ),

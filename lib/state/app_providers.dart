@@ -1551,7 +1551,14 @@ class FileAnalysisState {
   final String? fileName;
   final String? filePath;
   final double durationSeconds;
+  final double elapsedAudioSeconds;
+  final double? estimatedRemainingSeconds;
+  final int detectionCount;
+  final int uniqueSpeciesCount;
+  final BirdDetection? latestDetection;
+  final DateTime? startedAt;
   final RecordingSession? session;
+  final RecordingSession? completedSessionToShow;
   final List<BirdDetection> detections;
   final String? error;
 
@@ -1561,7 +1568,14 @@ class FileAnalysisState {
     this.fileName,
     this.filePath,
     this.durationSeconds = 0.0,
+    this.elapsedAudioSeconds = 0.0,
+    this.estimatedRemainingSeconds,
+    this.detectionCount = 0,
+    this.uniqueSpeciesCount = 0,
+    this.latestDetection,
+    this.startedAt,
     this.session,
+    this.completedSessionToShow,
     this.detections = const [],
     this.error,
   });
@@ -1578,28 +1592,119 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
   /// into RAM), so memory stays flat regardless of file length.
   static const int maxInputSeconds = 3 * 60 * 60;
 
+  bool _cancelRequested = false;
+  AudioDecoderService? _activeDecoder;
+
   @override
   FileAnalysisState build() => const FileAnalysisState();
 
-  Future<void> analyzeFile(String filePath) async {
+  void cancelAnalysis() {
+    if (!state.isAnalyzing) return;
+    _cancelRequested = true;
+    unawaited(_activeDecoder?.cancelDecode());
+  }
+
+  void clearCompletedSessionNavigation() {
+    if (state.completedSessionToShow == null) return;
+    state = FileAnalysisState(
+      isAnalyzing: state.isAnalyzing,
+      progress: state.progress,
+      fileName: state.fileName,
+      filePath: state.filePath,
+      durationSeconds: state.durationSeconds,
+      elapsedAudioSeconds: state.elapsedAudioSeconds,
+      estimatedRemainingSeconds: state.estimatedRemainingSeconds,
+      detectionCount: state.detectionCount,
+      uniqueSpeciesCount: state.uniqueSpeciesCount,
+      latestDetection: state.latestDetection,
+      startedAt: state.startedAt,
+      session: state.session,
+      completedSessionToShow: null,
+      detections: state.detections,
+      error: state.error,
+    );
+  }
+
+  void clearResult() {
     if (state.isAnalyzing) return;
+    state = const FileAnalysisState();
+  }
+
+  Future<void> analyzeFile(
+    String filePath, {
+    double? latitude,
+    double? longitude,
+    DateTime? recordingDate,
+  }) async {
+    if (state.isAnalyzing) return;
+
+    // Guard against model/audio contention regardless of caller (e.g. Share intent).
+    final live = ref.read(liveControllerProvider);
+    final auto = ref.read(scheduledControllerProvider);
+    if (live.isListening || live.isStarting || auto.isRunning) {
+      state = FileAnalysisState(
+        fileName: p.basename(filePath),
+        filePath: filePath,
+        error:
+            'Stop active Live ID or Auto ID before analyzing an audio file.',
+      );
+      return;
+    }
+
+    _cancelRequested = false;
+    final wallStart = DateTime.now();
     final fileName = p.basename(filePath);
     state = FileAnalysisState(
       isAnalyzing: true,
-      progress: 0.05,
+      progress: 0.0,
       fileName: fileName,
       filePath: filePath,
+      startedAt: wallStart,
     );
 
     try {
       await ref.read(birdNetInitProvider.future);
+      if (_cancelRequested) {
+        state = const FileAnalysisState();
+        return;
+      }
+
       final decoder = AudioDecoderService(ref.read(audioWorkerProvider));
+      _activeDecoder = decoder;
       final settings =
           ref.read(appSettingsProvider).value ?? const AppSettings();
-      final geoScores =
-          ref.read(geoScoresProvider).value ??
-          await ref.read(geoScoresProvider.future).catchError((_) => null);
       final birdNet = ref.read(birdNetServiceProvider);
+
+      final effLat = latitude ?? settings.latitude;
+      final effLon = longitude ?? settings.longitude;
+      final effAcc = (latitude != null && longitude != null)
+          ? null
+          : settings.gpsAccuracyMeters;
+      final effDate = recordingDate ?? DateTime.now();
+
+      Float32List? geoScores;
+      final hasOverride =
+          latitude != null || longitude != null || recordingDate != null;
+      if (hasOverride && effLat != null && effLon != null) {
+        final targetWeek = BirdNetService.currentBirdNetWeek(effDate);
+        geoScores = await birdNet
+            .computeGeoScores(
+              latitude: effLat,
+              longitude: effLon,
+              week: targetWeek,
+            )
+            .catchError((_) => Float32List(0));
+        if (geoScores.isEmpty) geoScores = null;
+      } else {
+        geoScores =
+            ref.read(geoScoresProvider).value ??
+            await ref.read(geoScoresProvider.future).catchError((_) => null);
+      }
+
+      if (_cancelRequested) {
+        state = const FileAnalysisState();
+        return;
+      }
 
       final segLen =
           (settings.windowDurationSeconds.clamp(1.0, 6.0) *
@@ -1615,8 +1720,9 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
       );
 
       final sessionId = _uuid.v4();
-      final now = DateTime.now();
       final detections = <BirdDetection>[];
+      final uniqueSpeciesSet = <String>{};
+      BirdDetection? latestHit;
 
       // The file is streamed window-by-window from the worker isolate; the
       // full decoded sample buffer never exists (hours of 32 kHz float data
@@ -1624,6 +1730,7 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
       final source = await decoder.openStream(filePath);
       final durationSeconds = source.durationSeconds;
       final totalSamples = source.totalSamples;
+      final scanWallStart = DateTime.now();
       try {
         if (durationSeconds > maxInputSeconds) {
           final hours = (maxInputSeconds / 3600).toStringAsFixed(0);
@@ -1639,25 +1746,74 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
           return;
         }
 
+        state = FileAnalysisState(
+          isAnalyzing: true,
+          progress: 0.0,
+          fileName: fileName,
+          filePath: filePath,
+          durationSeconds: durationSeconds,
+          elapsedAudioSeconds: 0.0,
+          startedAt: wallStart,
+        );
+
         final totalSteps = totalSamples <= segLen
             ? 1
             : ((totalSamples - segLen) / hopSamples).floor() + 1;
 
+        // Sliding window buffer: reuse overlapping tail samples instead of
+        // re-reading, re-decoding, and re-transferring them across isolates.
+        final windowBuf = Float32List(segLen);
+        var bufferedSamples = 0;
+
         for (var step = 0; step < totalSteps; step++) {
+          if (_cancelRequested) {
+            state = const FileAnalysisState();
+            return;
+          }
+
           final start = step * hopSamples;
           final end = math.min(start + segLen, totalSamples);
-          // Pull one window at a time; zero-pad the final partial window,
-          // matching the historical whole-file decoder behaviour.
-          final chunk = Float32List(segLen);
-          if (end > start) {
-            final raw = await source.readRange(start, end - start);
-            if (raw.isNotEmpty) {
-              chunk.setRange(0, math.min(raw.length, segLen), raw);
+          final needed = math.max(0, end - start);
+
+          if (step == 0 || hopSamples >= segLen) {
+            windowBuf.fillRange(0, segLen, 0.0);
+            if (needed > 0) {
+              final raw = await source.readRange(start, needed);
+              if (raw.isNotEmpty) {
+                windowBuf.setRange(0, math.min(raw.length, segLen), raw);
+                bufferedSamples = math.min(raw.length, segLen);
+              } else {
+                bufferedSamples = 0;
+              }
+            } else {
+              bufferedSamples = 0;
+            }
+          } else {
+            final keep = math.max(0, bufferedSamples - hopSamples);
+            if (keep > 0) {
+              windowBuf.setRange(0, keep, windowBuf, hopSamples);
+            }
+            if (keep < segLen) {
+              windowBuf.fillRange(keep, segLen, 0.0);
+            }
+            final readStart = start + keep;
+            final toRead = math.max(0, end - readStart);
+            if (toRead > 0) {
+              final raw = await source.readRange(readStart, toRead);
+              if (raw.isNotEmpty) {
+                final copyLen = math.min(raw.length, segLen - keep);
+                windowBuf.setRange(keep, keep + copyLen, raw);
+                bufferedSamples = keep + copyLen;
+              } else {
+                bufferedSamples = keep;
+              }
+            } else {
+              bufferedSamples = keep;
             }
           }
 
           final preds = await birdNet.predictSegment(
-            chunk,
+            windowBuf,
             threshold: settings.confidenceThreshold,
             sensitivity: settings.sensitivity,
             geoScores: geoScores,
@@ -1669,35 +1825,56 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
 
           final offsetSec = start / BirdNetService.sampleRate;
           for (final pred in preds) {
-            detections.add(
-              BirdDetection(
-                id: _uuid.v4(),
-                sessionId: sessionId,
-                labelIndex: pred.label.index,
-                scientificName: pred.label.scientificName,
-                commonName: pred.label.commonName,
-                confidence: pred.confidence,
-                rawConfidence: pred.rawConfidence,
-                geoScore: pred.geoScore,
-                timestamp: now.add(
-                  Duration(milliseconds: (offsetSec * 1000).round()),
-                ),
-                offsetSeconds: offsetSec,
-                latitude: settings.latitude,
-                longitude: settings.longitude,
-                gpsAccuracyMeters: settings.gpsAccuracyMeters,
+            final det = BirdDetection(
+              id: _uuid.v4(),
+              sessionId: sessionId,
+              labelIndex: pred.label.index,
+              scientificName: pred.label.scientificName,
+              commonName: pred.label.commonName,
+              confidence: pred.confidence,
+              rawConfidence: pred.rawConfidence,
+              geoScore: pred.geoScore,
+              timestamp: effDate.add(
+                Duration(milliseconds: (offsetSec * 1000).round()),
               ),
+              offsetSeconds: offsetSec,
+              latitude: effLat,
+              longitude: effLon,
+              gpsAccuracyMeters: effAcc,
             );
+            detections.add(det);
+            uniqueSpeciesSet.add(det.scientificName);
+            latestHit = det;
           }
 
-          if (step % 10 == 0 || step + 1 == totalSteps) {
+          if (_cancelRequested) {
+            state = const FileAnalysisState();
+            return;
+          }
+
+          if (step % 3 == 0 || preds.isNotEmpty || step + 1 == totalSteps) {
+            final frac = ((step + 1) / totalSteps).clamp(0.0, 1.0);
+            final elapsedSec = end / BirdNetService.sampleRate;
+            final wallElapsedSec =
+                DateTime.now().difference(scanWallStart).inMilliseconds /
+                1000.0;
+            final etaSec = (frac >= 0.05 && frac < 1.0 && wallElapsedSec > 0.5)
+                ? wallElapsedSec * ((1.0 - frac) / frac)
+                : null;
+            // O(1) state update: avoid copying the growing detections list on
+            // every progress tick; attach the full list once at completion.
             state = FileAnalysisState(
               isAnalyzing: true,
-              progress: 0.1 + 0.9 * ((step + 1) / totalSteps),
+              progress: frac,
               fileName: fileName,
               filePath: filePath,
               durationSeconds: durationSeconds,
-              detections: List.unmodifiable(detections),
+              elapsedAudioSeconds: elapsedSec,
+              estimatedRemainingSeconds: etaSec,
+              detectionCount: detections.length,
+              uniqueSpeciesCount: uniqueSpeciesSet.length,
+              latestDetection: latestHit,
+              startedAt: wallStart,
             );
           }
         }
@@ -1705,23 +1882,37 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
         await source.dispose();
       }
 
-      final uniqueSpecies = detections
-          .map((d) => d.scientificName)
-          .toSet()
-          .length;
+      if (_cancelRequested) {
+        state = const FileAnalysisState();
+        return;
+      }
+
+      final uniqueSpecies = uniqueSpeciesSet.length;
+      final sessionWeather = await WeatherService().fetchWeatherForDate(
+        latitude: effLat,
+        longitude: effLon,
+        date: effDate,
+        enabled: settings.weatherEnabled,
+      );
+      if (_cancelRequested) {
+        state = const FileAnalysisState();
+        return;
+      }
+
       final session = RecordingSession(
         id: sessionId,
         mode: SessionMode.file,
         title: fileName,
         observerName: settings.defaultObserver,
         status: SessionStatus.completed,
-        startedAt: now,
+        startedAt: effDate,
         endedAt: DateTime.now(),
         totalElapsedSeconds: durationSeconds.round(),
         activeListeningSeconds: durationSeconds.round(),
-        latitude: settings.latitude,
-        longitude: settings.longitude,
-        gpsAccuracyMeters: settings.gpsAccuracyMeters,
+        latitude: effLat,
+        longitude: effLon,
+        gpsAccuracyMeters: effAcc,
+        weather: sessionWeather,
         audioPath: filePath,
         detectionCount: detections.length,
         uniqueSpeciesCount: uniqueSpecies,
@@ -1734,7 +1925,7 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
           detections,
         );
         final thumbnails = ref.read(birdThumbnailServiceProvider);
-        for (final name in detections.map((d) => d.scientificName).toSet()) {
+        for (final name in uniqueSpeciesSet) {
           thumbnails.requestThumbnail(name);
         }
       }
@@ -1746,10 +1937,21 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
         fileName: fileName,
         filePath: filePath,
         durationSeconds: durationSeconds,
+        elapsedAudioSeconds: durationSeconds,
+        estimatedRemainingSeconds: 0.0,
+        detectionCount: detections.length,
+        uniqueSpeciesCount: uniqueSpecies,
+        latestDetection: latestHit,
+        startedAt: wallStart,
         session: session,
-        detections: detections,
+        completedSessionToShow: session,
+        detections: List.unmodifiable(detections),
       );
     } catch (e) {
+      if (_cancelRequested) {
+        state = const FileAnalysisState();
+        return;
+      }
       state = FileAnalysisState(
         isAnalyzing: false,
         progress: 0.0,
@@ -1757,6 +1959,8 @@ class FileAnalysisController extends Notifier<FileAnalysisState> {
         filePath: filePath,
         error: e.toString(),
       );
+    } finally {
+      _activeDecoder = null;
     }
   }
 }
@@ -1845,6 +2049,7 @@ class UploadQueueNotifier extends AsyncNotifier<List<UploadQueueItem>> {
 }
 
 final storageStatsProvider = FutureProvider<LocalStorageStats>((ref) {
+  ref.watch(sessionsProvider);
   return DatabaseService.instance.calculateLocalStorageStats();
 });
 

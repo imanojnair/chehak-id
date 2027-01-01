@@ -1324,7 +1324,10 @@ class _LiveSpeciesCardState extends ConsumerState<_LiveSpeciesCard>
               listenable: service,
               builder: (context, _) {
                 final file = service.cachedFileFor(group.scientificName);
-                return Container(
+                final attribution = file == null
+                    ? null
+                    : service.attributionFor(group.scientificName);
+                final thumbnail = Container(
                   width: 68,
                   height: 68,
                   decoration: BoxDecoration(
@@ -1347,6 +1350,14 @@ class _LiveSpeciesCardState extends ConsumerState<_LiveSpeciesCard>
                           gaplessPlayback: true,
                           errorBuilder: (_, _, _) => _logoPlaceholder(),
                         ),
+                );
+                if (attribution == null) return thumbnail;
+                return Tooltip(
+                  message: attribution.displayText,
+                  child: Semantics(
+                    label: attribution.displayText,
+                    child: thumbnail,
+                  ),
                 );
               },
             ),

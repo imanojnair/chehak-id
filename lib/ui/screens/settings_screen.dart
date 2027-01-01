@@ -1,19 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/models/app_settings.dart';
 import '../../core/models/upload_queue_item.dart';
 import '../../core/models/webdav_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
-import '../../services/app_log_service.dart';
-import '../../services/birdnet_service.dart';
 import '../../services/database_service.dart';
 import '../../services/device_health_service.dart';
 import '../../services/webdav_service.dart';
@@ -21,8 +17,7 @@ import '../../state/app_providers.dart';
 import '../widgets/chehak_bottom_sheet_frame.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
-import 'explore_screen.dart';
-import 'file_analysis_screen.dart';
+import 'about_screen.dart';
 
 part 'settings/settings_widgets.dart';
 
@@ -55,7 +50,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _syncingQueue = false;
   String? _davTestStatus;
   String _appVersion = '1.0.0';
-  PermissionStatus? _micPerm;
   List<AudioInputDeviceInfo> _audioInputs = const [];
 
   @override
@@ -67,12 +61,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _loadPlatformMeta() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      final mic = await Permission.microphone.status;
       final inputs = await DeviceHealthService().getAudioInputs();
       if (!mounted) return;
       setState(() {
         _appVersion = '${info.version}+${info.buildNumber}';
-        _micPerm = mic;
         _audioInputs = inputs;
       });
     } catch (_) {}
@@ -215,7 +207,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     await ref
         .read(webDavConfigProvider.notifier)
-        .updateConfig((_) => candidate);
+        .updateConfig((_) => candidate.copyWith(enabled: true));
     if (!mounted) return;
     setState(() {
       _davButtonState = _DavButtonState.arrowSuccess;
@@ -258,6 +250,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _toggleSection(String id) {
     final willExpand = _expandedSectionId != id;
     setState(() => _expandedSectionId = willExpand ? id : null);
+    if (willExpand && id == 'storage') {
+      ref.invalidate(storageStatsProvider);
+      ref.invalidate(deviceHealthProvider);
+    }
   }
 
   void _handleJumpRequest(SettingsJumpRequest? req) {
@@ -307,106 +303,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       '${dav.maxRetries}x / ${dav.retryDelaySeconds}s',
     ];
     return parts.join(' • ');
-  }
-
-  Future<void> _showDiagnosticLogsSheet(
-    BuildContext context,
-    ChehakTokens tokens,
-  ) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
-          final entries = AppLogService.instance.entries.reversed.toList();
-          return ChehakBottomSheetFrame(
-            title: 'Diagnostic Logs',
-            tokens: tokens,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (entries.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: Text(
-                      'No warnings, errors, or events recorded yet.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: tokens.muted),
-                    ),
-                  )
-                else
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 300),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: tokens.surfaceTint,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: tokens.border),
-                      ),
-                      child: SingleChildScrollView(
-                        child: SelectableText(
-                          entries.map((e) => e.formatLine()).join('\n'),
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 11.5,
-                            color: tokens.text,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: entries.isEmpty
-                            ? null
-                            : () async {
-                                await Clipboard.setData(
-                                  ClipboardData(
-                                    text: AppLogService.instance.exportText(),
-                                  ),
-                                );
-                                if (!sheetContext.mounted) return;
-                                ScaffoldMessenger.of(sheetContext).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Logs copied to clipboard.'),
-                                  ),
-                                );
-                              },
-                        icon: const Icon(Icons.copy_rounded, size: 17),
-                        label: const Text('Copy'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: entries.isEmpty
-                            ? null
-                            : () {
-                                AppLogService.instance.clear();
-                                setSheetState(() {});
-                              },
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          size: 17,
-                        ),
-                        label: const Text('Clear'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
   }
 
   Future<void> _showUploadConfigDialog(
@@ -613,6 +509,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('New Species Detected'),
+                  subtitle: const Text(
+                    'Alert when a species is heard for the first time.',
+                  ),
                   value: s.notifyNewSpecies,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyNewSpecies: v),
@@ -621,6 +520,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Monitoring Failures'),
+                  subtitle: const Text(
+                    'Notify if live listening stops unexpectedly.',
+                  ),
                   value: s.notifyMonitoringFailure,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyMonitoringFailure: v),
@@ -629,6 +531,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('WebDAV Upload Failures'),
+                  subtitle: const Text(
+                    'Alert when a session fails to sync to your server.',
+                  ),
                   value: s.notifyUploadFailure,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyUploadFailure: v),
@@ -637,6 +542,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Low Storage Warnings'),
+                  subtitle: const Text(
+                    'Warn when free device space is running low.',
+                  ),
                   value: s.notifyStorageWarning,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyStorageWarning: v),
@@ -645,6 +553,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Device Overheating Alerts (≥42°C)'),
+                  subtitle: const Text(
+                    'Warn when phone temperature gets too high.',
+                  ),
                   value: s.notifyOverheating,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyOverheating: v),
@@ -653,6 +564,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Low Battery Warning'),
+                  subtitle: const Text(
+                    'Warn before battery runs out during monitoring.',
+                  ),
                   value: s.notifyLowBattery,
                   onChanged: (v) => notifier.updateSettings(
                     (cur) => cur.copyWith(notifyLowBattery: v),
@@ -694,6 +608,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     };
   }
 
+  static String _recordingModeSubtitle(RecordingModeOption mode) {
+    return switch (mode) {
+      RecordingModeOption.fullAndClips =>
+        'Saves the entire session audio plus short clips for each detection.',
+      RecordingModeOption.clipsOnly =>
+        'Saves only short audio clips around each detection to save storage.',
+      RecordingModeOption.metadataOnly =>
+        'Saves species detections and timestamps only, with no audio files.',
+    };
+  }
+
   static String _retentionLabel(int days) {
     return switch (days) {
       7 => '7 days',
@@ -711,6 +636,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       LocalDeletionPolicy.deleteAfterUpload => 'Delete Sessions After Upload',
       LocalDeletionPolicy.autoPruneExpired =>
         'Auto-Prune Sessions Past Retention',
+    };
+  }
+
+  static String _deletionPolicySubtitle(LocalDeletionPolicy policy) {
+    return switch (policy) {
+      LocalDeletionPolicy.keepAll =>
+        'Never delete local recordings automatically.',
+      LocalDeletionPolicy.deleteAfterUpload =>
+        'Remove local session audio after successful WebDAV upload.',
+      LocalDeletionPolicy.autoPruneExpired =>
+        'Automatically remove sessions older than the retention period.',
     };
   }
 
@@ -735,13 +671,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             .length,
       ),
     );
+    final failedUploadCount = ref.watch(
+      uploadQueueProvider.select(
+        (async) => (async.value ?? const <UploadQueueItem>[])
+            .where((q) => q.status == UploadStatus.failed)
+            .length,
+      ),
+    );
     final storageStats = ref.watch(storageStatsProvider).value;
     final health = ref.watch(deviceHealthProvider).value;
-    final liveIsListening = ref.watch(
-      liveControllerProvider.select((state) => state.isListening),
-    );
-
-    final isOverheating = health != null && health.temperatureC >= 42;
 
     if (settingsAsync.hasValue) {
       _seedObserver(settings);
@@ -968,9 +906,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Real Time Spectrogram'),
+                          _TooltipSwitchTile(
+                            title: 'Real Time Spectrogram',
+                            tooltip:
+                                'On: shows a live frequency view to spot faint calls and background noise. Off: saves battery and reduces heat during long sessions.',
                             value: settings.showSpectrogram,
                             onChanged: (v) => notifier.updateSettings(
                               (s) => s.copyWith(showSpectrogram: v),
@@ -1012,7 +951,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           _SettingTooltipHeader(
                             label:
                                 'Window Duration: ${settings.windowDurationSeconds.toStringAsFixed(1)}s',
-                            tooltip: 'How many seconds of audio BirdNET analyzes at once. Shorter windows react faster and give finer time resolution; longer windows average more context per pass for steadier scores at the cost of slower reaction time.',
+                            tooltip: 'Seconds of audio the model analyzes at once. Shorter reacts faster; longer gives steadier scores.',
                             isDefault: settings.windowDurationSeconds == 3.0,
                             onReset: () => notifier.updateSettings(
                               (s) => s.copyWith(windowDurationSeconds: 3.0),
@@ -1068,7 +1007,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           _SettingTooltipHeader(
                             label:
                                 'Sensitivity: ${settings.sensitivity >= 0 ? '+' : ''}${settings.sensitivity.toStringAsFixed(2)}',
-                            tooltip: 'X-axis offset applied to raw model probabilities before filtering. The app converts probabilities back to logit space, adds the sensitivity bias, then converts them back. Higher values catch fainter calls but can increase false positives.',
+                            tooltip: 'Higher values catch fainter calls but can increase false positives.',
                             isDefault: settings.sensitivity == 0.0,
                             onReset: () => notifier.updateSettings(
                               (s) => s.copyWith(sensitivity: 0.0),
@@ -1092,7 +1031,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           _SettingTooltipHeader(
                             label:
                                 'Inference Rate: ${settings.inferenceRateHz < 0.5 ? settings.inferenceRateHz.toStringAsFixed(2) : settings.inferenceRateHz.toStringAsFixed(1)}/s',
-                            tooltip: 'How often BirdNET runs inference per second. Higher rates catch brief calls but use more battery and CPU. Lower rates are gentler on device but may miss short vocalizations.',
+                            tooltip: 'How often the model runs inference per second. Higher rates catch brief calls but use more battery and CPU. Lower rates are gentler on device but may miss short vocalizations.',
                             isDefault:
                                 (settings.inferenceRateHz - 0.33).abs() < 0.01,
                             onReset: () => notifier.updateSettings(
@@ -1240,10 +1179,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               const SizedBox(width: 4),
                               _InfoTooltipIcon(
                                 tooltip:
-                                    settings.recordingFormat ==
-                                        RecordingFormatOption.flac
-                                    ? 'Active format: FLAC 16-bit Lossless • 32,000 Hz Mono. Switch between FLAC compressed lossless and uncompressed WAV PCM.'
-                                    : 'Active format: WAV PCM 16-bit • 32,000 Hz Mono. Switch between FLAC compressed lossless and uncompressed WAV PCM.',
+                                    'Switch between FLAC compressed lossless and uncompressed WAV PCM.',
                               ),
                               const Spacer(),
                               _SegmentedPillToggle<RecordingFormatOption>(
@@ -1279,6 +1215,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 _GlassPickerOption(
                                   value: mode,
                                   title: _recordingModeLabel(mode),
+                                  subtitle: _recordingModeSubtitle(mode),
                                 ),
                             ],
                             onSelected: (v) => notifier.updateSettings(
@@ -1290,7 +1227,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             _SettingTooltipHeader(
                               label:
                                   'Clip Context: ±${settings.clipContextSeconds}s',
-                              tooltip: 'Seconds of audio before and after each detection.',
+                              tooltip: 'Seconds of audio to capture before and after each detection.',
                             ),
                             Slider(
                               min: 0,
@@ -1355,9 +1292,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Enable WebDav Uploads'),
+                          _TooltipSwitchTile(
+                            title: 'Pause/Enable Sync',
+                            tooltip:
+                                'Pause or resume all WebDAV uploads without clearing your saved server settings.',
                             value: dav.enabled,
                             onChanged: (v) => ref
                                 .read(webDavConfigProvider.notifier)
@@ -1374,7 +1312,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ? Padding(
                                     padding: const EdgeInsets.only(top: 4),
                                     child: Text(
-                                      'Enable WebDAV uploads to configure server credentials and sync.',
+                                      'Turn on sync to configure server credentials and upload.',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: tokens.mutedSoft,
@@ -1668,7 +1606,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           const SizedBox(width: 10),
                                           Expanded(
                                             child: FilledButton.tonalIcon(
-                                              onPressed: _syncingQueue
+                                              onPressed:
+                                                  (!dav.enabled ||
+                                                      !dav.isConfigured ||
+                                                      _syncingQueue)
                                                   ? null
                                                   : () => _syncQueue(dav),
                                               icon: const Icon(
@@ -1707,19 +1648,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _TelemetryLine(
-                            'Available Device Storage',
-                            health != null
-                                ? '${(health.availableStorageBytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB free'
-                                : 'Checking...',
+                          _StorageUsageBar(
+                            stats: storageStats,
+                            availableBytes: health?.availableStorageBytes,
+                            tokens: tokens,
                           ),
-                          _TelemetryLine(
-                            'Locally Stored Audio',
-                            storageStats != null
-                                ? '${(storageStats.audioBytes / (1024 * 1024)).toStringAsFixed(1)} MB (${storageStats.audioFileCount} files)'
-                                : 'Calculating...',
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Divider(height: 1, color: tokens.border),
                           ),
-                          const SizedBox(height: 10),
                           _GlassSelectField<LocalDeletionPolicy>(
                             label: 'Local Deletion Policy',
                             dialogTitle: 'Local Deletion Policy',
@@ -1733,6 +1670,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 _GlassPickerOption(
                                   value: p,
                                   title: _deletionPolicyLabel(p),
+                                  subtitle: _deletionPolicySubtitle(p),
                                 ),
                             ],
                             onSelected: (v) => notifier.updateSettings(
@@ -1762,240 +1700,105 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ),
                             ),
                           ],
-                          const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final pruned = settings.retentionDays > 0
-                                  ? await DatabaseService.instance
-                                        .pruneSessionsOlderThan(
-                                          settings.retentionDays,
-                                        )
-                                  : 0;
-                              await ref
-                                  .read(uploadQueueProvider.notifier)
-                                  .clearCompleted();
-                              ref.invalidate(storageStatsProvider);
-                              await ref
-                                  .read(sessionsProvider.notifier)
-                                  .refresh();
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Cleanup done ($pruned expired session(s) removed).',
-                                  ),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.cleaning_services_outlined),
-                            label: const Text('Run Storage Cleanup Now'),
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              try {
-                                final removed = await DatabaseService.instance
-                                    .clearFailedUploads();
-                                ref.invalidate(uploadQueueProvider);
-                                ref.invalidate(storageStatsProvider);
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      removed > 0
-                                          ? 'Cleared $removed failed upload item(s).'
-                                          : 'No failed upload items to clear.',
+                          if (failedUploadCount > 0) ...[
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                try {
+                                  final removed = await DatabaseService.instance
+                                      .clearFailedUploads();
+                                  ref.invalidate(uploadQueueProvider);
+                                  ref.invalidate(storageStatsProvider);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        removed > 0
+                                            ? 'Cleared $removed failed upload item(s).'
+                                            : 'No failed upload items to clear.',
+                                      ),
                                     ),
-                                  ),
-                                );
-                              } catch (e) {
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      'Could not clear failed queue: $e',
+                                  );
+                                } catch (e) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Could not clear failed queue: $e',
+                                      ),
                                     ),
-                                  ),
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.cloud_off_outlined),
-                            label: const Text('Clear Failed Upload Queue'),
-                          ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.cloud_off_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                'Clear Failed ($failedUploadCount)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
                   ),
                   const SizedBox(height: 8),
 
-                  // Device & System Health
-                  _CollapsibleSection(
-                    title: 'Device & System Health',
-                    expanded: _expandedSectionId == 'health',
-                    onToggle: () => _toggleSection('health'),
-                    tokens: tokens,
-                    trailingBadge: _StatusPill(
-                      label: isOverheating ? 'Warm' : 'Healthy',
-                      dotColor: isOverheating
-                          ? Theme.of(context).colorScheme.error
-                          : tokens.accent,
-                      backgroundColor: isOverheating
-                          ? Theme.of(context).colorScheme.errorContainer
-                          : tokens.accentSoft,
-                      textColor: isOverheating
-                          ? Theme.of(context).colorScheme.onErrorContainer
-                          : tokens.accentText,
+                  // About
+                  Material(
+                    color: tokens.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: tokens.border),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _TelemetryLine(
-                            'Microphone Status',
-                            '${_micPerm?.name ?? "unknown"} • ${liveIsListening ? "Active" : "Standby"}',
-                          ),
-                          _TelemetryLine(
-                            'CPU Utilisation',
-                            health != null
-                                ? '${health.cpuLoadPercent.toStringAsFixed(1)}% (${health.cpuCores} cores)'
-                                : 'Unavailable',
-                          ),
-                          _TelemetryLine(
-                            'Memory Usage',
-                            health != null
-                                ? '${health.appMemoryMb.toStringAsFixed(1)} MB (JVM + Native)'
-                                : 'Unavailable',
-                          ),
-                          _TelemetryLine(
-                            'Device Temperature',
-                            health != null
-                                ? '${health.temperatureC.toStringAsFixed(1)} °C'
-                                : 'Unavailable',
-                          ),
-                          _TelemetryLine(
-                            'Battery Level',
-                            health != null && health.batteryLevel >= 0
-                                ? '${health.batteryLevel}% ${health.isCharging ? "(Charging)" : "(Discharging)"}'
-                                : 'Unavailable',
-                          ),
-                          _TelemetryLine('App Version', _appVersion),
-                          _TelemetryLine(
-                            'BirdNET Model',
-                            'Global 12K V3.0.1 Pruned FP16 (11,725 cl.)',
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Geo Model',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: tokens.mutedSoft,
-                                  ),
-                                ),
-                                Text(
-                                  BirdNetService.geoModelDisplayName,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.text,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: () {
-                                    ref.invalidate(deviceHealthProvider);
-                                    ref.invalidate(storageStatsProvider);
-                                    _loadPlatformMeta();
-                                  },
-                                  icon: const Icon(Icons.refresh_rounded),
-                                  label: const Text('Refresh'),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: () =>
-                                      _showDiagnosticLogsSheet(context, tokens),
-                                  icon: const Icon(Icons.article_outlined),
-                                  label: const Text('View Logs'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              AboutScreen(initialVersion: _appVersion),
+                        ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Tools
-                  _CollapsibleSection(
-                    title: 'Tools',
-                    expanded: _expandedSectionId == 'tools',
-                    onToggle: () => _toggleSection('tools'),
-                    tokens: tokens,
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: Icon(
-                            Icons.audio_file_outlined,
-                            color: tokens.accent,
-                          ),
-                          title: const Text(
-                            'Analyze Audio File',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          trailing: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _InfoTooltipIcon(
-                                tooltip: 'Identify birds in .wav, .mp3, .m4a, .ogg, or .flac recordings.',
-                              ),
-                              Icon(Icons.chevron_right_rounded),
-                            ],
-                          ),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const FileAnalysisScreen(),
-                            ),
-                          ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
                         ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: Icon(
-                            Icons.explore_outlined,
-                            color: tokens.accent,
-                          ),
-                          title: const Text(
-                            'Expected Local Birds',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          trailing: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _InfoTooltipIcon(
-                                tooltip: 'Browse species predicted by BirdNET geo-model for your location.',
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'About',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w500,
+                                      color: tokens.text,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Version $_appVersion • Models & credits',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Icon(Icons.chevron_right_rounded),
-                            ],
-                          ),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const ExploreScreen(),
                             ),
-                          ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: tokens.mutedSoft,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
             const SizedBox(height: 24),

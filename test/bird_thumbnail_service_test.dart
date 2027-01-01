@@ -15,57 +15,109 @@ Future<void> _waitFor(bool Function() predicate) async {
   expect(predicate(), isTrue);
 }
 
+http.Response _wikiLeadResponse(String title, String? pageImage) {
+  return http.Response(
+    jsonEncode({
+      'query': {
+        'pages': [
+          {
+            'title': title,
+            'pageimage': ?pageImage,
+          },
+        ],
+      },
+    }),
+    200,
+  );
+}
+
+http.Response _commonsFileResponse({
+  required String title,
+  required String thumbUrl,
+  required String license,
+  String artist = '<a href="//commons.wikimedia.org/wiki/User:Drashokk">Drashokk</a>',
+  String mime = 'image/jpeg',
+  String restrictions = '',
+}) {
+  return http.Response(
+    jsonEncode({
+      'query': {
+        'pages': [
+          {
+            'title': title,
+            'imageinfo': [
+              {
+                'mime': mime,
+                'thumburl': thumbUrl,
+                'url': thumbUrl,
+                'extmetadata': {
+                  'LicenseShortName': {'value': license},
+                  'Artist': {'value': artist},
+                  'Restrictions': {'value': restrictions},
+                },
+              },
+            ],
+          },
+        ],
+      },
+    }),
+    200,
+  );
+}
+
 void main() {
-  test('pickThumbnailUrl chooses a small thumbnail instead of medium', () {
-    expect(
-      BirdThumbnailService.pickThumbnailUrl({
-        'square_url': 'https://inaturalist-open-data.s3.amazonaws.com/photos/1/square.jpg',
-        'medium_url': 'https://inaturalist-open-data.s3.amazonaws.com/photos/1/medium.jpg',
-      }),
-      'https://inaturalist-open-data.s3.amazonaws.com/photos/1/small.jpg',
-    );
-    expect(
-      BirdThumbnailService.pickThumbnailUrl({
-        'small_url': 'https://static.inaturalist.org/photos/2/small.jpg',
-      }),
-      'https://static.inaturalist.org/photos/2/small.jpg',
-    );
-    expect(
-      BirdThumbnailService.pickThumbnailUrl({
-        'thumb_url': 'https://static.inaturalist.org/photos/3/thumb.jpg',
-      }),
-      'https://static.inaturalist.org/photos/3/thumb.jpg',
-    );
-    expect(
-      BirdThumbnailService.pickThumbnailUrl({
-        'medium_url': 'https://static.inaturalist.org/photos/4/medium.jpg',
-      }),
-      'https://static.inaturalist.org/photos/4/small.jpg',
-    );
-    expect(BirdThumbnailService.pickThumbnailUrl(null), isNull);
+  test('isLicenseAllowed accepts open licenses and rejects NC/ARR/null', () {
+    expect(BirdThumbnailService.isLicenseAllowed('CC BY 4.0'), isTrue);
+    expect(BirdThumbnailService.isLicenseAllowed('CC BY-SA 4.0'), isTrue);
+    expect(BirdThumbnailService.isLicenseAllowed('cc-by'), isTrue);
+    expect(BirdThumbnailService.isLicenseAllowed('CC0'), isTrue);
+    expect(BirdThumbnailService.isLicenseAllowed('Public domain'), isTrue);
+
+    expect(BirdThumbnailService.isLicenseAllowed(null), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed(''), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed('CC BY-NC 4.0'), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed('cc-by-nc-sa'), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed('Non-commercial'), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed('All Rights Reserved'), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed('fair use'), isFalse);
+    expect(BirdThumbnailService.isLicenseAllowed('arr'), isFalse);
   });
 
-  test(
-    'resizePhotoUrl preserves query string and only resizes known sizes',
-    () {
-      expect(
-        BirdThumbnailService.resizePhotoUrl(
-          'https://static.inaturalist.org/photos/9/square.jpg?1234',
-          'small',
-        ),
-        'https://static.inaturalist.org/photos/9/small.jpg?1234',
-      );
-      expect(
-        BirdThumbnailService.resizePhotoUrl(
-          'https://example.com/photo/unknown.jpg',
-          'small',
-        ),
-        isNull,
-      );
-    },
-  );
+  test('isLikelyPhotoFileName filters maps, diagrams, and vectors', () {
+    expect(
+      BirdThumbnailService.isLikelyPhotoFileName(
+        'Indian_paradise_flycatcher_(2018).jpg',
+      ),
+      isTrue,
+    );
+    expect(
+      BirdThumbnailService.isLikelyPhotoFileName('Turdus_migratorius.png'),
+      isTrue,
+    );
+    expect(
+      BirdThumbnailService.isLikelyPhotoFileName('Turdus_range_map.jpg'),
+      isFalse,
+    );
+    expect(
+      BirdThumbnailService.isLikelyPhotoFileName('Species_distribution.png'),
+      isFalse,
+    );
+    expect(
+      BirdThumbnailService.isLikelyPhotoFileName('Bird_icon.svg'),
+      isFalse,
+    );
+  });
 
-  test('fetches once on Wi-Fi and saves the thumbnail locally', () async {
+  test('stripHtml removes anchor tags and decodes entities', () {
+    expect(
+      BirdThumbnailService.stripHtml(
+        '<a href="//commons.wikimedia.org/wiki/User:Drashokk">Drashokk</a> &amp; Co.',
+      ),
+      'Drashokk & Co.',
+    );
+  });
+
+  test('resolves Wikipedia lead image + Wikimedia Commons metadata', () async {
     final tempDir = await Directory.systemTemp.createTemp('chehak-thumb-');
     addTearDown(() => tempDir.delete(recursive: true));
     final connectivity = StreamController<List<ConnectivityResult>>.broadcast();
@@ -73,30 +125,30 @@ void main() {
 
     var apiCalls = 0;
     var imageCalls = 0;
-    String? imageUrl;
+    String? downloadedUrl;
     final client = MockClient((request) async {
-      if (request.url.host == 'api.inaturalist.org') {
+      if (request.url.host == 'en.wikipedia.org') {
         apiCalls++;
-        expect(request.url.queryParameters['q'], 'Turdus migratorius');
-        return http.Response(
-          jsonEncode({
-            'results': [
-              {
-                'name': 'Turdus migratorius',
-                'default_photo': {
-                  'square_url':
-                      'https://static.inaturalist.org/photos/1/square.jpg',
-                  'medium_url':
-                      'https://static.inaturalist.org/photos/1/medium.jpg',
-                },
-              },
-            ],
-          }),
-          200,
+        expect(request.url.queryParameters['titles'], 'Terpsiphone paradisi');
+        return _wikiLeadResponse(
+          'Indian paradise flycatcher',
+          'Indian_paradise_flycatcher_(2018).jpg',
+        );
+      }
+      if (request.url.host == 'commons.wikimedia.org') {
+        apiCalls++;
+        expect(
+          request.url.queryParameters['titles'],
+          'File:Indian_paradise_flycatcher_(2018).jpg',
+        );
+        return _commonsFileResponse(
+          title: 'File:Indian paradise flycatcher (2018).jpg',
+          thumbUrl: 'https://thumb.wikimedia.org/wikipedia/commons/flycatcher.jpg',
+          license: 'CC BY-SA 4.0',
         );
       }
       imageCalls++;
-      imageUrl = request.url.toString();
+      downloadedUrl = request.url.toString();
       return http.Response.bytes([1, 2, 3, 4], 200);
     });
 
@@ -108,105 +160,86 @@ void main() {
     );
     addTearDown(service.dispose);
 
-    service.requestThumbnail('Turdus migratorius');
-    await _waitFor(() => service.cachedFileFor('Turdus migratorius') != null);
-    final file = service.cachedFileFor('Turdus migratorius')!;
-    expect(await file.readAsBytes(), [1, 2, 3, 4]);
-    expect(file.path, endsWith('turdus_migratorius.jpg'));
-    expect(imageUrl, 'https://static.inaturalist.org/photos/1/small.jpg');
-
-    // Repeated requests and cards do not download the species again.
-    service.requestThumbnail('Turdus migratorius');
-    service.requestThumbnail('Turdus migratorius');
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(apiCalls, 1);
-    expect(imageCalls, 1);
-  });
-
-  test('fetches pending species when connectivity returns on Wi-Fi or mobile', () async {
-    final tempDir = await Directory.systemTemp.createTemp('chehak-thumb-');
-    addTearDown(() => tempDir.delete(recursive: true));
-    final connectivity = StreamController<List<ConnectivityResult>>.broadcast();
-    addTearDown(connectivity.close);
-
-    var apiCalls = 0;
-    var imageCalls = 0;
-    final client = MockClient((request) async {
-      if (request.url.host == 'api.inaturalist.org') {
-        apiCalls++;
-        return http.Response(
-          jsonEncode({
-            'results': [
-              {
-                'name': 'Corvus corax',
-                'default_photo': {
-                  'square_url':
-                      'https://static.inaturalist.org/photos/5/square.jpg',
-                },
-              },
-            ],
-          }),
-          200,
-        );
-      }
-      imageCalls++;
-      return http.Response.bytes([9, 8, 7], 200);
-    });
-
-    final service = BirdThumbnailService(
-      client: client,
-      directoryProvider: () async => tempDir,
-      connectivityCheck: () async => [ConnectivityResult.none],
-      connectivityChanges: connectivity.stream,
-    );
-    addTearDown(service.dispose);
-
-    service.requestThumbnail('Corvus corax');
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(apiCalls, 0);
-    expect(imageCalls, 0);
-    expect(service.cachedFileFor('Corvus corax'), isNull);
-
-    connectivity.add([ConnectivityResult.mobile]);
-    await _waitFor(() => service.cachedFileFor('Corvus corax') != null);
-    expect(apiCalls, 1);
-    expect(imageCalls, 1);
+    service.requestThumbnail('Terpsiphone paradisi');
+    await _waitFor(() => service.cachedFileFor('Terpsiphone paradisi') != null);
     expect(
-      service.cachedFileFor('Corvus corax')!.path,
-      endsWith('corvus_corax.jpg'),
+      downloadedUrl,
+      'https://thumb.wikimedia.org/wikipedia/commons/flycatcher.jpg',
     );
+    final attr = service.attributionFor('Terpsiphone paradisi');
+    expect(attr, isNotNull);
+    expect(attr!.licenseCode, 'CC BY-SA 4.0');
+    expect(attr.displayText, 'Drashokk (CC BY-SA 4.0) · Wikimedia Commons');
+
+    // Repeated requests do not download again.
+    service.requestThumbnail('Terpsiphone paradisi');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(apiCalls, 2);
+    expect(imageCalls, 1);
   });
 
-  test('fetches over mobile data and uses disk cache offline', () async {
+  test('falls back to Commons search and skips maps/NC photos', () async {
     final tempDir = await Directory.systemTemp.createTemp('chehak-thumb-');
     addTearDown(() => tempDir.delete(recursive: true));
-    final cached = File('${tempDir.path}/turdus_migratorius.jpg');
-    await cached.writeAsBytes([4, 3, 2, 1]);
     final connectivity = StreamController<List<ConnectivityResult>>.broadcast();
     addTearDown(connectivity.close);
 
-    var apiCalls = 0;
-    var imageCalls = 0;
     final client = MockClient((request) async {
-      if (request.url.host == 'api.inaturalist.org') {
-        apiCalls++;
+      if (request.url.host == 'en.wikipedia.org') {
+        return _wikiLeadResponse('Corvus corax', null);
+      }
+      if (request.url.host == 'commons.wikimedia.org') {
         return http.Response(
           jsonEncode({
-            'results': [
-              {
-                'name': 'Corvus corax',
-                'default_photo': {
-                  'square_url':
-                      'https://static.inaturalist.org/photos/5/square.jpg',
+            'query': {
+              'pages': [
+                {
+                  'title': 'File:Corvus_corax_map.jpg',
+                  'imageinfo': [
+                    {
+                      'mime': 'image/jpeg',
+                      'thumburl': 'https://thumb.wikimedia.org/map.jpg',
+                      'extmetadata': {
+                        'LicenseShortName': {'value': 'CC BY 4.0'},
+                        'Artist': {'value': 'Mapper'},
+                      },
+                    },
+                  ],
                 },
-              },
-            ],
+                {
+                  'title': 'File:Corvus_corax_nc.jpg',
+                  'imageinfo': [
+                    {
+                      'mime': 'image/jpeg',
+                      'thumburl': 'https://thumb.wikimedia.org/nc.jpg',
+                      'extmetadata': {
+                        'LicenseShortName': {'value': 'CC BY-NC 4.0'},
+                        'Artist': {'value': 'NonComm'},
+                      },
+                    },
+                  ],
+                },
+                {
+                  'title': 'File:Corvus_corax_photo.jpg',
+                  'imageinfo': [
+                    {
+                      'mime': 'image/jpeg',
+                      'thumburl': 'https://thumb.wikimedia.org/raven.jpg',
+                      'extmetadata': {
+                        'LicenseShortName': {'value': 'CC BY 4.0'},
+                        'Artist': {'value': 'Jane Birder'},
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
           }),
           200,
         );
       }
-      imageCalls++;
-      return http.Response.bytes([7, 8, 9], 200);
+      expect(request.url.toString(), 'https://thumb.wikimedia.org/raven.jpg');
+      return http.Response.bytes([9, 8, 7], 200);
     });
 
     final service = BirdThumbnailService(
@@ -217,32 +250,44 @@ void main() {
     );
     addTearDown(service.dispose);
 
-    service.requestThumbnail('Turdus migratorius');
-    await _waitFor(() => service.cachedFileFor('Turdus migratorius') != null);
-    expect(await cached.readAsBytes(), [4, 3, 2, 1]);
-    expect(apiCalls, 0);
-    expect(imageCalls, 0);
-
     service.requestThumbnail('Corvus corax');
     await _waitFor(() => service.cachedFileFor('Corvus corax') != null);
-    expect(apiCalls, 1);
-    expect(imageCalls, 1);
     expect(
-      await service.cachedFileFor('Corvus corax')!.readAsBytes(),
-      [7, 8, 9],
+      service.attributionFor('Corvus corax')!.displayText,
+      'Jane Birder (CC BY 4.0) · Wikimedia Commons',
     );
   });
 
-  test('leaves species without an iNaturalist photo as unavailable', () async {
+  test('evicts legacy non-Wikimedia cached images and refetches cleanly', () async {
     final tempDir = await Directory.systemTemp.createTemp('chehak-thumb-');
     addTearDown(() => tempDir.delete(recursive: true));
+    final legacyImg = File('${tempDir.path}/passer_domesticus.jpg');
+    await legacyImg.writeAsBytes([1, 1, 1]);
+    await File('${tempDir.path}/attributions.json').writeAsString(
+      jsonEncode({
+        'passer_domesticus': {
+          'license_code': 'cc-by-nc',
+          'attribution': '(c) Old User (CC BY-NC)',
+        },
+      }),
+    );
+
     final connectivity = StreamController<List<ConnectivityResult>>.broadcast();
     addTearDown(connectivity.close);
 
-    var apiCalls = 0;
     final client = MockClient((request) async {
-      apiCalls++;
-      return http.Response(jsonEncode({'results': []}), 200);
+      if (request.url.host == 'en.wikipedia.org') {
+        return _wikiLeadResponse('House sparrow', 'House_sparrow.jpg');
+      }
+      if (request.url.host == 'commons.wikimedia.org') {
+        return _commonsFileResponse(
+          title: 'File:House sparrow.jpg',
+          thumbUrl: 'https://thumb.wikimedia.org/sparrow.jpg',
+          license: 'CC0',
+          artist: 'Alex Commons',
+        );
+      }
+      return http.Response.bytes([5, 6, 7], 200);
     });
 
     final service = BirdThumbnailService(
@@ -253,13 +298,96 @@ void main() {
     );
     addTearDown(service.dispose);
 
-    service.requestThumbnail('Imaginary birdus');
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(apiCalls, 1);
-    expect(service.cachedFileFor('Imaginary birdus'), isNull);
+    service.requestThumbnail('Passer domesticus');
+    await _waitFor(
+      () => service.attributionFor('Passer domesticus')?.source == 'wikimedia',
+    );
+    expect(
+      await service.cachedFileFor('Passer domesticus')!.readAsBytes(),
+      [5, 6, 7],
+    );
+    expect(
+      service.attributionFor('Passer domesticus')!.licenseCode,
+      'CC0',
+    );
+  });
 
-    service.requestThumbnail('Imaginary birdus');
+  test('persists and reloads Wikimedia attribution metadata offline', () async {
+    final tempDir = await Directory.systemTemp.createTemp('chehak-thumb-');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final connectivity1 = StreamController<List<ConnectivityResult>>.broadcast();
+    addTearDown(connectivity1.close);
+
+    final firstService = BirdThumbnailService(
+      client: MockClient((request) async {
+        if (request.url.host == 'en.wikipedia.org') {
+          return _wikiLeadResponse('House sparrow', 'House_sparrow.jpg');
+        }
+        if (request.url.host == 'commons.wikimedia.org') {
+          return _commonsFileResponse(
+            title: 'File:House sparrow.jpg',
+            thumbUrl: 'https://thumb.wikimedia.org/sparrow.jpg',
+            license: 'CC BY 4.0',
+            artist: 'Alex Commons',
+          );
+        }
+        return http.Response.bytes([5, 6, 7], 200);
+      }),
+      directoryProvider: () async => tempDir,
+      connectivityCheck: () async => [ConnectivityResult.wifi],
+      connectivityChanges: connectivity1.stream,
+    );
+    firstService.requestThumbnail('Passer domesticus');
+    await _waitFor(() => firstService.cachedFileFor('Passer domesticus') != null);
     await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(apiCalls, 1);
+    firstService.dispose();
+
+    final connectivity2 = StreamController<List<ConnectivityResult>>.broadcast();
+    addTearDown(connectivity2.close);
+    var apiCalls = 0;
+    final secondService = BirdThumbnailService(
+      client: MockClient((_) async {
+        apiCalls++;
+        return http.Response('', 500);
+      }),
+      directoryProvider: () async => tempDir,
+      connectivityCheck: () async => [ConnectivityResult.none],
+      connectivityChanges: connectivity2.stream,
+    );
+    addTearDown(secondService.dispose);
+
+    secondService.requestThumbnail('Passer domesticus');
+    await _waitFor(
+      () => secondService.cachedFileFor('Passer domesticus') != null,
+    );
+    expect(apiCalls, 0);
+    expect(
+      secondService.attributionFor('Passer domesticus')!.displayText,
+      'Alex Commons (CC BY 4.0) · Wikimedia Commons',
+    );
+  });
+
+  test('BirdPhotoAttribution formats without duplicating license', () {
+    expect(
+      const BirdPhotoAttribution(
+        licenseCode: 'CC BY-SA 4.0',
+        attribution: 'Alice (CC BY-SA 4.0)',
+      ).displayText,
+      'Alice (CC BY-SA 4.0) · Wikimedia Commons',
+    );
+    expect(
+      const BirdPhotoAttribution(
+        licenseCode: 'CC0',
+        attribution: 'Bob (public domain)',
+      ).displayText,
+      'Bob (public domain) · Wikimedia Commons',
+    );
+    expect(
+      const BirdPhotoAttribution(
+        licenseCode: 'CC BY 4.0',
+        attribution: '',
+      ).displayText,
+      'Photo (CC BY 4.0) via Wikimedia Commons',
+    );
   });
 }

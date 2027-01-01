@@ -5,6 +5,8 @@ class BirdSpeciesLabel {
   final String commonName;
   final String? birdnetId;
   final String? taxonGroup;
+  final String? inatId;
+  final String? ebirdCode;
 
   const BirdSpeciesLabel({
     required this.index,
@@ -13,6 +15,8 @@ class BirdSpeciesLabel {
     required this.commonName,
     this.birdnetId,
     this.taxonGroup,
+    this.inatId,
+    this.ebirdCode,
   });
 
   factory BirdSpeciesLabel.parse(int index, String line) {
@@ -37,12 +41,14 @@ class BirdSpeciesLabel {
   }
 
   /// Constructs a label from parsed BirdNET+ V3.0.1 CSV columns:
-  /// `[ix, birdnet_id, scientific_name, common_name, taxon_group, ...]`.
+  /// `[ix, birdnet_id, scientific_name, common_name, taxon_group, inat_id, ebird_code, ...]`.
   factory BirdSpeciesLabel.fromCsvColumns(int index, List<String> cols) {
     final birdnetId = cols.length > 1 ? cols[1].trim() : '';
     final sci = cols.length > 2 ? cols[2].trim() : '';
     final common = cols.length > 3 ? cols[3].trim() : '';
     final taxon = cols.length > 4 ? cols[4].trim() : '';
+    final inatId = cols.length > 5 ? cols[5].trim() : '';
+    final ebirdCode = cols.length > 6 ? cols[6].trim() : '';
     final resolvedSci = sci.isNotEmpty ? sci : birdnetId;
     final resolvedCommon = common.isNotEmpty ? common : resolvedSci;
     return BirdSpeciesLabel(
@@ -52,6 +58,8 @@ class BirdSpeciesLabel {
       commonName: resolvedCommon,
       birdnetId: birdnetId.isEmpty ? null : birdnetId,
       taxonGroup: taxon.isEmpty ? null : taxon,
+      inatId: inatId.isEmpty ? null : inatId,
+      ebirdCode: ebirdCode.isEmpty ? null : ebirdCode,
     );
   }
 }

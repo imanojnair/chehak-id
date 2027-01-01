@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/models/app_settings.dart';
 import 'core/theme/app_theme.dart';
 import 'state/app_providers.dart';
+import 'ui/screens/explore_screen.dart';
 import 'ui/screens/history_screen.dart';
 import 'ui/screens/listen_screen.dart';
 import 'ui/screens/settings_screen.dart';
@@ -58,8 +59,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       case 0:
         return const ListenScreen();
       case 1:
-        return const HistoryScreen();
+        return const ExploreScreen();
       case 2:
+        return const HistoryScreen();
+      case 3:
         return const SettingsScreen();
       default:
         return const SizedBox.shrink();
@@ -93,7 +96,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           child: IndexedStack(
             index: index,
             children: List<Widget>.generate(
-              3,
+              4,
               (i) => _visitedTabs.contains(i)
                   ? _buildTab(i)
                   : const SizedBox.shrink(),
@@ -105,11 +108,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: GlassContainer(
-              blur: 28,
+              blur: 24,
               borderRadius: BorderRadius.circular(999),
-              tintColor: tokens.glassNavFill,
-              borderColor: tokens.glassBorder,
-              borderWidth: 1.25,
+              tintColor: tokens.surface.withValues(alpha: 0.96),
+              borderColor: tokens.borderStrong.withValues(alpha: 0.55),
+              borderWidth: 1.0,
               padding: const EdgeInsets.all(5),
               boxShadow: [
                 BoxShadow(
@@ -136,10 +139,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                           _LiveWaveformMicIcon(color: color, filled: selected),
                     ),
                     _NavItem(
-                      label: 'Field Log',
+                      label: 'Explore',
                       selected: index == 1,
                       tokens: tokens,
                       onTap: () => selectTab(1),
+                      iconBuilder: (color, selected) => Icon(
+                        selected
+                            ? Icons.explore_rounded
+                            : Icons.explore_outlined,
+                        size: 23,
+                        color: color,
+                      ),
+                    ),
+                    _NavItem(
+                      label: 'Field Log',
+                      selected: index == 2,
+                      tokens: tokens,
+                      onTap: () => selectTab(2),
                       iconBuilder: (color, selected) => Icon(
                         selected
                             ? Icons.article_rounded
@@ -150,9 +166,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
                     _NavItem(
                       label: 'Settings',
-                      selected: index == 2,
+                      selected: index == 3,
                       tokens: tokens,
-                      onTap: () => selectTab(2),
+                      onTap: () => selectTab(3),
                       iconBuilder: (color, selected) => Icon(
                         selected
                             ? Icons.settings_rounded

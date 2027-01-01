@@ -22,9 +22,19 @@ class AudioDecoderService {
 
   final AudioWorkerService _worker;
 
+  /// Requests cancellation of an in-flight native compressed-audio decode.
+  Future<void> cancelDecode() async {
+    try {
+      await _channel.invokeMethod<void>('cancelDecode');
+    } catch (_) {
+      // Ignore on platforms without the native decoder channel.
+    }
+  }
+
   /// Decodes [filePath] (`.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.flac`)
   /// into a streaming 32 kHz mono view for inference.
   Future<StreamingAudio> openStream(String filePath) async {
+    await _worker.ensureStarted();
     final ext = p.extension(filePath).toLowerCase();
     if (ext == '.wav') {
       final info = await _worker.openFileSource(path: filePath);

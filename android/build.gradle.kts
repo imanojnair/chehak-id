@@ -20,6 +20,20 @@ subprojects {
 }
 
 subprojects {
+    if (project.name == "in_app_purchase_android") {
+        plugins.withId("com.android.library") {
+            extensions.configure<com.android.build.api.dsl.LibraryExtension> {
+                lint {
+                    // AGP 9.x lint's CommentDetector calls List.removeLast() (JDK 21 API)
+                    // which crashes when Gradle runs on JDK 17.
+                    disable.addAll(listOf("EasterEgg", "StopShip"))
+                }
+            }
+        }
+    }
+}
+
+subprojects {
     if (project.name != "app") {
         tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
             val compat = project.tasks.withType<JavaCompile>().firstOrNull()?.targetCompatibility

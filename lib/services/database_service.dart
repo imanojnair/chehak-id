@@ -23,6 +23,8 @@ class LocalStorageStats {
     required this.dbBytes,
     required this.audioFileCount,
   });
+
+  int get totalBytes => audioBytes + exportBytes + dbBytes;
 }
 
 class DatabaseService {
@@ -43,7 +45,7 @@ class DatabaseService {
     final dbPath = p.join(dir.path, 'chehak.db');
     final db = await openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await _ensureMissingSchema(db);
       },
@@ -54,6 +56,9 @@ class DatabaseService {
           await db.execute('DROP TABLE IF EXISTS upload_queue');
           await db.execute('DROP TABLE IF EXISTS sessions');
           await _ensureMissingSchema(db);
+        } else if (oldVersion < 4) {
+          await _ensureMissingSchema(db);
+          await _backfillDiscoveredSpecies(db);
         }
       },
     );
@@ -139,6 +144,32 @@ class DatabaseService {
         uploaded_at INTEGER
       )
     ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS discovered_species (
+        scientific_key TEXT PRIMARY KEY,
+        scientific_name TEXT NOT NULL,
+        common_name TEXT NOT NULL,
+        detection_count INTEGER NOT NULL DEFAULT 0,
+        max_confidence REAL NOT NULL DEFAULT 0.0,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        last_latitude REAL,
+        last_longitude REAL
+      )
+    ''');
+    // Safely add GPS columns for databases created before these fields existed.
+    final cols = await db.rawQuery('PRAGMA table_info(discovered_species)');
+    final colNames = {for (final c in cols) c['name'] as String?};
+    if (!colNames.contains('last_latitude')) {
+      await db.execute(
+        'ALTER TABLE discovered_species ADD COLUMN last_latitude REAL',
+      );
+    }
+    if (!colNames.contains('last_longitude')) {
+      await db.execute(
+        'ALTER TABLE discovered_species ADD COLUMN last_longitude REAL',
+      );
+    }
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_cycles_session ON cycles (session_id)',
     );
@@ -153,6 +184,112 @@ class DatabaseService {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_upload_queue_status_created ON upload_queue (status, created_at)',
+    );
+  }
+
+  /// Populates `discovered_species` from existing `detections` rows during
+  /// schema upgrade so previously found birds are preserved permanently.
+  Future<void> _backfillDiscoveredSpecies(Database db) async {
+    await db.execute('''
+      INSERT INTO discovered_species (
+        scientific_key,
+        scientific_name,
+        common_name,
+        detection_count,
+        max_confidence,
+        first_seen,
+        last_seen
+      )
+      SELECT LOWER(TRIM(scientific_name)) AS sci_key,
+             MAX(scientific_name),
+             MAX(common_name),
+             COUNT(*),
+             MAX(confidence),
+             MIN(timestamp),
+             MAX(timestamp)
+      FROM detections
+      WHERE TRIM(scientific_name) != ''
+      GROUP BY LOWER(TRIM(scientific_name))
+      ON CONFLICT(scientific_key) DO UPDATE SET
+        detection_count = MAX(discovered_species.detection_count, excluded.detection_count),
+        max_confidence = MAX(discovered_species.max_confidence, excluded.max_confidence),
+        first_seen = MIN(discovered_species.first_seen, excluded.first_seen),
+        last_seen = MAX(discovered_species.last_seen, excluded.last_seen)
+    ''');
+    // Populate last known GPS from the most recent geo-tagged detection per species.
+    final gpsRows = await db.rawQuery('''
+      SELECT LOWER(TRIM(scientific_name)) AS sci_key, latitude, longitude, timestamp
+      FROM detections
+      WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+        AND TRIM(scientific_name) != ''
+      ORDER BY timestamp DESC
+    ''');
+    final seenKeys = <String>{};
+    for (final row in gpsRows) {
+      final sciKey = row['sci_key'] as String?;
+      if (sciKey == null || !seenKeys.add(sciKey)) continue;
+      await db.update(
+        'discovered_species',
+        {
+          'last_latitude': row['latitude'],
+          'last_longitude': row['longitude'],
+        },
+        where: 'scientific_key = ? AND (last_latitude IS NULL OR last_longitude IS NULL)',
+        whereArgs: [sciKey],
+      );
+    }
+  }
+
+  Future<void> _recordSpeciesDiscoveryTxn(
+    Transaction txn,
+    BirdDetection d,
+  ) async {
+    final sciKey = d.scientificName.trim().toLowerCase();
+    if (sciKey.isEmpty) return;
+    final tsMs = d.timestamp.millisecondsSinceEpoch;
+    await txn.rawInsert(
+      '''
+      INSERT INTO discovered_species (
+        scientific_key,
+        scientific_name,
+        common_name,
+        detection_count,
+        max_confidence,
+        first_seen,
+        last_seen,
+        last_latitude,
+        last_longitude
+      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+      ON CONFLICT(scientific_key) DO UPDATE SET
+        scientific_name = excluded.scientific_name,
+        common_name = excluded.common_name,
+        detection_count = discovered_species.detection_count + 1,
+        max_confidence = MAX(discovered_species.max_confidence, excluded.max_confidence),
+        first_seen = MIN(discovered_species.first_seen, excluded.first_seen),
+        last_seen = MAX(discovered_species.last_seen, excluded.last_seen),
+        last_latitude = CASE
+          WHEN excluded.last_latitude IS NOT NULL AND excluded.last_longitude IS NOT NULL
+               AND (excluded.last_seen >= discovered_species.last_seen OR discovered_species.last_latitude IS NULL)
+            THEN excluded.last_latitude
+          ELSE discovered_species.last_latitude
+        END,
+        last_longitude = CASE
+          WHEN excluded.last_latitude IS NOT NULL AND excluded.last_longitude IS NOT NULL
+               AND (excluded.last_seen >= discovered_species.last_seen OR discovered_species.last_longitude IS NULL)
+            THEN excluded.last_longitude
+          ELSE discovered_species.last_longitude
+        END
+      ''',
+      [
+        sciKey,
+        d.scientificName,
+        d.commonName,
+        d.confidence,
+        tsMs,
+        tsMs,
+        d.latitude,
+        d.longitude,
+      ],
     );
   }
 
@@ -214,11 +351,21 @@ class DatabaseService {
   Future<void> insertDetection(BirdDetection detection) async {
     final db = await database;
     await db.transaction((txn) async {
+      final existing = await txn.query(
+        'detections',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [detection.id],
+        limit: 1,
+      );
       await txn.insert(
         'detections',
         detection.toMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      if (existing.isEmpty) {
+        await _recordSpeciesDiscoveryTxn(txn, detection);
+      }
       await _recomputeSessionCountsTxn(txn, detection.sessionId);
     });
   }
@@ -230,6 +377,16 @@ class DatabaseService {
     if (detections.isEmpty) return;
     final db = await database;
     await db.transaction((txn) async {
+      final existingRows = await txn.query(
+        'detections',
+        columns: ['id'],
+        where: 'session_id = ?',
+        whereArgs: [sessionId],
+      );
+      final existingIds = {
+        for (final r in existingRows) (r['id'] as String?) ?? '',
+      };
+
       final batch = txn.batch();
       for (final d in detections) {
         batch.insert(
@@ -239,6 +396,13 @@ class DatabaseService {
         );
       }
       await batch.commit(noResult: true);
+
+      for (final d in detections) {
+        if (!existingIds.contains(d.id)) {
+          existingIds.add(d.id);
+          await _recordSpeciesDiscoveryTxn(txn, d);
+        }
+      }
       await _recomputeSessionCountsTxn(txn, sessionId);
     });
   }
@@ -285,6 +449,74 @@ class DatabaseService {
       orderBy: 'offset_seconds ASC, timestamp ASC',
     );
     return rows.map(BirdDetection.fromMap).toList();
+  }
+
+  /// Returns all saved detections for a species across sessions, newest first.
+  Future<List<BirdDetection>> getDetectionsForSpecies(
+    String scientificName,
+  ) async {
+    final key = scientificName.trim().toLowerCase();
+    if (key.isEmpty) return const [];
+    final db = await database;
+    final rows = await db.query(
+      'detections',
+      where: 'LOWER(TRIM(scientific_name)) = ?',
+      whereArgs: [key],
+      orderBy: 'timestamp DESC',
+    );
+    return rows.map(BirdDetection.fromMap).toList();
+  }
+
+  /// Returns persistent aggregated detection counts, max confidence, and
+  /// discovery timestamps keyed by lowercased scientific name for Explore.
+  ///
+  /// Backed by `discovered_species` so found birds remain permanently even
+  /// after their original sessions are deleted.
+  Future<
+    Map<
+      String,
+      ({
+        int count,
+        double maxConfidence,
+        DateTime firstSeen,
+        DateTime lastSeen,
+        double? lastLatitude,
+        double? lastLongitude,
+      })
+    >
+  >
+  getSpeciesCollectionStats() async {
+    final db = await database;
+    final rows = await db.query('discovered_species');
+    final stats =
+        <
+          String,
+          ({
+            int count,
+            double maxConfidence,
+            DateTime firstSeen,
+            DateTime lastSeen,
+            double? lastLatitude,
+            double? lastLongitude,
+          })
+        >{};
+    for (final row in rows) {
+      final sci = (row['scientific_key'] as String?) ?? '';
+      if (sci.isEmpty) continue;
+      final cnt = (row['detection_count'] as num?)?.toInt() ?? 0;
+      final maxConf = (row['max_confidence'] as num?)?.toDouble() ?? 0.0;
+      final firstMs = (row['first_seen'] as num?)?.toInt() ?? 0;
+      final lastMs = (row['last_seen'] as num?)?.toInt() ?? firstMs;
+      stats[sci] = (
+        count: cnt,
+        maxConfidence: maxConf,
+        firstSeen: DateTime.fromMillisecondsSinceEpoch(firstMs),
+        lastSeen: DateTime.fromMillisecondsSinceEpoch(lastMs),
+        lastLatitude: (row['last_latitude'] as num?)?.toDouble(),
+        lastLongitude: (row['last_longitude'] as num?)?.toDouble(),
+      );
+    }
+    return stats;
   }
 
   Future<void> _deleteSessionAudioFiles(String sessionId) async {
@@ -454,6 +686,7 @@ class DatabaseService {
 
   Future<LocalStorageStats> calculateLocalStorageStats() async {
     final docsDir = await getApplicationDocumentsDirectory();
+    final seenPaths = <String>{};
     int audioBytes = 0;
     int audioCount = 0;
     int exportBytes = 0;
@@ -464,6 +697,8 @@ class DatabaseService {
       if (await dir.exists()) {
         await for (final entity in dir.list(recursive: true)) {
           if (entity is File) {
+            final normalized = p.normalize(entity.path);
+            if (!seenPaths.add(normalized)) continue;
             audioBytes += await entity.length();
             audioCount++;
           }
@@ -471,18 +706,78 @@ class DatabaseService {
       }
     }
 
+    // Include any session-owned files (excluding externally imported files)
+    // and queued export packages referenced in the database.
+    try {
+      final db = await database;
+      final extraAudioPaths = <String>{};
+      final sessionRows = await db.rawQuery(
+        "SELECT audio_path FROM sessions WHERE audio_path IS NOT NULL AND mode != 'file'",
+      );
+      for (final row in sessionRows) {
+        final path = row['audio_path'] as String?;
+        if (path != null && path.isNotEmpty) extraAudioPaths.add(path);
+      }
+      final cycleRows = await db.rawQuery(
+        'SELECT audio_path FROM cycles WHERE audio_path IS NOT NULL',
+      );
+      for (final row in cycleRows) {
+        final path = row['audio_path'] as String?;
+        if (path != null && path.isNotEmpty) extraAudioPaths.add(path);
+      }
+      final detectionRows = await db.rawQuery(
+        'SELECT clip_path FROM detections WHERE clip_path IS NOT NULL',
+      );
+      for (final row in detectionRows) {
+        final path = row['clip_path'] as String?;
+        if (path != null && path.isNotEmpty) extraAudioPaths.add(path);
+      }
+      for (final path in extraAudioPaths) {
+        final normalized = p.normalize(path);
+        if (!seenPaths.add(normalized)) continue;
+        final file = File(path);
+        if (await file.exists()) {
+          audioBytes += await file.length();
+          audioCount++;
+        }
+      }
+
+      final queueRows = await db.rawQuery(
+        'SELECT local_path FROM upload_queue WHERE local_path IS NOT NULL',
+      );
+      for (final row in queueRows) {
+        final path = row['local_path'] as String?;
+        if (path == null || path.isEmpty) continue;
+        final normalized = p.normalize(path);
+        if (!seenPaths.add(normalized)) continue;
+        final file = File(path);
+        if (await file.exists()) {
+          exportBytes += await file.length();
+        }
+      }
+    } catch (_) {}
+
     final exportDir = Directory(p.join(docsDir.path, 'exports'));
     if (await exportDir.exists()) {
       await for (final entity in exportDir.list(recursive: true)) {
         if (entity is File) {
+          final normalized = p.normalize(entity.path);
+          if (!seenPaths.add(normalized)) continue;
           exportBytes += await entity.length();
         }
       }
     }
 
-    final dbFile = File(p.join(docsDir.path, 'chehak.db'));
-    if (await dbFile.exists()) {
-      dbBytes = await dbFile.length();
+    for (final dbName in const [
+      'chehak.db',
+      'chehak.db-wal',
+      'chehak.db-shm',
+      'chehak.db-journal',
+    ]) {
+      final dbFile = File(p.join(docsDir.path, dbName));
+      if (await dbFile.exists()) {
+        dbBytes += await dbFile.length();
+      }
     }
 
     return LocalStorageStats(

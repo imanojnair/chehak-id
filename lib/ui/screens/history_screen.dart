@@ -12,7 +12,7 @@ import '../widgets/mini_bird_icon.dart';
 import '../widgets/session_sync_status_badge.dart';
 import 'session_summary_screen.dart';
 
-enum _HistoryTypeFilter { all, live, scheduled }
+enum _HistoryTypeFilter { all, live, scheduled, file }
 
 class HistoryScreen extends ConsumerStatefulWidget {
   const HistoryScreen({super.key});
@@ -354,6 +354,15 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                               onTap: () => setState(
                                 () =>
                                     _typeFilter = _HistoryTypeFilter.scheduled,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _filterChip(
+                              label: 'File ID',
+                              selected: _typeFilter == _HistoryTypeFilter.file,
+                              tokens: tokens,
+                              onTap: () => setState(
+                                () => _typeFilter = _HistoryTypeFilter.file,
                               ),
                             ),
                           ],
@@ -819,6 +828,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
         break;
       case _HistoryTypeFilter.scheduled:
         if (s.mode != SessionMode.scheduled) return false;
+        break;
+      case _HistoryTypeFilter.file:
+        if (s.mode != SessionMode.file) return false;
         break;
       case _HistoryTypeFilter.all:
         break;

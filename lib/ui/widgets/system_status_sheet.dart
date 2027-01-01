@@ -94,7 +94,7 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
 
   void _jumpToSettings(SettingsJumpTarget target) {
     Navigator.of(context).pop();
-    ref.read(activeTabProvider.notifier).setTab(2);
+    ref.read(activeTabProvider.notifier).setTab(3);
     ref.read(settingsJumpProvider.notifier).jumpTo(target);
   }
 

@@ -5,7 +5,7 @@ import 'package:chehak_app/core/theme/app_theme.dart';
 import 'package:chehak_app/services/birdnet_service.dart';
 import 'package:chehak_app/services/database_service.dart';
 import 'package:chehak_app/state/app_providers.dart';
-import 'package:chehak_app/ui/screens/file_analysis_screen.dart';
+import 'package:chehak_app/ui/widgets/analyze_file_sheet.dart';
 import 'package:chehak_app/ui/screens/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,7 +70,7 @@ Widget _buildTestApp() {
 
 void main() {
   testWidgets(
-    'SettingsScreen starts all sections collapsed, moves Tools to bottom, and trims Location & Weather',
+    'SettingsScreen starts all sections collapsed, omits Tools section, and trims Location & Weather',
     (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await tester.pumpAndSettle();
@@ -91,24 +91,24 @@ void main() {
         'WEBDAV SERVER CONFIG',
         'STORAGE & DATA RETENTION',
         'DEVICE & SYSTEM HEALTH',
-        'TOOLS',
       ];
 
       expect(find.text('Location & Weather'), findsNothing);
       expect(find.text('ALERTS & NOTIFICATIONS'), findsNothing);
       expect(find.text('Notifications'), findsNothing);
-      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNWidgets(7));
+      expect(find.text('TOOLS'), findsNothing);
+      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNWidgets(6));
 
       // All sections start collapsed, so inner controls are not visible.
       expect(find.textContaining('Window Duration:'), findsNothing);
-      expect(find.text('Enable WebDav Uploads'), findsNothing);
+      expect(find.text('Pause/Enable Sync'), findsNothing);
       expect(find.text('Android Microphone Source'), findsNothing);
       expect(find.text('Metric (°C, km/h, mm)'), findsNothing);
       expect(find.text('Real Time Spectrogram'), findsNothing);
       expect(find.text('Model OK'), findsNothing);
       expect(find.text('Loading'), findsNothing);
       expect(find.text('Appearance'), findsNothing);
-      expect(find.text('Run Storage Cleanup Now'), findsNothing);
+      expect(find.text('Clean Up Now'), findsNothing);
       expect(find.text('New Species Detected'), findsNothing);
       expect(find.text('Refresh Telemetry'), findsNothing);
       expect(find.text('Analyze Audio File'), findsNothing);
@@ -123,24 +123,6 @@ void main() {
         );
         expect(find.text(title), findsOneWidget);
       }
-
-      // Verify TOOLS is positioned at the bottom.
-      final healthY = tester.getTopLeft(find.text('DEVICE & SYSTEM HEALTH')).dy;
-      final toolsY = tester.getTopLeft(find.text('TOOLS')).dy;
-      expect(toolsY, greaterThan(healthY));
-
-      // Expand TOOLS at the bottom and verify its items appear.
-      await tester.ensureVisible(find.text('TOOLS'));
-      await tester.tap(find.text('TOOLS'));
-      await tester.pumpAndSettle();
-      expect(find.text('Analyze Audio File'), findsOneWidget);
-      expect(find.text('Expected Local Birds'), findsOneWidget);
-
-      // Collapse TOOLS again.
-      await tester.ensureVisible(find.text('TOOLS'));
-      await tester.tap(find.text('TOOLS'));
-      await tester.pumpAndSettle();
-      expect(find.text('Analyze Audio File'), findsNothing);
 
       // Scroll back up to GENERAL (first section), expand it, and verify all items are directly visible.
       await tester.scrollUntilVisible(
@@ -631,7 +613,7 @@ void main() {
     },
   );
 
-  testWidgets('FileAnalysisScreen hosts File Analysis Overlap slider', (
+  testWidgets('AnalyzeFileSheet hosts Pre-Run controls and overlap segments', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -641,13 +623,22 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: const FileAnalysisScreen(),
+          home: Scaffold(
+            body: AnalyzeFileSheet(onCompleted: (_, _) {}),
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('File Analysis Overlap: 0.0s'), findsOneWidget);
-    expect(find.byType(Slider), findsOneWidget);
+    expect(find.text('Analyze Audio File'), findsOneWidget);
+    expect(find.text('Choose an audio file'), findsOneWidget);
+    expect(find.text('Choose Audio File'), findsOneWidget);
+    expect(find.text('Location'), findsOneWidget);
+    expect(find.text('Recording Date'), findsOneWidget);
+    expect(find.text('Window Overlap'), findsOneWidget);
+    expect(find.text('Fast 0.0s'), findsOneWidget);
+    expect(find.text('Balanced 1.0s'), findsOneWidget);
+    expect(find.text('Thorough 2.0s'), findsOneWidget);
   });
 }

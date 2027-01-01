@@ -253,7 +253,7 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
                               ref
                                   .read(settingsJumpProvider.notifier)
                                   .jumpTo(SettingsJumpTarget.weatherLookup);
-                              ref.read(activeTabProvider.notifier).setTab(2);
+                              ref.read(activeTabProvider.notifier).setTab(3);
                             },
                             borderRadius: BorderRadius.circular(999),
                             child: Padding(

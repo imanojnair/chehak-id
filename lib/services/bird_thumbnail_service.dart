@@ -11,21 +11,121 @@ import 'package:path_provider/path_provider.dart';
 typedef ThumbnailDirectoryProvider = Future<Directory> Function();
 typedef ConnectivityCheck = Future<List<ConnectivityResult>> Function();
 
-/// Downloads and caches one small iNaturalist photo per bird species so
-/// detection cards can show the identified bird offline.
+/// License and creator attribution metadata for a cached Wikimedia Commons photo.
+class BirdPhotoAttribution {
+  final String licenseCode;
+  final String attribution;
+  final String source;
+
+  const BirdPhotoAttribution({
+    required this.licenseCode,
+    required this.attribution,
+    this.source = 'wikimedia',
+  });
+
+  /// Human-readable license label (e.g. `CC BY-SA 4.0`, `CC BY 4.0`, `CC0`).
+  String get licenseLabel => formatLicenseCode(licenseCode);
+
+  /// Display line suitable for showing beneath a species photo.
+  /// Avoids repeating the license when [attribution] already includes it.
+  String get displayText {
+    final attr = attribution.trim();
+    final lic = licenseLabel;
+    final via = source == 'wikimedia' ? 'Wikimedia Commons' : source;
+    if (attr.isEmpty) {
+      return lic.isEmpty ? 'Photo via $via' : 'Photo ($lic) via $via';
+    }
+    if (lic.isEmpty) return 'Photo: $attr · $via';
+    final lowerAttr = attr.toLowerCase();
+    final lowerCode = licenseCode.trim().toLowerCase();
+    final lowerLic = lic.toLowerCase();
+    final normalizedAttr = lowerAttr.replaceAll('-', ' ');
+    final normalizedLic = lowerLic.replaceAll('-', ' ');
+    final hasLicense =
+        lowerAttr.contains(lowerCode) ||
+        lowerAttr.contains(lowerLic) ||
+        normalizedAttr.contains(normalizedLic) ||
+        (lowerCode == 'cc0' && lowerAttr.contains('public domain')) ||
+        (lowerCode == 'pd' && lowerAttr.contains('public domain'));
+    return hasLicense ? '$attr · $via' : '$attr ($lic) · $via';
+  }
+
+  static String formatLicenseCode(String code) {
+    final trimmed = code.trim();
+    if (trimmed.isEmpty) return '';
+    final lower = trimmed.toLowerCase();
+    if (lower == 'cc0') return 'CC0';
+    if (lower == 'pd' || lower == 'public domain') return 'Public Domain';
+    if (lower.startsWith('cc-')) {
+      return 'CC ${trimmed.substring(3).toUpperCase()}';
+    }
+    return trimmed;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'license_code': licenseCode,
+    'attribution': attribution,
+    'source': source,
+  };
+
+  factory BirdPhotoAttribution.fromJson(Map<String, dynamic> json) {
+    return BirdPhotoAttribution(
+      licenseCode: (json['license_code'] as String? ?? '').trim(),
+      attribution: (json['attribution'] as String? ?? '').trim(),
+      source: (json['source'] as String? ?? '').trim(),
+    );
+  }
+}
+
+class _ResolvedPhoto {
+  final String url;
+  final BirdPhotoAttribution attribution;
+
+  const _ResolvedPhoto({required this.url, required this.attribution});
+}
+
+/// Downloads and caches open-license bird photographs from Wikimedia Commons
+/// (resolved primarily via Wikipedia's curated species lead image, falling
+/// back to a Wikimedia Commons file search when needed).
 ///
-/// Photos are fetched while the device is online (Wi-Fi, mobile data, etc.).
-/// Species requested while offline are remembered and retried when
-/// connectivity returns.
+/// Only commercial-compatible open licenses are accepted (e.g. CC0, Public
+/// Domain, CC BY, CC BY-SA). Non-commercial (`NC`), All Rights Reserved,
+/// fair-use, and unlicensed photos are rejected, and creator + license
+/// attribution is persisted locally for display beneath each species photo.
 class BirdThumbnailService extends ChangeNotifier {
   static final BirdThumbnailService instance = BirdThumbnailService();
 
-  static const String _apiBaseUrl = 'https://api.inaturalist.org/v1/taxa';
+  static const String _wikipediaApiUrl = 'https://en.wikipedia.org/w/api.php';
+  static const String _commonsApiUrl = 'https://commons.wikimedia.org/w/api.php';
+  static const String _sourceId = 'wikimedia';
+  static const String _userAgent =
+      'ChehakID/1.0 (https://chehak.app; bird photo cache)';
   static const Duration _requestTimeout = Duration(seconds: 15);
+  static const int _thumbWidthPx = 320;
+  static const int _fullWidthPx = 1000;
   static const int _maxImageBytes = 2 * 1024 * 1024;
   static const int _maxFullImageBytes = 5 * 1024 * 1024;
   static const String _thumbnailDirectoryName = 'bird_thumbnails';
   static const String _fullPhotoDirectoryName = 'bird_thumbnails_full';
+  static const String _attributionsFileName = 'attributions.json';
+
+  static const Set<String> _allowedMimeTypes = {
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+  };
+
+  static const Set<String> _allowedExtensions = {
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.webp',
+  };
+
+  static final RegExp _nonPhotoFilePattern = RegExp(
+    r'\b(map|range|distribution|locator|egg|eggs|nest|skull|skeleton|feather|stamp|coin|logo|icon|diagram|chart|graph|plate|drawing|illustration)\b',
+    caseSensitive: false,
+  );
 
   final http.Client _client;
   final Connectivity _connectivity;
@@ -35,6 +135,7 @@ class BirdThumbnailService extends ChangeNotifier {
 
   final Map<String, File> _filesByKey = {};
   final Map<String, File> _fullFilesByKey = {};
+  final Map<String, BirdPhotoAttribution> _attributionsByKey = {};
   final Map<String, String> _namesByKey = {};
   final Set<String> _pending = {};
   final Set<String> _pendingFull = {};
@@ -44,6 +145,7 @@ class BirdThumbnailService extends ChangeNotifier {
   final Set<String> _unavailableFull = {};
 
   Future<void>? _initFuture;
+  Future<void> _saveQueue = Future.value();
   Directory? _dir;
   Directory? _fullDir;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
@@ -83,6 +185,71 @@ class BirdThumbnailService extends ChangeNotifier {
     return _fullFilesByKey[key];
   }
 
+  /// Returns stored license and attribution metadata for [scientificName],
+  /// if available.
+  BirdPhotoAttribution? attributionFor(String scientificName) {
+    final key = thumbnailKey(scientificName);
+    if (key.isEmpty) return null;
+    return _attributionsByKey[key];
+  }
+
+  /// Returns true only for explicit, commercial-compatible open licenses.
+  /// Rejects blank, All Rights Reserved, Non-Commercial (`NC`), and fair-use.
+  static bool isLicenseAllowed(dynamic licenseCode) {
+    if (licenseCode is! String) return false;
+    final normalized = licenseCode.trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    const disallowedExact = {
+      'arr',
+      'all-rights-reserved',
+      'all rights reserved',
+      'none',
+      'c',
+      'copyrighted',
+      'fair use',
+      'fair-use',
+      'non-free',
+    };
+    if (disallowedExact.contains(normalized)) return false;
+    // Reject any Non-Commercial variant (e.g. CC BY-NC, CC BY-NC-SA, CC-BY-NC-ND).
+    if (RegExp(r'(^|[\s\-_])nc([\s\-_]|$)').hasMatch(normalized)) return false;
+    if (normalized.contains('non-commercial') ||
+        normalized.contains('noncommercial') ||
+        normalized.contains('all rights reserved') ||
+        normalized.contains('fair use')) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Returns true if a Wikimedia filename/title looks like a real photo rather
+  /// than a range map, diagram, egg plate, or vector asset.
+  static bool isLikelyPhotoFileName(String fileName) {
+    final lower = fileName.trim().toLowerCase();
+    if (lower.isEmpty) return false;
+    final ext = p.extension(lower);
+    if (!_allowedExtensions.contains(ext)) return false;
+    final base = p.basenameWithoutExtension(lower).replaceAll('_', ' ');
+    return !_nonPhotoFilePattern.hasMatch(base);
+  }
+
+  /// Strips HTML tags and decodes common entities from Wikimedia `extmetadata`
+  /// fields such as `Artist`.
+  static String stripHtml(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&#x27;', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   /// True while a full-resolution photo download is active for [scientificName].
   bool isFullPhotoLoading(String scientificName) {
     final key = thumbnailKey(scientificName);
@@ -106,7 +273,7 @@ class BirdThumbnailService extends ChangeNotifier {
   }
 
   /// Requests a higher-resolution photo for the species detail bottom sheet.
-  /// Only downloads when connected via Wi-Fi or mobile data.
+  /// Only downloads when connected via Wi-Fi, mobile data, or ethernet.
   void requestFullPhoto(String scientificName) {
     final name = scientificName.trim();
     final key = thumbnailKey(name);
@@ -131,77 +298,6 @@ class BirdThumbnailService extends ChangeNotifier {
         .replaceAll(RegExp(r'^_+|_+$'), '');
   }
 
-  /// Picks a thumbnail-sized photo URL (about 240 px) from an iNaturalist
-  /// taxon `default_photo` object. Avoids the 500 px `medium_url` default to
-  /// keep downloads small.
-  static String? pickThumbnailUrl(Map<String, dynamic>? photo) {
-    if (photo == null) return null;
-    for (final field in const ['small_url', 'thumb_url', 'square_url']) {
-      final url = photo[field];
-      if (url is String && url.trim().isNotEmpty) {
-        if (field == 'square_url') {
-          final resized = resizePhotoUrl(url, 'small');
-          if (resized != null) return resized;
-        }
-        return url.trim();
-      }
-    }
-    for (final field in const ['medium_url', 'url']) {
-      final url = photo[field];
-      if (url is String && url.trim().isNotEmpty) {
-        return resizePhotoUrl(url, 'small') ?? url.trim();
-      }
-    }
-    return null;
-  }
-
-  /// Picks a larger photo URL (for the species detail bottom sheet) from an
-  /// iNaturalist taxon `default_photo` object.
-  static String? pickFullPhotoUrl(Map<String, dynamic>? photo) {
-    if (photo == null) return null;
-    for (final field in const ['large_url', 'medium_url', 'url']) {
-      final url = photo[field];
-      if (url is String && url.trim().isNotEmpty) {
-        if (field == 'medium_url') {
-          return resizePhotoUrl(url, 'large') ?? url.trim();
-        }
-        return url.trim();
-      }
-    }
-    for (final field in const ['small_url', 'thumb_url', 'square_url']) {
-      final url = photo[field];
-      if (url is String && url.trim().isNotEmpty) {
-        return resizePhotoUrl(url, 'large') ?? url.trim();
-      }
-    }
-    return null;
-  }
-
-  /// Rewrites an iNaturalist photo URL to another size variant, e.g.
-  /// `.../photos/1/square.jpg` -> `.../photos/1/small.jpg`.
-  static String? resizePhotoUrl(String url, String size) {
-    final uri = Uri.tryParse(url.trim());
-    if (uri == null) return null;
-    final segments = List<String>.of(uri.pathSegments);
-    if (segments.isEmpty) return null;
-    final last = segments.last;
-    final dot = last.lastIndexOf('.');
-    if (dot <= 0) return null;
-    final currentSize = last.substring(0, dot).toLowerCase();
-    const knownSizes = {
-      'square',
-      'thumb',
-      'small',
-      'medium',
-      'large',
-      'original',
-    };
-    if (!knownSizes.contains(currentSize)) return null;
-    final ext = last.substring(dot);
-    segments[segments.length - 1] = '$size$ext';
-    return uri.replace(pathSegments: segments).toString();
-  }
-
   Future<void> _ensureInitialized() {
     return _initFuture ??= _initialize();
   }
@@ -211,12 +307,28 @@ class BirdThumbnailService extends ChangeNotifier {
       final dir = await _directoryProvider();
       await dir.create(recursive: true);
       _dir = dir;
+
+      await _loadAttributions(dir);
+
+      // Evict legacy non-Wikimedia cached images (e.g. old iNaturalist cache
+      // that could include CC BY-NC photos) so they are replaced cleanly.
+      var evictedLegacy = false;
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
         final fileName = p.basename(entity.path);
-        if (fileName.endsWith('.tmp')) continue;
+        if (fileName.endsWith('.tmp') || fileName.endsWith('.json')) continue;
         final key = p.basenameWithoutExtension(fileName);
-        if (key.isNotEmpty) _filesByKey[key] = entity;
+        if (key.isEmpty) continue;
+        final attr = _attributionsByKey[key];
+        if (attr != null && attr.source == _sourceId) {
+          _filesByKey[key] = entity;
+        } else {
+          evictedLegacy = true;
+          _attributionsByKey.remove(key);
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
       }
 
       final fullDir = Directory(
@@ -227,9 +339,21 @@ class BirdThumbnailService extends ChangeNotifier {
       await for (final entity in fullDir.list()) {
         if (entity is! File) continue;
         final fileName = p.basename(entity.path);
-        if (fileName.endsWith('.tmp')) continue;
+        if (fileName.endsWith('.tmp') || fileName.endsWith('.json')) continue;
         final key = p.basenameWithoutExtension(fileName);
-        if (key.isNotEmpty) _fullFilesByKey[key] = entity;
+        if (key.isEmpty) continue;
+        final attr = _attributionsByKey[key];
+        if (attr != null && attr.source == _sourceId) {
+          _fullFilesByKey[key] = entity;
+        } else {
+          evictedLegacy = true;
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+      if (evictedLegacy) {
+        await _saveAttributions();
       }
     } catch (_) {
       // Local storage unavailable: cards fall back to the bird logo.
@@ -309,19 +433,21 @@ class BirdThumbnailService extends ChangeNotifier {
     _inFlightFull.add(key);
     _notify();
     try {
-      final url = await _resolvePhotoUrl(name, full: true);
-      if (url == null) {
+      final resolved = await _resolvePhoto(name, full: true);
+      if (resolved == null) {
         _unavailableFull.add(key);
         _pendingFull.remove(key);
         return;
       }
       final file = await _downloadAndStore(
-        url,
+        resolved.url,
         key,
         targetDir: _fullDir,
         maxBytes: _maxFullImageBytes,
       );
       _fullFilesByKey[key] = file;
+      _attributionsByKey[key] = resolved.attribution;
+      await _saveAttributions();
       _pendingFull.remove(key);
       _unavailableFull.remove(key);
     } catch (_) {
@@ -339,14 +465,16 @@ class BirdThumbnailService extends ChangeNotifier {
     if (name == null) return;
     _inFlight.add(key);
     try {
-      final url = await _resolvePhotoUrl(name, full: false);
-      if (url == null) {
+      final resolved = await _resolvePhoto(name, full: false);
+      if (resolved == null) {
         _unavailable.add(key);
         _pending.remove(key);
         return;
       }
-      final file = await _downloadAndStore(url, key);
+      final file = await _downloadAndStore(resolved.url, key);
       _filesByKey[key] = file;
+      _attributionsByKey[key] = resolved.attribution;
+      await _saveAttributions();
       _pending.remove(key);
       _unavailable.remove(key);
       _notify();
@@ -358,16 +486,36 @@ class BirdThumbnailService extends ChangeNotifier {
     }
   }
 
-  Future<String?> _resolvePhotoUrl(
+  Future<_ResolvedPhoto?> _resolvePhoto(
     String scientificName, {
     required bool full,
   }) async {
-    final uri = Uri.parse(_apiBaseUrl).replace(
+    final width = full ? _fullWidthPx : _thumbWidthPx;
+
+    // 1. Fast primary path: Wikipedia curated species lead image + Commons metadata.
+    final pageImage = await _fetchWikipediaLeadImageName(scientificName);
+    if (pageImage != null && isLikelyPhotoFileName(pageImage)) {
+      final fromCommons = await _fetchCommonsFileInfo(
+        'File:$pageImage',
+        width: width,
+      );
+      if (fromCommons != null) return fromCommons;
+    }
+
+    // 2. Fallback: search Wikimedia Commons directly for bitmap photographs.
+    return _searchCommonsPhoto(scientificName, width: width);
+  }
+
+  Future<String?> _fetchWikipediaLeadImageName(String scientificName) async {
+    final uri = Uri.parse(_wikipediaApiUrl).replace(
       queryParameters: {
-        'q': scientificName,
-        'per_page': '5',
-        'rank': 'species',
-        'locale': 'en',
+        'action': 'query',
+        'format': 'json',
+        'formatversion': '2',
+        'redirects': '1',
+        'titles': scientificName,
+        'prop': 'pageimages',
+        'piprop': 'name',
       },
     );
     final response = await _client
@@ -375,35 +523,209 @@ class BirdThumbnailService extends ChangeNotifier {
           uri,
           headers: const {
             'Accept': 'application/json',
-            'User-Agent': 'Chehak ID bird thumbnail cache',
+            'User-Agent': _userAgent,
           },
         )
         .timeout(_requestTimeout);
     if (response.statusCode != 200) {
       throw HttpException(
-        'iNaturalist taxa lookup failed (${response.statusCode})',
+        'Wikipedia pageimages lookup failed (${response.statusCode})',
       );
     }
     final decoded = jsonDecode(utf8.decode(response.bodyBytes));
     if (decoded is! Map) return null;
-    final results = decoded['results'];
-    if (results is! List) return null;
-
-    final target = scientificName.trim().toLowerCase();
-    Map? match;
-    for (final result in results) {
-      if (result is! Map) continue;
-      final name = result['name'];
-      if (name is String && name.trim().toLowerCase() == target) {
-        match = result;
-        break;
-      }
+    final query = decoded['query'];
+    if (query is! Map) return null;
+    final pages = query['pages'];
+    if (pages is! List || pages.isEmpty) return null;
+    final first = pages.first;
+    if (first is! Map || first['missing'] == true) return null;
+    final pageImage = first['pageimage'];
+    if (pageImage is String && pageImage.trim().isNotEmpty) {
+      return pageImage.trim();
     }
-    if (match == null) return null;
-    final photo = match['default_photo'];
-    if (photo is! Map) return null;
-    final map = Map<String, dynamic>.from(photo);
-    return full ? pickFullPhotoUrl(map) : pickThumbnailUrl(map);
+    return null;
+  }
+
+  Future<_ResolvedPhoto?> _fetchCommonsFileInfo(
+    String fileTitle, {
+    required int width,
+  }) async {
+    final uri = Uri.parse(_commonsApiUrl).replace(
+      queryParameters: {
+        'action': 'query',
+        'format': 'json',
+        'formatversion': '2',
+        'titles': fileTitle,
+        'prop': 'imageinfo',
+        'iiprop': 'url|mime|extmetadata',
+        'iiurlwidth': width.toString(),
+      },
+    );
+    final response = await _client
+        .get(
+          uri,
+          headers: const {
+            'Accept': 'application/json',
+            'User-Agent': _userAgent,
+          },
+        )
+        .timeout(_requestTimeout);
+    if (response.statusCode != 200) {
+      throw HttpException(
+        'Wikimedia Commons file lookup failed (${response.statusCode})',
+      );
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map) return null;
+    final query = decoded['query'];
+    if (query is! Map) return null;
+    final pages = query['pages'];
+    if (pages is! List || pages.isEmpty) return null;
+    final page = pages.first;
+    if (page is! Map || page['missing'] == true) return null;
+    return _parseCommonsPage(page);
+  }
+
+  Future<_ResolvedPhoto?> _searchCommonsPhoto(
+    String scientificName, {
+    required int width,
+  }) async {
+    final uri = Uri.parse(_commonsApiUrl).replace(
+      queryParameters: {
+        'action': 'query',
+        'format': 'json',
+        'formatversion': '2',
+        'generator': 'search',
+        'gsrnamespace': '6',
+        'gsrsearch': '$scientificName filetype:bitmap',
+        'gsrlimit': '6',
+        'prop': 'imageinfo',
+        'iiprop': 'url|mime|extmetadata',
+        'iiurlwidth': width.toString(),
+      },
+    );
+    final response = await _client
+        .get(
+          uri,
+          headers: const {
+            'Accept': 'application/json',
+            'User-Agent': _userAgent,
+          },
+        )
+        .timeout(_requestTimeout);
+    if (response.statusCode != 200) return null;
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map) return null;
+    if (decoded.containsKey('error')) return null;
+    final query = decoded['query'];
+    if (query is! Map) return null;
+    final pages = query['pages'];
+    if (pages is! List) return null;
+
+    for (final page in pages) {
+      if (page is! Map) continue;
+      final title = (page['title'] as String? ?? '').replaceFirst(
+        RegExp(r'^File:', caseSensitive: false),
+        '',
+      );
+      if (!isLikelyPhotoFileName(title)) continue;
+      final resolved = _parseCommonsPage(page);
+      if (resolved != null) return resolved;
+    }
+    return null;
+  }
+
+  _ResolvedPhoto? _parseCommonsPage(Map page) {
+    final infoList = page['imageinfo'];
+    if (infoList is! List || infoList.isEmpty) return null;
+    final info = infoList.first;
+    if (info is! Map) return null;
+
+    final mime = (info['mime'] as String? ?? '').trim().toLowerCase();
+    if (!_allowedMimeTypes.contains(mime)) return null;
+
+    final extMeta = info['extmetadata'];
+    if (extMeta is! Map) return null;
+
+    String metaValue(String key) {
+      final entry = extMeta[key];
+      if (entry is Map && entry['value'] is String) {
+        return entry['value'] as String;
+      }
+      return '';
+    }
+
+    // Skip files carrying personality/trademark/extra restrictions.
+    final restrictions = stripHtml(metaValue('Restrictions'));
+    if (restrictions.isNotEmpty) return null;
+
+    final rawLicense = stripHtml(metaValue('LicenseShortName'));
+    final fallbackLicense = stripHtml(metaValue('License'));
+    final license = rawLicense.isNotEmpty ? rawLicense : fallbackLicense;
+    if (!isLicenseAllowed(license)) return null;
+
+    final thumbUrl = info['thumburl'];
+    final origUrl = info['url'];
+    final url = (thumbUrl is String && thumbUrl.trim().isNotEmpty)
+        ? thumbUrl.trim()
+        : (origUrl is String && origUrl.trim().isNotEmpty
+              ? origUrl.trim()
+              : null);
+    if (url == null) return null;
+
+    final artist = stripHtml(metaValue('Artist'));
+    final attribution = BirdPhotoAttribution(
+      licenseCode: license,
+      attribution: artist,
+      source: _sourceId,
+    );
+    return _ResolvedPhoto(url: url, attribution: attribution);
+  }
+
+  Future<void> _loadAttributions(Directory dir) async {
+    try {
+      final file = File(p.join(dir.path, _attributionsFileName));
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return;
+      for (final entry in decoded.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is! String || value is! Map) continue;
+        final attr = BirdPhotoAttribution.fromJson(
+          Map<String, dynamic>.from(value),
+        );
+        if (attr.source == _sourceId && isLicenseAllowed(attr.licenseCode)) {
+          _attributionsByKey[key] = attr;
+        }
+      }
+    } catch (_) {
+      // Missing/corrupt metadata shouldn't block thumbnail caching.
+    }
+  }
+
+  Future<void> _saveAttributions() {
+    final dir = _dir;
+    if (dir == null) return Future.value();
+    final snapshot = <String, dynamic>{
+      for (final entry in _attributionsByKey.entries)
+        entry.key: entry.value.toJson(),
+    };
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        final target = File(p.join(dir.path, _attributionsFileName));
+        final temp = File('${target.path}.tmp');
+        await temp.writeAsString(jsonEncode(snapshot), flush: true);
+        if (await target.exists()) {
+          await target.delete();
+        }
+        await temp.rename(target.path);
+      } catch (_) {
+        // Disk write failure shouldn't crash image caching.
+      }
+    });
+    return _saveQueue;
   }
 
   Future<File> _downloadAndStore(
@@ -415,10 +737,7 @@ class BirdThumbnailService extends ChangeNotifier {
     final response = await _client
         .get(
           Uri.parse(url),
-          headers: const {
-            'Accept': 'image/*',
-            'User-Agent': 'Chehak ID bird thumbnail cache',
-          },
+          headers: const {'Accept': 'image/*', 'User-Agent': _userAgent},
         )
         .timeout(_requestTimeout);
     if (response.statusCode != 200) {

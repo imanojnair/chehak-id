@@ -72,7 +72,7 @@ class RecordingSession {
       case SessionMode.scheduled:
         return 'Auto ID';
       case SessionMode.file:
-        return 'File Analysis';
+        return 'File ID';
     }
   }
 

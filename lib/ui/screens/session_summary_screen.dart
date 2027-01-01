@@ -24,6 +24,7 @@ import '../widgets/chehak_bottom_sheet_frame.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/session_sync_status_badge.dart';
+import '../widgets/species_external_links.dart';
 import '../widgets/weather_summary_line.dart';
 
 class SessionSummaryScreen extends ConsumerStatefulWidget {
@@ -353,7 +354,7 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
           action: SnackBarAction(
             label: 'Settings',
             onPressed: () {
-              tabNotifier.setTab(2);
+              tabNotifier.setTab(3);
               jumpNotifier.jumpTo(SettingsJumpTarget.webDav);
               if (nav.canPop()) {
                 nav.pop();
@@ -2375,6 +2376,9 @@ class _SpeciesDetailSheetState extends ConsumerState<_SpeciesDetailSheet> {
               );
               final thumbFile = service.cachedFileFor(widget.scientificName);
               final displayFile = fullFile ?? thumbFile;
+              final attribution = displayFile == null
+                  ? null
+                  : service.attributionFor(widget.scientificName);
               final loadingFull = service.isFullPhotoLoading(
                 widget.scientificName,
               );
@@ -2462,6 +2466,18 @@ class _SpeciesDetailSheetState extends ConsumerState<_SpeciesDetailSheet> {
                       ),
                     ),
                   ),
+                  if (attribution != null) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      attribution.displayText,
+                      key: const ValueKey('species-photo-attribution'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.3,
+                        color: tokens.mutedSoft,
+                      ),
+                    ),
+                  ],
                   if (fullFile == null && !isOnline) ...[
                     const SizedBox(height: 6),
                     Row(
@@ -2516,6 +2532,12 @@ class _SpeciesDetailSheetState extends ConsumerState<_SpeciesDetailSheet> {
                 label: 'Max Confidence',
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          SpeciesExternalLinks(
+            scientificName: widget.scientificName,
+            commonName: widget.commonName,
+            tokens: tokens,
           ),
           const SizedBox(height: 12),
           Divider(height: 1, color: tokens.border),

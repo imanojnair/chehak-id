@@ -53,8 +53,21 @@ class BirdNetService {
   static const int segmentSeconds = 3;
   static const int segmentSamples = sampleRate * segmentSeconds; // 96,000
 
+  /// Looks up a bundled species label (including `ebirdCode` and `inatId`)
+  /// by case-insensitive scientific name.
+  BirdSpeciesLabel? findLabelByScientificName(String scientificName) {
+    final key = scientificName.trim().toLowerCase();
+    if (key.isEmpty || _labels.isEmpty) return null;
+    final map = _labelsBySciName ??= {
+      for (final label in _labels)
+        label.scientificName.trim().toLowerCase(): label,
+    };
+    return map[key];
+  }
+
   List<BirdSpeciesLabel> _labels = const [];
   List<BirdSpeciesLabel> get labels => _labels;
+  Map<String, BirdSpeciesLabel>? _labelsBySciName;
   List<ExclusionCategory> _labelCategories = const [];
   List<String>? _lowerCommonNames;
   List<String>? _lowerScientificNames;
@@ -88,6 +101,7 @@ class BirdNetService {
     final geoLabelsText = await rootBundle.loadString(geoLabelsAsset);
     final parsed = await _parseLabelsInIsolate(labelsText, geoLabelsText);
     _labels = parsed.labels;
+    _labelsBySciName = null;
     _geoClassCount = parsed.geoCount;
     _acousticToGeoIndex = parsed.mapping;
     _labelCategories = parsed.categories;

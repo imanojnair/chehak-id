@@ -162,34 +162,143 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-class _TelemetryLine extends StatelessWidget {
-  final String label;
-  final String value;
+String _formatStorageBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
 
-  const _TelemetryLine(this.label, this.value);
+class _StorageUsageBar extends StatelessWidget {
+  final LocalStorageStats? stats;
+  final int? availableBytes;
+  final ChehakTokens tokens;
+
+  const _StorageUsageBar({
+    required this.stats,
+    required this.availableBytes,
+    required this.tokens,
+  });
+
+  Widget _statBox({
+    required String label,
+    required String value,
+    required String subtitle,
+    String? detail,
+    Color? accentColor,
+  }) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: tokens.surfaceTint,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: tokens.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (accentColor != null) ...[
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: accentColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.6,
+                      color: tokens.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: tokens.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: tokens.muted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (detail != null) ...[
+              const SizedBox(height: 1),
+              Text(
+                detail,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: tokens.mutedSoft,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final tokens =
-        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+    final usedBytes = stats?.totalBytes ?? 0;
+    final audioBytes = stats?.audioBytes ?? 0;
+    final dataBytes = (stats?.dbBytes ?? 0) + (stats?.exportBytes ?? 0);
+    final freeBytes = availableBytes ?? 0;
+
+    return IntrinsicHeight(
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 13, color: tokens.mutedSoft),
-            ),
+          _statBox(
+            label: 'STORAGE USED',
+            value: stats != null ? _formatStorageBytes(usedBytes) : '—',
+            subtitle: stats != null
+                ? (stats!.audioFileCount > 0
+                      ? 'Audio ${_formatStorageBytes(audioBytes)} (${stats!.audioFileCount})'
+                      : 'Audio ${_formatStorageBytes(audioBytes)}')
+                : 'Calculating...',
+            detail: stats != null
+                ? 'DB & Exports ${_formatStorageBytes(dataBytes)}'
+                : null,
+            accentColor: tokens.accent,
           ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: tokens.text,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          const SizedBox(width: 10),
+          _statBox(
+            label: 'STORAGE AVAILABLE',
+            value: availableBytes != null ? _formatStorageBytes(freeBytes) : '—',
+            subtitle: availableBytes != null ? 'Free on device' : 'Checking...',
           ),
         ],
       ),
