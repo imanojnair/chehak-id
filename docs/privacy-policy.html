@@ -7,184 +7,455 @@
   <meta name="description" content="Privacy Policy for Chehak ID, an offline-first acoustic bird identification Android app.">
   <style>
     :root {
-      color-scheme: light dark;
-      --bg: #f4f7f4;
-      --surface: #ffffff;
-      --text: #1b2a21;
-      --muted: #52635a;
-      --border: #d8e3dc;
-      --accent: #1e7844;
+      color-scheme: light;
+      /* Exact ChehakTokens.light */
+      --bg: #F3F6F0;
+      --bg-glow: #DCECE0;
+      --surface: #FCFBF7;
+      --surface-tint: #EEF4EF;
+      --nav-fill: rgba(252, 251, 247, 0.88);
+      --text: #13261B;
+      --muted: #3D5144;
+      --muted-soft: #66776C;
+      --accent: #1E7844;
+      --accent-soft: #D9EDE1;
+      --accent-text: #124A29;
+      --border: #DFE4DC;
+      --border-strong: #C4D0C6;
+      --heart: #B3261E;
+      --shadow: 0 2px 12px rgba(19, 38, 27, 0.05);
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1713;
-        --surface: #17231c;
-        --text: #e8f1eb;
-        --muted: #a2b5aa;
-        --border: #2a3c32;
-        --accent: #6fcf97;
-      }
-    }
+
     * { box-sizing: border-box; }
-    body {
+
+    html, body {
       margin: 0;
-      padding: 24px 16px 48px;
-      background: var(--bg);
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(900px 480px at 88% -8%, var(--bg-glow) 0%, transparent 65%),
+        radial-gradient(760px 460px at -8% 12%, var(--bg-glow) 0%, transparent 60%),
+        var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      line-height: 1.6;
+      line-height: 1.58;
+      -webkit-font-smoothing: antialiased;
     }
+
+    /* Frosted Masthead matching ChehakMasthead */
+    .masthead {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--nav-fill);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .masthead-inner {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .masthead img {
+      width: 34px;
+      height: 34px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.35px;
+      color: var(--text);
+    }
+
+    .brand em {
+      font-style: italic;
+      color: var(--accent);
+    }
+
+    .masthead-spacer { flex: 1; }
+
+    .masthead-pill {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
     main {
       max-width: 720px;
       margin: 0 auto;
+      padding: 20px 16px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Hero card matching AboutScreen hero */
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px 20px 20px;
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+
+    .hero-logo {
+      width: 68px;
+      height: 68px;
+      margin: 0 auto 12px;
+      padding: 9px;
+      border-radius: 18px;
+      background: var(--surface-tint);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .hero-logo img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      line-height: 1.2;
+      color: var(--text);
+    }
+
+    .updated {
+      margin: 6px 0 14px;
+      font-size: 0.85rem;
+      color: var(--muted-soft);
+    }
+
+    .hero-lead {
+      max-width: 560px;
+      margin: 0 auto 16px;
+      font-size: 0.94rem;
+      color: var(--muted);
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 7px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    /* Section cards matching Chehak Settings/About accordions */
+    .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 16px;
-      padding: 28px 24px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
     }
-    h1 {
-      margin: 0 0 4px;
-      font-family: Georgia, serif;
-      font-size: 1.9rem;
-      line-height: 1.2;
-    }
-    .updated {
-      margin: 0 0 24px;
+
+    .card-header {
+      padding: 12px 16px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
       color: var(--muted);
-      font-size: 0.9rem;
-    }
-    h2 {
-      margin: 26px 0 8px;
-      font-size: 1.15rem;
-      padding-bottom: 6px;
       border-bottom: 1px solid var(--border);
     }
-    p, li {
-      font-size: 0.96rem;
+
+    .card-body {
+      padding: 14px 16px;
     }
-    ul {
-      padding-left: 20px;
-      margin: 8px 0 12px;
+
+    .card-body p {
+      margin: 0 0 10px;
+      font-size: 0.93rem;
+      color: var(--muted);
     }
-    li { margin-bottom: 6px; }
+
+    .card-body p:last-child { margin-bottom: 0; }
+
+    .row {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .card-header + .row { border-top: none; }
+
+    .row-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 3px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .row-desc {
+      margin: 0;
+      font-size: 0.89rem;
+      color: var(--muted);
+    }
+
+    .perm-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface-tint);
+      border: 1px solid var(--border);
+      padding: 1.5px 7px;
+      border-radius: 6px;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.83em;
+      background: var(--surface-tint);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 5px;
+      color: var(--text);
+    }
+
     a {
       color: var(--accent);
       text-decoration: none;
+      font-weight: 500;
     }
+
     a:hover { text-decoration: underline; }
+
     footer {
-      margin-top: 28px;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.88rem;
+      text-align: center;
+      padding: 10px 8px 0;
+      color: var(--muted-soft);
+      font-size: 12px;
+    }
+
+    .heart {
+      color: var(--heart);
+    }
+
+    @media (max-width: 480px) {
+      .hero { padding: 20px 16px 16px; }
+      h1 { font-size: 1.5rem; }
+      .masthead-pill { display: none; }
     }
   </style>
 </head>
 <body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <img src="chehak_logo.png" alt="Chehak ID logo">
+      <span class="brand">Chehak <em>ID</em></span>
+      <span class="masthead-spacer"></span>
+      <span class="masthead-pill">Privacy Policy</span>
+    </div>
+  </header>
+
   <main>
-    <h1>Privacy Policy</h1>
-    <p class="updated">Chehak ID &middot; Last updated: January 1, 2027</p>
+    <section class="hero">
+      <div class="hero-logo">
+        <img src="chehak_logo.png" alt="Chehak ID emblem">
+      </div>
+      <h1>Privacy Policy</h1>
+      <p class="updated">Effective January 1, 2027 &middot; org.luminairs.chehakid</p>
+      <p class="hero-lead">
+        Chehak ID is an offline-first acoustic bird identification app built by Manoj Nair.
+        All bird recognition runs locally on your device &mdash; the developer does not operate
+        a backend server that collects your recordings, detections, or location.
+      </p>
+      <div class="badges">
+        <span class="badge"><span class="badge-dot"></span>On-device AI</span>
+        <span class="badge"><span class="badge-dot"></span>No account</span>
+        <span class="badge"><span class="badge-dot"></span>No ads</span>
+        <span class="badge"><span class="badge-dot"></span>No tracking SDKs</span>
+      </div>
+    </section>
 
-    <p>
-      Chehak ID is an offline-first acoustic bird identification app developed by Manoj Nair.
-      Chehak ID does <strong>not</strong> require an account, does <strong>not</strong> display ads,
-      and does <strong>not</strong> include third-party analytics or tracking SDKs.
-      The developer does not operate a backend server that collects your recordings, detections, or location.
-    </p>
+    <section class="card">
+      <div class="card-header">Information Accessed &amp; How It Is Used</div>
+      <div class="row">
+        <div class="row-title">
+          Microphone
+          <span class="perm-tag">RECORD_AUDIO</span>
+        </div>
+        <p class="row-desc">
+          Used solely to analyze ambient sound on your device with the bundled BirdNET+ TensorFlow Lite model
+          and, based on your recording mode, to save audio clips or sessions locally.
+          Audio is processed entirely on-device and is never sent to the developer.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">
+          Location / GPS
+          <span class="perm-tag">FINE &amp; COARSE</span>
+        </div>
+        <p class="row-desc">
+          Optional. Used on-device to filter expected species by region and season (BirdNET+ Geomodel),
+          calculate sunrise/sunset schedule windows for Auto ID, tag sessions and your local species discovery list,
+          and retrieve local weather when Weather Lookup is enabled.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">Files &amp; Storage</div>
+        <p class="row-desc">
+          Used only to save sessions, audio clips, cached bird photos, and your local database on your device,
+          and to read audio files you explicitly pick for File ID analysis or choose to share/export.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">
+          Notifications &amp; Foreground Services
+          <span class="perm-tag">FOREGROUND_SERVICE</span>
+        </div>
+        <p class="row-desc">
+          Used to show a persistent status notification during active Live ID or scheduled Auto ID sessions
+          so monitoring continues reliably in the background, and to deliver optional local alerts you enable in Settings
+          (such as new species detections or low battery/storage warnings).
+        </p>
+      </div>
+    </section>
 
-    <h2>1. Information Accessed &amp; How It Is Used</h2>
-    <ul>
-      <li>
-        <strong>Microphone (<code>RECORD_AUDIO</code>):</strong>
-        Used solely to analyze ambient sound on your device with the bundled BirdNET+ TensorFlow Lite model
-        and, according to your chosen recording mode, to save audio clips or sessions locally on your device.
-        Audio is processed entirely on-device and is never sent to the developer.
-      </li>
-      <li>
-        <strong>Location / GPS (<code>ACCESS_FINE_LOCATION</code>, <code>ACCESS_COARSE_LOCATION</code>):</strong>
-        Optional. Used on-device to filter expected bird species by region and season (BirdNET+ Geomodel),
-        calculate local sunrise/sunset times for Auto ID schedules, tag sessions and your local species discovery list,
-        and look up local weather when Weather Lookup is enabled. Coordinates remain on your device unless
-        you enable Weather Lookup or upload sessions to your own WebDAV server.
-      </li>
-      <li>
-        <strong>Files &amp; Storage:</strong>
-        Used only to save your sessions, audio clips, cached bird photos, and database locally on your device,
-        and to read audio files you explicitly select for File ID analysis or share/export.
-      </li>
-      <li>
-        <strong>Notifications &amp; Background Services:</strong>
-        Used to display active recording/monitoring status during Live ID or scheduled Auto ID sessions,
-        and to deliver optional local alerts you enable in Settings (such as species detections or low battery/storage warnings).
-      </li>
-    </ul>
+    <section class="card">
+      <div class="card-header">Optional Network Features &amp; Third-Party Services</div>
+      <div class="card-body" style="padding-bottom: 4px;">
+        <p>Chehak ID works offline. Network calls occur only when online and when the relevant feature is used or enabled:</p>
+      </div>
+      <div class="row">
+        <div class="row-title">WebDAV Backup (User-Configured Only)</div>
+        <p class="row-desc">
+          If you configure your own WebDAV server in Settings, Chehak ID uploads your selected session data and audio files
+          directly to that server. Credentials are stored locally using Android encrypted storage.
+          Your server&rsquo;s own privacy policy governs uploaded files.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">Open-Meteo (Weather Lookup)</div>
+        <p class="row-desc">
+          When Weather Lookup is enabled and your device is online, rounded session coordinates and date are sent to
+          <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a>
+          (<code>api.open-meteo.com</code> / <code>archive-api.open-meteo.com</code>) solely to fetch weather conditions
+          for your session summary. No personal identifiers are sent.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">Wikimedia Commons &amp; Wikipedia (Bird Photos)</div>
+        <p class="row-desc">
+          When online, Chehak ID requests open-license bird photographs and creator/license attribution by species scientific name
+          from <a href="https://en.wikipedia.org/" rel="noopener">Wikipedia</a> and
+          <a href="https://commons.wikimedia.org/" rel="noopener">Wikimedia Commons</a>,
+          caching them locally for offline viewing.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">External Reference Links (eBird, Wikipedia, iNaturalist)</div>
+        <p class="row-desc">
+          Tapping the <em>eBird</em>, <em>Wikipedia</em>, or <em>iNaturalist</em> pills on a bird profile opens that page
+          in your browser. Chehak ID does not automatically transmit data to eBird or iNaturalist in the background.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">Google Play Billing (Optional &ldquo;Buy me a Coffee&rdquo;)</div>
+        <p class="row-desc">
+          Optional one-time purchases inside the About screen are processed entirely by Google Play.
+          Chehak ID never receives or stores your payment details.
+        </p>
+      </div>
+    </section>
 
-    <h2>2. Optional Network Features &amp; Third-Party Services</h2>
-    <p>Chehak ID works offline. Network requests happen only when online and when the relevant feature is used or enabled:</p>
-    <ul>
-      <li>
-        <strong>WebDAV Backup (user-configured only):</strong>
-        If you configure your own WebDAV server in Settings, Chehak ID uploads your selected session data and audio files
-        directly to that server. Your WebDAV credentials are stored locally in Android encrypted storage.
-        Your server's own privacy policy applies to uploaded files.
-      </li>
-      <li>
-        <strong>Open-Meteo (Weather Lookup):</strong>
-        When Weather Lookup is enabled and your device is online, Chehak ID sends session coordinates (rounded)
-        and date to <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a>
-        (<code>api.open-meteo.com</code> / <code>archive-api.open-meteo.com</code>) solely to retrieve weather conditions
-        for your session summary. No personal identifiers are sent.
-      </li>
-      <li>
-        <strong>Wikimedia Commons &amp; Wikipedia (Bird Photos):</strong>
-        When online, Chehak ID sends the scientific name of a species to
-        <a href="https://en.wikipedia.org/" rel="noopener">Wikipedia</a> and
-        <a href="https://commons.wikimedia.org/" rel="noopener">Wikimedia Commons</a>
-        to fetch open-license photographs and creator/license attribution, which are cached locally for offline viewing.
-      </li>
-      <li>
-        <strong>External Reference Links (eBird, Wikipedia, iNaturalist):</strong>
-        Tapping the <em>eBird</em>, <em>Wikipedia</em>, or <em>iNaturalist</em> buttons on a bird profile opens
-        that service in your device's browser. Chehak ID does not automatically transmit data to eBird or iNaturalist
-        in the background.
-      </li>
-      <li>
-        <strong>Google Play Billing (Optional &ldquo;Buy me a Coffee&rdquo;):</strong>
-        If you choose to make an optional one-time purchase inside the About screen, payment is processed exclusively
-        by Google Play. Chehak ID never receives or stores your payment details.
-      </li>
-    </ul>
+    <section class="card">
+      <div class="card-header">Data Retention &amp; Deletion</div>
+      <div class="card-body">
+        <p>
+          All recordings, detections, and settings stay locally on your device.
+          You can delete individual sessions in <em>Field Log</em>, configure automatic cleanup in
+          <em>Settings &rarr; Storage &amp; Data Retention</em>, or remove all local data at any time by clearing
+          Chehak ID&rsquo;s app storage or uninstalling the app.
+        </p>
+        <p>
+          The <em>Explore</em> tab preserves a local summary list of discovered species
+          (count, peak confidence, dates, and optional last GPS) even after original sessions are deleted;
+          clearing app storage or uninstalling removes this as well.
+        </p>
+      </div>
+    </section>
 
-    <h2>3. Data Retention &amp; Deletion</h2>
-    <p>
-      All recordings, detections, logs, and settings are stored locally on your device.
-      You can delete individual sessions in Field Log, configure automatic retention in
-      <em>Settings &rarr; Storage &amp; Data Retention</em>, or clear all local data at any time by clearing
-      Chehak ID's app storage or uninstalling the app. Note that the Explore tab retains a local summary list
-      of discovered species (count, peak confidence, dates, and optional last GPS) even after original sessions
-      are deleted; clearing app storage or uninstalling removes this as well.
-    </p>
+    <section class="card">
+      <div class="card-header">Children&rsquo;s Privacy &amp; Policy Updates</div>
+      <div class="row">
+        <div class="row-title">Children&rsquo;s Privacy</div>
+        <p class="row-desc">
+          Chehak ID does not knowingly collect personal information from children or anyone else.
+          All acoustic identification runs locally on the device.
+        </p>
+      </div>
+      <div class="row">
+        <div class="row-title">Changes to This Policy</div>
+        <p class="row-desc">
+          If Chehak ID&rsquo;s data practices change, this page will be updated with a new effective date.
+        </p>
+      </div>
+    </section>
 
-    <h2>4. Children&rsquo;s Privacy</h2>
-    <p>
-      Chehak ID does not knowingly collect personal information from children or anyone else.
-      All audio recognition runs locally on the device.
-    </p>
-
-    <h2>5. Changes to This Policy</h2>
-    <p>
-      If Chehak ID's data practices change, this page will be updated with a new effective date.
-    </p>
-
-    <h2>6. Contact</h2>
-    <p>
-      For privacy questions or feedback about Chehak ID, contact Manoj Nair via the project repository:
-      <a href="https://github.com/imanojnair/chehak-id/issues" rel="noopener">github.com/imanojnair/chehak-id/issues</a>.
-    </p>
+    <section class="card">
+      <div class="card-header">Contact</div>
+      <div class="card-body">
+        <p>
+          For privacy questions or feedback about Chehak ID, contact Manoj Nair via
+          <a href="https://github.com/imanojnair/chehak-id/issues" rel="noopener">github.com/imanojnair/chehak-id/issues</a>.
+        </p>
+      </div>
+    </section>
 
     <footer>
-      Chehak ID &middot; Offline-first acoustic bird identification &middot; Built by Manoj Nair
+      Created with <span class="heart">&hearts;</span> for bird lovers everywhere &middot; Manoj Nair
     </footer>
   </main>
 </body>
