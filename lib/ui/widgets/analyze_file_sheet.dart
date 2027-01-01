@@ -144,15 +144,26 @@ class _AnalyzeFileSheetState extends ConsumerState<AnalyzeFileSheet> {
     if (_picking) return;
     setState(() => _picking = true);
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: _allowedExtensions,
-      );
+      // Use FileType.audio (audio/*) instead of FileType.custom so Android's
+      // picker does not gray out valid audio files with alternate MIME types
+      // (e.g. audio/x-m4a, audio/wav, audio/x-flac).
+      final files = await FilePicker.pickFiles(type: FileType.audio);
       final path = files.firstOrNull?.path;
       if (!mounted) return;
-      if (path != null && path.isNotEmpty) {
-        await _setSelectedFile(path);
+      if (path == null || path.isEmpty) return;
+
+      final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
+      if (ext.isNotEmpty && !_allowedExtensions.contains(ext)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unsupported format (.$ext). Choose WAV, MP3, M4A, AAC, OGG, or FLAC.',
+            ),
+          ),
+        );
+        return;
       }
+      await _setSelectedFile(path);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

@@ -421,6 +421,8 @@ class LiveController extends Notifier<LiveListeningState> {
 
   String? _sessionWavPath;
   DateTime? _sessionStartTime;
+  DateTime? _pausedAt;
+  Duration _accumulatedPaused = Duration.zero;
   String? _sessionId;
   String _sessionTitle = 'Live ID';
   String _observerName = 'Field Observer';
@@ -630,6 +632,8 @@ class LiveController extends Notifier<LiveListeningState> {
       );
 
       _lastAudioSamplesAt = DateTime.now();
+      _pausedAt = null;
+      _accumulatedPaused = Duration.zero;
       _listenToAudio(stream, settings);
 
       _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -656,7 +660,7 @@ class LiveController extends Notifier<LiveListeningState> {
             _audioDiagnostic == null &&
             state.inferenceStatus == 'Microphone input issue';
         state = state.copyWith(
-          elapsed: now.difference(_sessionStartTime!),
+          elapsed: now.difference(_sessionStartTime!) - _accumulatedPaused,
           statusMessage: clearedDiagnostic
               ? 'Listening at 32 kHz mono...'
               : (_audioDiagnostic ?? state.statusMessage),
@@ -1033,13 +1037,21 @@ class LiveController extends Notifier<LiveListeningState> {
 
   void togglePause() {
     if (!state.isListening) return;
-    if (state.isPaused) {
-      _lastAudioSamplesAt = DateTime.now();
+    final now = DateTime.now();
+    final resuming = state.isPaused;
+    if (resuming) {
+      if (_pausedAt != null) {
+        _accumulatedPaused += now.difference(_pausedAt!);
+        _pausedAt = null;
+      }
+      _lastAudioSamplesAt = now;
+    } else {
+      _pausedAt = now;
     }
     state = state.copyWith(
-      isPaused: !state.isPaused,
-      inferenceStatus: state.isPaused ? 'Mic active • Model running' : 'Paused',
-      statusMessage: state.isPaused ? 'Resumed listening' : 'Paused',
+      isPaused: !resuming,
+      inferenceStatus: resuming ? 'Mic active • BirdNET+ V3.0.1 running' : 'Paused',
+      statusMessage: resuming ? 'Listening at 32 kHz mono...' : 'Paused',
     );
   }
 
@@ -1051,6 +1063,11 @@ class LiveController extends Notifier<LiveListeningState> {
     final endTime = DateTime.now();
 
     // Immediately stop accepting incoming audio/inference results before awaits
+    final totalPaused =
+        _accumulatedPaused +
+        (_pausedAt != null ? endTime.difference(_pausedAt!) : Duration.zero);
+    _pausedAt = null;
+    _accumulatedPaused = Duration.zero;
     _sessionId = null;
     _sessionStartTime = null;
     _inferenceTimer?.cancel();
@@ -1123,6 +1140,10 @@ class LiveController extends Notifier<LiveListeningState> {
           .toSet()
           .length;
       final elapsedSeconds = endTime.difference(startTime).inSeconds;
+      final activeSeconds = (elapsedSeconds - totalPaused.inSeconds).clamp(
+        0,
+        elapsedSeconds,
+      );
 
       finalSession = RecordingSession(
         id: sessionId,
@@ -1133,7 +1154,7 @@ class LiveController extends Notifier<LiveListeningState> {
         startedAt: startTime,
         endedAt: endTime,
         totalElapsedSeconds: elapsedSeconds,
-        activeListeningSeconds: elapsedSeconds,
+        activeListeningSeconds: activeSeconds,
         latitude: _sessionLat,
         longitude: _sessionLon,
         gpsAccuracyMeters: _sessionAcc,

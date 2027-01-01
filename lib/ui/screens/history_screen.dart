@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/recording_session.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/session_format.dart';
+import '../../services/database_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
@@ -24,6 +25,24 @@ class HistoryScreen extends ConsumerStatefulWidget {
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   _HistoryTypeFilter _typeFilter = _HistoryTypeFilter.all;
   HistoryDateFilter _dateFilter = HistoryDateFilter.allTime;
+  String? _cachedSpeciesKey;
+  Future<int>? _cachedSpeciesFuture;
+  int _lastSpeciesCount = 0;
+
+  Future<int> _speciesCountFor(List<RecordingSession> sessions) {
+    final ids = sessions.map((s) => s.id).toList()..sort();
+    final key = ids.join('|');
+    if (key != _cachedSpeciesKey || _cachedSpeciesFuture == null) {
+      _cachedSpeciesKey = key;
+      _cachedSpeciesFuture = DatabaseService.instance
+          .getDistinctSpeciesCountForSessions(ids)
+          .then((count) {
+            _lastSpeciesCount = count;
+            return count;
+          });
+    }
+    return _cachedSpeciesFuture!;
+  }
   final Set<String> _uploadingSessionIds = {};
   final Set<String> _selectedSessionIds = {};
   final Set<String> _dismissedSessionIds = {};
@@ -319,6 +338,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                 ),
               )
             else ...[
+              if (allSessions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: _buildSummaryCard(visibleSessions, tokens),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Row(
@@ -837,6 +861,97 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     }
 
     return _dateFilter.matches(s.startedAt);
+  }
+
+  Widget _buildSummaryCard(
+    List<RecordingSession> sessions,
+    ChehakTokens tokens,
+  ) {
+    final sessionCount = sessions.length;
+    final detectionCount = sessions.fold<int>(
+      0,
+      (sum, s) => sum + s.detectionCount,
+    );
+
+    Widget statColumn({required String value, required String label}) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.text,
+                  height: 1.15,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tokens.border),
+      ),
+      child: FutureBuilder<int>(
+        future: _speciesCountFor(sessions),
+        initialData: sessions.isEmpty ? 0 : _lastSpeciesCount,
+        builder: (context, snapshot) {
+          final speciesCount = sessions.isEmpty ? 0 : (snapshot.data ?? 0);
+          return IntrinsicHeight(
+            child: Row(
+              children: [
+                statColumn(
+                  value: '$sessionCount',
+                  label: sessionCount == 1 ? 'session' : 'sessions',
+                ),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  indent: 10,
+                  endIndent: 10,
+                  color: tokens.border,
+                ),
+                statColumn(
+                  value: '$detectionCount',
+                  label: detectionCount == 1 ? 'detection' : 'detections',
+                ),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  indent: 10,
+                  endIndent: 10,
+                  color: tokens.border,
+                ),
+                statColumn(value: '$speciesCount', label: 'species'),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Widget _filterChip({

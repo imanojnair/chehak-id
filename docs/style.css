@@ -171,11 +171,19 @@ main {
 h1 {
   margin: 0;
   font-family: var(--serif);
-  font-size: clamp(1.6rem, 3.8vw, 2.05rem);
+  font-size: clamp(1.18rem, 3.2vw, 1.72rem);
   font-weight: 700;
-  letter-spacing: -0.3px;
-  line-height: 1.2;
+  letter-spacing: -0.35px;
+  line-height: 1.22;
+  white-space: nowrap;
   color: var(--text);
+}
+
+@media (max-width: 540px) {
+  h1 {
+    font-size: 1.38rem;
+    white-space: normal;
+  }
 }
 
 h1 em {

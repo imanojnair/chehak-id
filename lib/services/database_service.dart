@@ -467,6 +467,33 @@ class DatabaseService {
     return rows.map(BirdDetection.fromMap).toList();
   }
 
+  /// Counts distinct species (case-insensitive) across the given sessions.
+  Future<int> getDistinctSpeciesCountForSessions(
+    Iterable<String> sessionIds,
+  ) async {
+    final ids = sessionIds.toList(growable: false);
+    if (ids.isEmpty) return 0;
+    final db = await database;
+    final species = <String>{};
+    const chunkSize = 400;
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final chunk = ids.sublist(
+        i,
+        i + chunkSize > ids.length ? ids.length : i + chunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await db.rawQuery(
+        'SELECT DISTINCT LOWER(TRIM(scientific_name)) AS sci FROM detections WHERE session_id IN ($placeholders)',
+        chunk,
+      );
+      for (final row in rows) {
+        final sci = (row['sci'] as String?) ?? '';
+        if (sci.isNotEmpty) species.add(sci);
+      }
+    }
+    return species.length;
+  }
+
   /// Returns persistent aggregated detection counts, max confidence, and
   /// discovery timestamps keyed by lowercased scientific name for Explore.
   ///

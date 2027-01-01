@@ -341,22 +341,69 @@ class _ActiveMonitoringScreenState
           ),
         ),
 
-        // Panel 4: Docked bottom Stop button (full-width matte crimson pill)
+        // Panel 4: Docked bottom Pause/Resume + Stop buttons
         Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 12),
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              backgroundColor: const Color(0xFFB3261E),
-              foregroundColor: Colors.white,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: live.isStarting ? null : controller.stopListening,
-            icon: const Icon(Icons.stop_rounded, size: 22),
-            label: const Text(
-              'Stop Live ID',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    backgroundColor: live.isPaused
+                        ? tokens.accentSoft
+                        : tokens.surface.withValues(alpha: 0.96),
+                    foregroundColor: live.isPaused
+                        ? tokens.accentText
+                        : tokens.text,
+                    side: BorderSide(
+                      color: live.isPaused
+                          ? tokens.accent.withValues(alpha: 0.45)
+                          : tokens.borderStrong,
+                      width: 1.0,
+                    ),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: live.isStarting ? null : controller.togglePause,
+                  icon: Icon(
+                    live.isPaused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                    size: 22,
+                  ),
+                  label: Text(
+                    live.isPaused ? 'Resume' : 'Pause',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 3,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    backgroundColor: const Color(0xFFB3261E),
+                    foregroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: live.isStarting ? null : controller.stopListening,
+                  icon: const Icon(Icons.stop_rounded, size: 22),
+                  label: const Text(
+                    'Stop Live ID',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],

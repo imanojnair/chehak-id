@@ -458,7 +458,7 @@ class _IdleStatusHub extends StatelessWidget {
                       ? 'Preparing microphone & model'
                       : (fileBusy
                             ? 'Live ID & Auto ID pause until file scan finishes'
-                            : 'Identify in Real Time · Tap Mic to Start'),
+                            : 'Tap mic to identify birds in real time'),
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: tokens.muted),
                 ),
@@ -530,19 +530,20 @@ class _IdentifyModePill extends StatelessWidget {
         ? tokens.muted
         : tokens.mutedSoft.withValues(alpha: 0.55);
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Material(
           color: enabled
-              ? tokens.accentSoft.withValues(alpha: 0.55)
-              : tokens.surfaceTint.withValues(alpha: 0.5),
+              ? tokens.surface.withValues(alpha: 0.96)
+              : tokens.surfaceTint.withValues(alpha: 0.65),
+          elevation: enabled && !isDark ? 1.5 : 0,
+          shadowColor: tokens.text.withValues(alpha: 0.10),
           shape: StadiumBorder(
             side: BorderSide(
-              color: enabled
-                  ? tokens.accent.withValues(alpha: 0.35)
-                  : tokens.border,
+              color: enabled ? tokens.borderStrong : tokens.border,
               width: 1.0,
             ),
           ),

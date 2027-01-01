@@ -1769,26 +1769,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'About',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w500,
-                                      color: tokens.text,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Version $_appVersion • Models & credits',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: tokens.muted,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                'About',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: tokens.text,
+                                ),
                               ),
                             ),
                             Icon(
