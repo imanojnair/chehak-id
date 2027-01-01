@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://imanojnair.github.io/chehak-id/">Landing Page</a> &middot;
-  <a href="https://imanojnair.github.io/chehak-id/privacy-policy.html">Privacy Policy</a> &middot;
-  <a href="https://github.com/imanojnair/chehak-id/issues">Feedback</a>
+  <a href="https://theluminair.github.io/chehak-id/">Landing Page</a> &middot;
+  <a href="https://theluminair.github.io/chehak-id/privacy-policy.html">Privacy Policy</a> &middot;
+  <a href="https://github.com/theluminair/chehak-id/issues">Feedback</a>
 </p>
 
 ---
@@ -48,7 +48,7 @@ Three calm, botanical palettes built for bright daylight and quiet nights:
 - **No account, no ads, no tracking SDKs**: Recordings never leave your device unless you explicitly export a clip or configure your own WebDAV server.
 - **Optional online lookups**: Weather snapshots (Open-Meteo) and open-license bird photos (Wikimedia Commons / Wikipedia) are fetched only when online and cached locally.
 
-Read the full details in the [Privacy Policy](https://imanojnair.github.io/chehak-id/privacy-policy.html).
+Read the full details in the [Privacy Policy](https://theluminair.github.io/chehak-id/privacy-policy.html).
 
 ---
 

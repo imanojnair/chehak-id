@@ -23,7 +23,7 @@ class AboutScreen extends ConsumerStatefulWidget {
 
 class _AboutScreenState extends ConsumerState<AboutScreen> {
   static final Uri _privacyPolicyUri = Uri.parse(
-    'https://imanojnair.github.io/chehak-id/privacy-policy.html',
+    'https://theluminair.github.io/chehak-id/privacy-policy.html',
   );
 
   late String _version = widget.initialVersion;
