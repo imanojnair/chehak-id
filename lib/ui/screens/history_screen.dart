@@ -491,7 +491,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                     final showClearFilter = !isTrueEmpty && hasActiveFilters;
                     final emptyMessage =
                         isTrueEmpty || !hasActiveFilters
-                        ? 'No sessions recorded yet.\nStart Live ID or Auto ID to build your field log.'
+                        ? 'No sessions recorded yet.\nStart Live ID, Auto ID or File ID to build your field log.'
                         : (_dateFilter.isActive
                               ? 'No sessions found for ${_dateFilter.chipLabel}'
                               : 'No sessions match the selected filters.');

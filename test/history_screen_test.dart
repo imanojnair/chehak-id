@@ -389,7 +389,7 @@ void main() {
       expect(find.text('Morning Walk'), findsNothing);
       expect(
         find.text(
-          'No sessions recorded yet.\nStart Live ID or Auto ID to build your field log.',
+          'No sessions recorded yet.\nStart Live ID, Auto ID or File ID to build your field log.',
         ),
         findsOneWidget,
       );

@@ -43,9 +43,6 @@ class _SystemStatusSheet extends ConsumerStatefulWidget {
 }
 
 class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
-  bool _syncing = false;
-  late bool _batteryOptIgnored = widget.batteryOptIgnored;
-
   @override
   void initState() {
     super.initState();
@@ -53,6 +50,62 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
       if (!mounted) return;
       ref.invalidate(deviceHealthProvider);
     });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    return ChehakBottomSheetFrame(
+      title: 'System Status',
+      tokens: tokens,
+      child: Container(
+        decoration: BoxDecoration(
+          color: tokens.surfaceTint.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: tokens.border),
+        ),
+        child: SystemStatusRows(
+          batteryOptIgnored: widget.batteryOptIgnored,
+          onRefreshPermissions: widget.onRefreshPermissions,
+          onBeforeSettingsJump: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
+  }
+}
+
+/// Reusable 5-row system readiness panel (GPS, Model, Storage, Battery,
+/// WebDAV). Supports both the modal [showSystemStatusSheet] layout and the
+/// compact inline expansion inside [ListenStatusBar].
+class SystemStatusRows extends ConsumerStatefulWidget {
+  final bool batteryOptIgnored;
+  final VoidCallback onRefreshPermissions;
+  final bool compact;
+  final VoidCallback? onBeforeSettingsJump;
+
+  const SystemStatusRows({
+    super.key,
+    required this.batteryOptIgnored,
+    required this.onRefreshPermissions,
+    this.compact = false,
+    this.onBeforeSettingsJump,
+  });
+
+  @override
+  ConsumerState<SystemStatusRows> createState() => _SystemStatusRowsState();
+}
+
+class _SystemStatusRowsState extends ConsumerState<SystemStatusRows> {
+  bool _syncing = false;
+  late bool _batteryOptIgnored = widget.batteryOptIgnored;
+
+  @override
+  void didUpdateWidget(covariant SystemStatusRows oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.batteryOptIgnored != widget.batteryOptIgnored) {
+      _batteryOptIgnored = widget.batteryOptIgnored;
+    }
   }
 
   static String _formatGb(int bytes) {
@@ -121,7 +174,7 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
   }
 
   void _jumpToSettings(SettingsJumpTarget target) {
-    Navigator.of(context).pop();
+    widget.onBeforeSettingsJump?.call();
     ref.read(activeTabProvider.notifier).setTab(3);
     ref.read(settingsJumpProvider.notifier).jumpTo(target);
   }
@@ -130,6 +183,8 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    final compact = widget.compact;
+    final dividerIndent = compact ? 44.0 : 52.0;
     final settings = ref.watch(
       appSettingsProvider.select((a) {
         final s = a.value ?? const AppSettings();
@@ -180,7 +235,9 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
               '${settings.gpsAccuracyMeters != null ? " (±${settings.gpsAccuracyMeters!.toStringAsFixed(0)} m)" : ""}'
         : (isAcquiringGps
               ? 'Acquiring GPS lock…'
-              : 'No GPS lock yet — needed for geo-filter & sun times');
+              : (compact
+                    ? 'No lock — needed for geo-filter'
+                    : 'No GPS lock yet — needed for geo-filter & sun times'));
 
     // 2. Model
     final isModelListening =
@@ -223,9 +280,12 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
         '$batteryLevel% • ${isCharging ? "Charging" : "Discharging"}'
       else
         'Battery unavailable',
-      if (batteryOptOn) 'Optimization on — may pause background runs',
+      if (batteryOptOn)
+        compact
+            ? 'Optimization on'
+            : 'Optimization on — may pause background runs',
     ];
-    final batterySubtitle = batteryParts.join('\n');
+    final batterySubtitle = batteryParts.join(compact ? ' · ' : '\n');
 
     // 5. WebDAV
     final davConfigured = dav.enabled && dav.isConfigured;
@@ -239,92 +299,86 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
               ? Icons.cloud_queue_rounded
               : Icons.cloud_done_outlined);
     final davSubtitle = !davConfigured
-        ? 'Not set up — sessions saved locally only'
+        ? (compact
+              ? 'Not set up — local only'
+              : 'Not set up — sessions saved locally only')
         : (failedCount > 0
               ? '$failedCount failed • $pendingCount queued'
               : (pendingCount > 0
                     ? 'Connected · $pendingCount queued'
                     : 'Connected · Synced'));
 
-    return ChehakBottomSheetFrame(
-      title: 'System Status',
-      tokens: tokens,
-      child: Container(
-        decoration: BoxDecoration(
-          color: tokens.surfaceTint.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: tokens.border),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _StatusSheetRow(
+          icon: Icons.public_rounded,
+          iconColor: gpsColor,
+          title: 'GPS',
+          subtitle: gpsSubtitle,
+          tokens: tokens,
+          compact: compact,
+          actionLabel: isAcquiringGps ? null : 'Refresh',
+          showSpinner: isAcquiringGps,
+          onAction: isAcquiringGps ? null : _handleGpsRefresh,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _StatusSheetRow(
-              icon: Icons.public_rounded,
-              iconColor: gpsColor,
-              title: 'GPS',
-              subtitle: gpsSubtitle,
-              tokens: tokens,
-              actionLabel: isAcquiringGps ? null : 'Refresh',
-              showSpinner: isAcquiringGps,
-              onAction: isAcquiringGps ? null : _handleGpsRefresh,
-            ),
-            Divider(height: 1, indent: 52, color: tokens.border),
-            _StatusSheetRow(
-              icon: Icons.memory_rounded,
-              iconColor: modelColor,
-              title: 'Model',
-              subtitle: modelSubtitle,
-              tokens: tokens,
-              actionLabel: isModelError ? 'Retry' : null,
-              showSpinner: isModelLoading,
-              onAction: isModelError
-                  ? () => ref.invalidate(birdNetInitProvider)
-                  : null,
-            ),
-            Divider(height: 1, indent: 52, color: tokens.border),
-            _StatusSheetRow(
-              icon: Icons.sd_storage_rounded,
-              iconColor: storageColor,
-              title: 'Storage',
-              subtitle: storageSubtitle,
-              tokens: tokens,
-              actionLabel: storageLow ? 'Clean up' : null,
-              onAction: storageLow
-                  ? () => _jumpToSettings(SettingsJumpTarget.storage)
-                  : null,
-            ),
-            Divider(height: 1, indent: 52, color: tokens.border),
-            _StatusSheetRow(
-              icon: batteryIcon,
-              iconColor: batteryColor,
-              title: 'Battery',
-              subtitle: batterySubtitle,
-              tokens: tokens,
-              actionLabel: batteryOptOn ? 'Turn off' : null,
-              highlightAction: batteryOptOn,
-              onAction: batteryOptOn ? _requestBatteryUnrestricted : null,
-            ),
-            Divider(height: 1, indent: 52, color: tokens.border),
-            _StatusSheetRow(
-              icon: davIcon,
-              iconColor: davColor,
-              title: 'WebDAV',
-              subtitle: davSubtitle,
-              tokens: tokens,
-              actionLabel: davNeedsAttention
-                  ? (davConfigured ? 'Review' : 'Set up')
-                  : (pendingCount > 0 ? 'Sync now' : null),
-              highlightAction: davNeedsAttention,
-              showSpinner: _syncing,
-              onAction: davNeedsAttention
-                  ? () => _jumpToSettings(SettingsJumpTarget.webDav)
-                  : (pendingCount > 0 && !_syncing
-                        ? () => _syncNow(dav)
-                        : null),
-            ),
-          ],
+        Divider(height: 1, indent: dividerIndent, color: tokens.border),
+        _StatusSheetRow(
+          icon: Icons.memory_rounded,
+          iconColor: modelColor,
+          title: 'Model',
+          subtitle: modelSubtitle,
+          tokens: tokens,
+          compact: compact,
+          actionLabel: isModelError ? 'Retry' : null,
+          showSpinner: isModelLoading,
+          onAction: isModelError
+              ? () => ref.invalidate(birdNetInitProvider)
+              : null,
         ),
-      ),
+        Divider(height: 1, indent: dividerIndent, color: tokens.border),
+        _StatusSheetRow(
+          icon: Icons.sd_storage_rounded,
+          iconColor: storageColor,
+          title: 'Storage',
+          subtitle: storageSubtitle,
+          tokens: tokens,
+          compact: compact,
+          actionLabel: storageLow ? 'Clean up' : null,
+          onAction: storageLow
+              ? () => _jumpToSettings(SettingsJumpTarget.storage)
+              : null,
+        ),
+        Divider(height: 1, indent: dividerIndent, color: tokens.border),
+        _StatusSheetRow(
+          icon: batteryIcon,
+          iconColor: batteryColor,
+          title: 'Battery',
+          subtitle: batterySubtitle,
+          tokens: tokens,
+          compact: compact,
+          actionLabel: batteryOptOn ? 'Turn off' : null,
+          highlightAction: batteryOptOn,
+          onAction: batteryOptOn ? _requestBatteryUnrestricted : null,
+        ),
+        Divider(height: 1, indent: dividerIndent, color: tokens.border),
+        _StatusSheetRow(
+          icon: davIcon,
+          iconColor: davColor,
+          title: 'WebDAV',
+          subtitle: davSubtitle,
+          tokens: tokens,
+          compact: compact,
+          actionLabel: davNeedsAttention
+              ? (davConfigured ? 'Review' : 'Set up')
+              : (pendingCount > 0 ? 'Sync now' : null),
+          highlightAction: davNeedsAttention,
+          showSpinner: _syncing,
+          onAction: davNeedsAttention
+              ? () => _jumpToSettings(SettingsJumpTarget.webDav)
+              : (pendingCount > 0 && !_syncing ? () => _syncNow(dav) : null),
+        ),
+      ],
     );
   }
 }
@@ -336,6 +390,7 @@ class _StatusSheetRow extends StatelessWidget {
   final String subtitle;
   final ChehakTokens tokens;
   final String? actionLabel;
+  final bool compact;
   final bool highlightAction;
   final bool showSpinner;
   final VoidCallback? onAction;
@@ -346,6 +401,7 @@ class _StatusSheetRow extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.tokens,
+    this.compact = false,
     this.actionLabel,
     this.highlightAction = false,
     this.showSpinner = false,
@@ -355,12 +411,15 @@ class _StatusSheetRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 14,
+        vertical: compact ? 7.5 : 11,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(icon, size: 22, color: iconColor),
-          const SizedBox(width: 14),
+          Icon(icon, size: compact ? 19 : 22, color: iconColor),
+          SizedBox(width: compact ? 12 : 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -368,16 +427,18 @@ class _StatusSheetRow extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: compact ? 13 : 14,
                     fontWeight: FontWeight.w700,
                     color: tokens.text,
                   ),
                 ),
-                const SizedBox(height: 1.5),
+                SizedBox(height: compact ? 0.5 : 1.5),
                 Text(
                   subtitle,
+                  maxLines: compact ? 1 : 3,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: compact ? 11.5 : 12,
                     height: 1.25,
                     color: tokens.muted,
                   ),
@@ -388,8 +449,8 @@ class _StatusSheetRow extends StatelessWidget {
           if (showSpinner) ...[
             const SizedBox(width: 10),
             SizedBox(
-              width: 16,
-              height: 16,
+              width: compact ? 14 : 16,
+              height: compact ? 14 : 16,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
                 color: iconColor,
@@ -404,14 +465,14 @@ class _StatusSheetRow extends StatelessWidget {
                 onTap: onAction,
                 borderRadius: BorderRadius.circular(999),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6.5,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 10 : 12,
+                    vertical: compact ? 4.5 : 6.5,
                   ),
                   child: Text(
                     actionLabel!,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: compact ? 11.5 : 12,
                       fontWeight: FontWeight.w700,
                       color: highlightAction
                           ? tokens.warningFg

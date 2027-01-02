@@ -13,6 +13,7 @@ class WeatherSummaryLine extends StatelessWidget {
   final String fallbackText;
   final ChehakTokens tokens;
   final bool expand;
+  final bool muted;
   final Key? semanticsKey;
   final Key? contentKey;
 
@@ -26,6 +27,7 @@ class WeatherSummaryLine extends StatelessWidget {
     required this.tokens,
     this.fallbackText = 'Weather unavailable',
     this.expand = true,
+    this.muted = false,
     this.semanticsKey,
     this.contentKey,
   });
@@ -37,6 +39,7 @@ class WeatherSummaryLine extends StatelessWidget {
     required ChehakTokens tokens,
     String fallbackText = 'Weather unavailable',
     bool expand = true,
+    bool muted = false,
     Key? semanticsKey,
     Key? contentKey,
   }) {
@@ -72,6 +75,7 @@ class WeatherSummaryLine extends StatelessWidget {
       tokens: tokens,
       fallbackText: fallbackText,
       expand: expand,
+      muted: muted,
       semanticsKey: semanticsKey,
       contentKey: contentKey,
     );
@@ -82,9 +86,9 @@ class WeatherSummaryLine extends StatelessWidget {
     final items = <Widget>[];
     final labels = <String>[];
     final metadataStyle = TextStyle(
-      fontSize: 13,
+      fontSize: muted ? 12 : 13,
       fontWeight: FontWeight.w400,
-      color: tokens.text,
+      color: muted ? tokens.muted : tokens.text,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
@@ -93,14 +97,18 @@ class WeatherSummaryLine extends StatelessWidget {
       final children = <Widget>[];
       if (items.isNotEmpty) {
         children.addAll([
-          const SizedBox(width: 6),
+          SizedBox(width: muted ? 5 : 6),
           Text('•', style: metadataStyle),
-          const SizedBox(width: 6),
+          SizedBox(width: muted ? 5 : 6),
         ]);
       }
       children.addAll([
-        Icon(icon, size: 15, color: tokens.muted),
-        const SizedBox(width: 6),
+        Icon(
+          icon,
+          size: muted ? 13.5 : 15,
+          color: muted ? tokens.mutedSoft : tokens.muted,
+        ),
+        SizedBox(width: muted ? 4 : 6),
         Text(value, maxLines: 1, softWrap: false, style: metadataStyle),
       ]);
       items.add(Row(mainAxisSize: MainAxisSize.min, children: children));

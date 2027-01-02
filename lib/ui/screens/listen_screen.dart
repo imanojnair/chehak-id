@@ -239,6 +239,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen>
           ListenStatusBar(
             batteryOptIgnored: _batteryOptIgnored,
             onRefreshPermissions: _checkPermissions,
+            isActive: isLiveActive || isAutoRunning,
           ),
           Expanded(
             child: AnimatedSwitcher(

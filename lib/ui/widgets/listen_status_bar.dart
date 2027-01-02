@@ -11,18 +11,19 @@ import '../../state/app_providers.dart';
 import 'system_status_sheet.dart';
 import 'weather_summary_line.dart';
 
-/// Pure 5-icon readiness strip (GPS, Model, Storage, Battery, WebDAV)
-/// paired with a slim weather summary row across Idle, Active Live,
-/// and Active Auto states. Tapping any icon opens the unified
-/// [showSystemStatusSheet] bottom sheet.
+/// Pure 5-icon readiness pill (GPS, Model, Storage, Battery, WebDAV) with an
+/// inline expandable status panel and a separate muted weather line beneath
+/// the pill (hidden while expanded). Auto-collapses when recording starts.
 class ListenStatusBar extends ConsumerStatefulWidget {
   final bool batteryOptIgnored;
   final VoidCallback onRefreshPermissions;
+  final bool isActive;
 
   const ListenStatusBar({
     super.key,
     required this.batteryOptIgnored,
     required this.onRefreshPermissions,
+    this.isActive = false,
   });
 
   @override
@@ -34,6 +35,7 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
   Timer? _healthPollTimer;
   bool _refreshingWeather = false;
   bool _appActive = true;
+  bool _expanded = false;
 
   @override
   void initState() {
@@ -42,6 +44,14 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
     _healthPollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted && _appActive) ref.invalidate(deviceHealthProvider);
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ListenStatusBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive && _expanded) {
+      _expanded = false;
+    }
   }
 
   @override
@@ -56,12 +66,12 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
     super.dispose();
   }
 
-  void _openSystemStatus() {
-    showSystemStatusSheet(
-      context,
-      batteryOptIgnored: widget.batteryOptIgnored,
-      onRefreshPermissions: widget.onRefreshPermissions,
-    );
+  void _toggleExpanded() {
+    final next = !_expanded;
+    setState(() => _expanded = next);
+    if (next) {
+      ref.invalidate(deviceHealthProvider);
+    }
   }
 
   Future<void> _refreshWeather(bool hasCoords) async {
@@ -166,141 +176,185 @@ class _ListenStatusBarState extends ConsumerState<ListenStatusBar>
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-      child: Container(
-        decoration: BoxDecoration(
-          color: tokens.glassFill,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: tokens.border),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 5-icon readiness strip (tapping any icon opens System Status sheet)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-              child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Rounded pill exclusively for the 5 system-health icons + chevron,
+          // expanding smoothly inline to reveal the 5 compact status rows.
+          Material(
+            color: tokens.glassFill,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: tokens.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _StatusIconCell(
-                    icon: Icons.public_rounded,
-                    iconColor: gpsColor,
-                    pulse: isAcquiringGps,
-                    tooltip: 'System Status',
-                    onTap: _openSystemStatus,
+                  Semantics(
+                    button: true,
+                    expanded: _expanded,
+                    label: _expanded
+                        ? 'Collapse system status'
+                        : 'Expand system status',
+                    child: InkWell(
+                      onTap: _toggleExpanded,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+                        child: Row(
+                          children: [
+                            _StatusIconCell(
+                              icon: Icons.public_rounded,
+                              iconColor: gpsColor,
+                              pulse: isAcquiringGps,
+                            ),
+                            _StatusIconCell(
+                              icon: Icons.memory_rounded,
+                              iconColor: modelColor,
+                              pulse: isModelListening || isModelLoading,
+                            ),
+                            _StatusIconCell(
+                              icon: Icons.sd_storage_rounded,
+                              iconColor: storageColor,
+                              pulse: false,
+                            ),
+                            _StatusIconCell(
+                              icon: batteryIcon,
+                              iconColor: batteryColor,
+                              pulse: isCharging,
+                            ),
+                            _StatusIconCell(
+                              icon: davIcon,
+                              iconColor: davColor,
+                              pulse: false,
+                            ),
+                            const SizedBox(width: 2),
+                            AnimatedRotation(
+                              turns: _expanded ? 0.5 : 0.0,
+                              duration: const Duration(milliseconds: 200),
+                              curve: Curves.easeOutCubic,
+                              child: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 19,
+                                color: tokens.mutedSoft,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                  _StatusIconCell(
-                    icon: Icons.memory_rounded,
-                    iconColor: modelColor,
-                    pulse: isModelListening || isModelLoading,
-                    tooltip: 'System Status',
-                    onTap: _openSystemStatus,
-                  ),
-                  _StatusIconCell(
-                    icon: Icons.sd_storage_rounded,
-                    iconColor: storageColor,
-                    pulse: false,
-                    tooltip: 'System Status',
-                    onTap: _openSystemStatus,
-                  ),
-                  _StatusIconCell(
-                    icon: batteryIcon,
-                    iconColor: batteryColor,
-                    pulse: isCharging,
-                    tooltip: 'System Status',
-                    onTap: _openSystemStatus,
-                  ),
-                  _StatusIconCell(
-                    icon: davIcon,
-                    iconColor: davColor,
-                    pulse: false,
-                    tooltip: 'System Status',
-                    onTap: _openSystemStatus,
-                  ),
+                  if (_expanded) ...[
+                    Divider(height: 1, color: tokens.border),
+                    SystemStatusRows(
+                      compact: true,
+                      batteryOptIgnored: widget.batteryOptIgnored,
+                      onRefreshPermissions: widget.onRefreshPermissions,
+                      onBeforeSettingsJump: () {
+                        if (mounted) setState(() => _expanded = false);
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
-            Divider(height: 1, color: tokens.border),
-            // Slim weather summary row
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Consumer(
-                builder: (context, ref, _) {
-                  final weatherAsync = ref.watch(weatherSnapshotProvider);
-                  final weather = weatherAsync.value;
-                  final isWeatherLoading =
-                      _refreshingWeather ||
-                      weatherAsync.isLoading ||
-                      weatherAsync.isRefreshing;
-                  return Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Flexible(
-                        child: WeatherSummaryLine.fromSnapshot(
-                          weather: settings.weatherEnabled ? weather : null,
-                          useMetricUnits: settings.useMetricUnits,
-                          tokens: tokens,
-                          expand: false,
-                          fallbackText: !settings.weatherEnabled
-                              ? 'Weather disabled'
-                              : 'Weather unavailable (Offline)',
-                        ),
-                      ),
-                      if (!settings.weatherEnabled) ...[
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: 'Open Weather Lookup settings',
-                          child: InkWell(
-                            onTap: () {
-                              ref
-                                  .read(settingsJumpProvider.notifier)
-                                  .jumpTo(SettingsJumpTarget.weatherLookup);
-                              ref.read(activeTabProvider.notifier).setTab(3);
-                            },
-                            borderRadius: BorderRadius.circular(999),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                Icons.refresh_rounded,
-                                size: 15,
-                                color: tokens.muted,
+          ),
+          // Plain muted weather line outside/below the pill; hidden while expanded.
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: _expanded
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 7, 8, 2),
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final weatherAsync = ref.watch(weatherSnapshotProvider);
+                        final weather = weatherAsync.value;
+                        final isWeatherLoading =
+                            _refreshingWeather ||
+                            weatherAsync.isLoading ||
+                            weatherAsync.isRefreshing;
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: WeatherSummaryLine.fromSnapshot(
+                                weather: settings.weatherEnabled
+                                    ? weather
+                                    : null,
+                                useMetricUnits: settings.useMetricUnits,
+                                tokens: tokens,
+                                expand: false,
+                                muted: true,
+                                fallbackText: !settings.weatherEnabled
+                                    ? 'Weather disabled'
+                                    : 'Weather unavailable (Offline)',
                               ),
                             ),
-                          ),
-                        ),
-                      ] else if (weather == null) ...[
-                        const SizedBox(width: 6),
-                        if (isWeatherLoading)
-                          SizedBox(
-                            width: 13,
-                            height: 13,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.7,
-                              color: tokens.accent,
-                            ),
-                          )
-                        else
-                          Tooltip(
-                            message: 'Refresh weather',
-                            child: InkWell(
-                              onTap: () => _refreshWeather(hasCoords),
-                              borderRadius: BorderRadius.circular(999),
-                              child: Padding(
-                                padding: const EdgeInsets.all(2),
-                                child: Icon(
-                                  Icons.refresh_rounded,
-                                  size: 15,
-                                  color: tokens.muted,
+                            if (!settings.weatherEnabled) ...[
+                              const SizedBox(width: 4),
+                              Tooltip(
+                                message: 'Open Weather Lookup settings',
+                                child: InkWell(
+                                  onTap: () {
+                                    ref
+                                        .read(settingsJumpProvider.notifier)
+                                        .jumpTo(
+                                          SettingsJumpTarget.weatherLookup,
+                                        );
+                                    ref.read(activeTabProvider.notifier).setTab(3);
+                                  },
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Icons.refresh_rounded,
+                                      size: 14,
+                                      color: tokens.mutedSoft,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
-                      ],
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+                            ] else if (weather == null) ...[
+                              const SizedBox(width: 4),
+                              if (isWeatherLoading)
+                                SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.6,
+                                    color: tokens.muted,
+                                  ),
+                                )
+                              else
+                                Tooltip(
+                                  message: 'Refresh weather',
+                                  child: InkWell(
+                                    onTap: () => _refreshWeather(hasCoords),
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(2),
+                                      child: Icon(
+                                        Icons.refresh_rounded,
+                                        size: 14,
+                                        color: tokens.mutedSoft,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -310,15 +364,11 @@ class _StatusIconCell extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
   final bool pulse;
-  final String tooltip;
-  final VoidCallback onTap;
 
   const _StatusIconCell({
     required this.icon,
     required this.iconColor,
     required this.pulse,
-    required this.tooltip,
-    required this.onTap,
   });
 
   @override
@@ -327,17 +377,9 @@ class _StatusIconCell extends StatelessWidget {
         ? _PulsingIcon(icon: icon, color: iconColor)
         : Icon(icon, size: 19, color: iconColor);
     return Expanded(
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: iconWidget,
-          ),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: iconWidget,
       ),
     );
   }
