@@ -21,6 +21,8 @@ class SessionSyncStatusBadge extends StatelessWidget {
   final IconData? iconOverride;
   final Color? backgroundColorOverride;
   final Color? foregroundColorOverride;
+  final Color? borderColorOverride;
+  final double borderWidthOverride;
 
   const SessionSyncStatusBadge({
     super.key,
@@ -32,6 +34,8 @@ class SessionSyncStatusBadge extends StatelessWidget {
     this.iconOverride,
     this.backgroundColorOverride,
     this.foregroundColorOverride,
+    this.borderColorOverride,
+    this.borderWidthOverride = 1.0,
   });
 
   static String tooltipFor(
@@ -113,15 +117,24 @@ class SessionSyncStatusBadge extends StatelessWidget {
     final bg = backgroundColorOverride ?? statusBg;
     final fg = foregroundColorOverride ?? statusFg;
     final showSpinner = effectiveStatus == SessionUploadStatus.uploading;
+    final hasBorder = borderColorOverride != null;
+    final hPad = (compact ? 8.0 : 10.0) - (hasBorder ? borderWidthOverride : 0);
+    final vPad = (compact ? 3.0 : 4.0) - (hasBorder ? borderWidthOverride : 0);
     return Container(
       key: containerKey,
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 8 : 10,
-        vertical: compact ? 3 : 4,
+        horizontal: hPad > 0 ? hPad : 0,
+        vertical: vPad > 0 ? vPad : 0,
       ),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
+        border: hasBorder
+            ? Border.all(
+                color: borderColorOverride!,
+                width: borderWidthOverride,
+              )
+            : null,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

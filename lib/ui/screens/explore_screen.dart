@@ -11,6 +11,7 @@ import '../../services/database_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/bird_placeholder_logo.dart';
 import '../widgets/chehak_masthead.dart';
+import '../widgets/detection_stat_chips.dart';
 import '../widgets/rare_discovery_overlay.dart';
 import '../widgets/species_profile_sheet.dart';
 
@@ -1220,22 +1221,22 @@ class _CollectorBirdCardState extends ConsumerState<_CollectorBirdCard> {
                       ),
                     ),
                     if (isFound) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '${(widget.stat!.maxConfidence * 100).round()}% · ${widget.stat!.count}×',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          height: 1.15,
-                          color: isRare
-                              ? palette.rareStar
-                              : (isUncommon
-                                    ? palette.uncommonStar
-                                    : palette.commonStar),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          DetectionCountLabel(
+                            count: widget.stat!.count,
+                            tokens: tokens,
+                          ),
+                          ConfidenceTonalPill(
+                            confidence: widget.stat!.maxConfidence,
+                            tokens: tokens,
+                            isMax: true,
+                          ),
+                        ],
                       ),
                     ],
                   ],

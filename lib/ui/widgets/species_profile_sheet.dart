@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -128,34 +129,9 @@ class _SpeciesProfileSheetState extends ConsumerState<SpeciesProfileSheet> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (displayFile != null) ...[
-                              ImageFiltered(
-                                imageFilter: ImageFilter.blur(
-                                  sigmaX: 18,
-                                  sigmaY: 18,
-                                  tileMode: TileMode.mirror,
-                                ),
-                                child: Image.file(
-                                  displayFile,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.center,
-                                  gaplessPlayback: true,
-                                  errorBuilder: (_, _, _) =>
-                                      const SizedBox.shrink(),
-                                ),
-                              ),
-                              ColoredBox(
-                                color: Colors.black.withValues(alpha: 0.14),
-                              ),
-                              Image.file(
-                                displayFile,
-                                fit: BoxFit.contain,
-                                alignment: Alignment.center,
-                                gaplessPlayback: true,
-                                errorBuilder: (_, _, _) =>
-                                    const BirdPlaceholderLogo(),
-                              ),
-                            ] else
+                            if (displayFile != null)
+                              _AdaptiveBirdPhoto(file: displayFile)
+                            else
                               const BirdPlaceholderLogo(),
                             if (loadingFull)
                               Positioned(
@@ -323,6 +299,142 @@ class _SpeciesProfileSheetState extends ConsumerState<SpeciesProfileSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Renders a bird photo inside the profile sheet frame:
+/// - When the photo's aspect ratio is close to the rendered frame (within 25%,
+///   e.g. `4:3`, `5:4`, `3:2`, `16:10`), crops cleanly with [BoxFit.cover].
+/// - Otherwise (portrait or very wide shots), shows a blurred copy as the
+///   backdrop with the unclipped [BoxFit.contain] photo centered on top.
+class _AdaptiveBirdPhoto extends StatefulWidget {
+  final File file;
+
+  const _AdaptiveBirdPhoto({required this.file});
+
+  @override
+  State<_AdaptiveBirdPhoto> createState() => _AdaptiveBirdPhotoState();
+}
+
+class _AdaptiveBirdPhotoState extends State<_AdaptiveBirdPhoto> {
+  static const double _maxCoverAspectMismatch = 1.25;
+
+  ImageStream? _imageStream;
+  ImageStreamListener? _listener;
+  double? _imageAspectRatio;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resolveImage();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AdaptiveBirdPhoto oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.file.path != widget.file.path) {
+      _resolveImage();
+    }
+  }
+
+  void _resolveImage() {
+    _detachListener();
+    final provider = FileImage(widget.file);
+    final stream = provider.resolve(createLocalImageConfiguration(context));
+    final listener = ImageStreamListener(
+      (imageInfo, synchronousCall) {
+        final height = imageInfo.image.height;
+        if (height <= 0 || !mounted) return;
+        final ratio = imageInfo.image.width / height;
+        if (_imageAspectRatio == ratio) return;
+        if (synchronousCall) {
+          _imageAspectRatio = ratio;
+        } else {
+          setState(() => _imageAspectRatio = ratio);
+        }
+      },
+      onError: (_, _) {
+        // Rendered Image.file handles fallback via errorBuilder.
+      },
+    );
+    _imageStream = stream;
+    _listener = listener;
+    stream.addListener(listener);
+  }
+
+  void _detachListener() {
+    final stream = _imageStream;
+    final listener = _listener;
+    if (stream != null && listener != null) {
+      stream.removeListener(listener);
+    }
+    _imageStream = null;
+    _listener = null;
+  }
+
+  @override
+  void dispose() {
+    _detachListener();
+    super.dispose();
+  }
+
+  bool _shouldCropToFill(double frameRatio) {
+    final imageRatio = _imageAspectRatio;
+    if (imageRatio == null || frameRatio <= 0 || imageRatio <= 0) {
+      return true;
+    }
+    final mismatch = imageRatio > frameRatio
+        ? imageRatio / frameRatio
+        : frameRatio / imageRatio;
+    return mismatch <= _maxCoverAspectMismatch;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final frameRatio = constraints.maxHeight > 0
+            ? constraints.maxWidth / constraints.maxHeight
+            : 4 / 3;
+        if (_shouldCropToFill(frameRatio)) {
+          return Image.file(
+            widget.file,
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => const BirdPlaceholderLogo(),
+          );
+        }
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: 18,
+                sigmaY: 18,
+                tileMode: TileMode.mirror,
+              ),
+              child: Image.file(
+                widget.file,
+                fit: BoxFit.cover,
+                alignment: Alignment.center,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+            ColoredBox(color: Colors.black.withValues(alpha: 0.14)),
+            Image.file(
+              widget.file,
+              fit: BoxFit.contain,
+              alignment: Alignment.center,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const BirdPlaceholderLogo(),
+            ),
+          ],
+        );
+      },
     );
   }
 }

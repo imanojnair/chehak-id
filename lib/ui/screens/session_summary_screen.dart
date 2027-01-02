@@ -21,6 +21,7 @@ import '../../services/wav_utils.dart';
 import '../../services/webdav_service.dart';
 import '../../state/app_providers.dart';
 import '../widgets/bird_placeholder_logo.dart';
+import '../widgets/detection_stat_chips.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/mini_bird_icon.dart';
 import '../widgets/session_sync_status_badge.dart';
@@ -688,6 +689,12 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
         );
       }),
     );
+    final webDavConfigured = ref.watch(
+      webDavConfigProvider.select((a) {
+        final d = a.value;
+        return d != null && d.enabled && d.isConfigured;
+      }),
+    );
     final speciesNames = _detections
         .map(
           (d) => d.scientificName.trim().isNotEmpty
@@ -964,8 +971,11 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                                 ),
                                                 spacing: 6,
                                                 runSpacing: 4,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
                                                 children: [
                                                   _SessionTypePill(
+                                                    mode: _session.mode,
                                                     label: _session
                                                         .modeDisplayLabel,
                                                   ),
@@ -973,6 +983,8 @@ class _SessionSummaryScreenState extends ConsumerState<SessionSummaryScreen> {
                                                     status: _session
                                                         .webdavUploadStatus,
                                                     uploading: _uploading,
+                                                    webDavConfigured:
+                                                        webDavConfigured,
                                                     onPressed: _uploading
                                                         ? null
                                                         : _uploadToWebDav,
@@ -1423,11 +1435,13 @@ class _CompactMetadataLine extends StatelessWidget {
 class _SessionSyncStatePill extends StatelessWidget {
   final SessionUploadStatus status;
   final bool uploading;
+  final bool webDavConfigured;
   final VoidCallback? onPressed;
 
   const _SessionSyncStatePill({
     required this.status,
     this.uploading = false,
+    this.webDavConfigured = false,
     this.onPressed,
   });
 
@@ -1448,18 +1462,28 @@ class _SessionSyncStatePill extends StatelessWidget {
     );
 
     if (isLocal) {
+      final actionLabel = webDavConfigured ? 'Sync' : 'Set up Sync';
+      final actionTooltip = webDavConfigured
+          ? 'Upload to WebDAV'
+          : 'Set up WebDAV sync';
       final syncBadge = SessionSyncStatusBadge(
         key: const ValueKey('session-sync-action-pill'),
         containerKey: const ValueKey('sync-action-pill'),
         status: SessionUploadStatus.notUploaded,
-        labelOverride: 'Sync',
+        labelOverride: actionLabel,
         iconOverride: Icons.cloud_upload_outlined,
-        backgroundColorOverride: tokens.accent,
-        foregroundColorOverride: Colors.white,
+        backgroundColorOverride: Colors.transparent,
+        foregroundColorOverride: webDavConfigured
+            ? tokens.accentText
+            : tokens.muted,
+        borderColorOverride: webDavConfigured
+            ? tokens.accent
+            : tokens.borderStrong,
       );
       return Wrap(
         spacing: 6,
         runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Semantics(
             container: true,
@@ -1475,10 +1499,12 @@ class _SessionSyncStatePill extends StatelessWidget {
           Semantics(
             button: true,
             enabled: canUpload,
-            label: 'Upload to WebDAV',
-            hint: 'Upload this session to WebDAV',
+            label: actionTooltip,
+            hint: webDavConfigured
+                ? 'Upload this session to WebDAV'
+                : 'Configure WebDAV in Settings to sync sessions',
             child: Tooltip(
-              message: 'Upload to WebDAV',
+              message: actionTooltip,
               child: InkWell(
                 key: const ValueKey('session-upload-pill'),
                 onTap: canUpload ? onPressed : null,
@@ -1521,9 +1547,16 @@ class _SessionSyncStatePill extends StatelessWidget {
 }
 
 class _SessionTypePill extends StatelessWidget {
+  final SessionMode mode;
   final String label;
 
-  const _SessionTypePill({required this.label});
+  const _SessionTypePill({required this.mode, required this.label});
+
+  IconData _iconForMode() => switch (mode) {
+    SessionMode.live => Icons.mic_rounded,
+    SessionMode.scheduled => Icons.schedule_rounded,
+    SessionMode.file => Icons.audio_file_rounded,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -1531,18 +1564,26 @@ class _SessionTypePill extends StatelessWidget {
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
     return Container(
       key: const ValueKey('session-mode-pill'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: tokens.accentSoft,
+        color: tokens.surfaceTint,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tokens.border, width: 1.0),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: tokens.accentText,
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_iconForMode(), size: 13, color: tokens.muted),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: tokens.text,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1892,43 +1933,6 @@ class _SpeciesThumbnailState extends ConsumerState<_SpeciesThumbnail> {
   Widget _fallback(ChehakTokens tokens) => const BirdPlaceholderLogo();
 }
 
-class _ConfidenceTonalPill extends StatelessWidget {
-  final double confidence;
-  final ChehakTokens tokens;
-  final String label;
-
-  const _ConfidenceTonalPill({
-    required this.confidence,
-    required this.tokens,
-    this.label = 'Confidence',
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final pct = (confidence * 100).round();
-    final isStrong = confidence >= 0.75;
-    final bg = isStrong ? tokens.accentSoft : tokens.warningBg;
-    final fg = isStrong ? tokens.accentText : tokens.warningFg;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        '$label: $pct%',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: fg,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    );
-  }
-}
-
 class _SpeciesGroupCard extends StatelessWidget {
   final _SpeciesGroup group;
   final ChehakTokens tokens;
@@ -2022,32 +2026,14 @@ class _SpeciesGroupCard extends StatelessWidget {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.graphic_eq_rounded,
-                                  size: 14,
-                                  color: tokens.muted,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '$callCount ${callCount == 1 ? 'detection' : 'detections'}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: tokens.text,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                            DetectionCountLabel(
+                              count: callCount,
+                              tokens: tokens,
                             ),
-                            _ConfidenceTonalPill(
+                            ConfidenceTonalPill(
                               confidence: group.peakConfidence,
                               tokens: tokens,
-                              label: 'Max Confidence',
+                              isMax: true,
                             ),
                           ],
                         ),
@@ -2245,9 +2231,10 @@ class _TimelineDetectionRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _ConfidenceTonalPill(
+          ConfidenceTonalPill(
             confidence: detection.confidence,
             tokens: tokens,
+            compact: true,
           ),
           if (onPlay != null) ...[
             const SizedBox(width: 8),
