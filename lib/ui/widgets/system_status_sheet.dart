@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -58,6 +59,33 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
     final gb = bytes / (1024 * 1024 * 1024);
     if (gb >= 10) return '${gb.toStringAsFixed(0)} GB';
     return '${gb.toStringAsFixed(1)} GB';
+  }
+
+  Future<void> _handleGpsRefresh() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        await Geolocator.openLocationSettings();
+        return;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        await openAppSettings();
+        return;
+      }
+
+      if (!mounted) return;
+      await ref.read(appSettingsProvider.notifier).refreshLocation();
+    } catch (_) {
+      // Unsupported on non-Android platforms or headless tests.
+    } finally {
+      widget.onRefreshPermissions();
+    }
   }
 
   Future<void> _requestBatteryUnrestricted() async {
@@ -238,9 +266,7 @@ class _SystemStatusSheetState extends ConsumerState<_SystemStatusSheet> {
               tokens: tokens,
               actionLabel: isAcquiringGps ? null : 'Refresh',
               showSpinner: isAcquiringGps,
-              onAction: isAcquiringGps
-                  ? null
-                  : () => ref.read(appSettingsProvider.notifier).refreshLocation(),
+              onAction: isAcquiringGps ? null : _handleGpsRefresh,
             ),
             Divider(height: 1, indent: 52, color: tokens.border),
             _StatusSheetRow(

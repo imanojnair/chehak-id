@@ -5,14 +5,57 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import 'glass_surface.dart';
 
+/// Shared brand wordmark: **Chehak** in bold serif + *ID* in italic accent.
+class ChehakWordmark extends StatelessWidget {
+  final double fontSize;
+  final TextAlign textAlign;
+
+  const ChehakWordmark({
+    super.key,
+    this.fontSize = 21,
+    this.textAlign = TextAlign.start,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens =
+        Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
+    return RichText(
+      textAlign: textAlign,
+      text: TextSpan(
+        style: TextStyle(
+          fontFamily: AppTheme.serifFont,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w700,
+          color: tokens.text,
+          letterSpacing: -0.4,
+        ),
+        children: [
+          const TextSpan(text: 'Chehak '),
+          TextSpan(
+            text: 'ID',
+            style: TextStyle(
+              fontStyle: FontStyle.italic,
+              fontWeight: FontWeight.w400,
+              color: tokens.accent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ChehakMasthead extends StatelessWidget implements PreferredSizeWidget {
   final List<Widget>? extraActions;
   final bool showBackButton;
+  final String? title;
 
   const ChehakMasthead({
     super.key,
     this.extraActions,
     this.showBackButton = false,
+    this.title,
   });
 
   @override
@@ -50,39 +93,35 @@ class ChehakMasthead extends StatelessWidget implements PreferredSizeWidget {
                 ),
                 const SizedBox(width: 6),
               ],
-              Image.asset(
-                'assets/images/chehak_logo.png',
-                height: 36,
-                width: 36,
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) =>
-                    Icon(Icons.eco_rounded, size: 28, color: tokens.accent),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: RichText(
-                  text: TextSpan(
+              if (title != null)
+                Expanded(
+                  child: Text(
+                    title!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: AppTheme.serifFont,
-                      fontSize: 21,
+                      fontSize: 20,
                       fontWeight: FontWeight.w700,
                       color: tokens.text,
-                      letterSpacing: -0.4,
+                      letterSpacing: -0.3,
                     ),
-                    children: [
-                      const TextSpan(text: 'Chehak '),
-                      TextSpan(
-                        text: 'ID',
-                        style: TextStyle(
-                          fontStyle: FontStyle.italic,
-                          fontWeight: FontWeight.w400,
-                          color: tokens.accent,
-                        ),
-                      ),
-                    ],
                   ),
+                )
+              else ...[
+                Image.asset(
+                  'assets/images/chehak_logo.png',
+                  height: 36,
+                  width: 36,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) =>
+                      Icon(Icons.eco_rounded, size: 28, color: tokens.accent),
                 ),
-              ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: ChehakWordmark(fontSize: 21),
+                ),
+              ],
               ...?extraActions,
             ],
           ),

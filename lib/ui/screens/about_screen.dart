@@ -1,49 +1,54 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/birdnet_service.dart';
-import '../../state/app_providers.dart';
 import '../widgets/chehak_masthead.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/support_development_sheet.dart';
 
 /// App information, model specifications, service/asset credits,
 /// and creator attribution.
-class AboutScreen extends ConsumerStatefulWidget {
+class AboutScreen extends StatefulWidget {
   final String initialVersion;
 
   const AboutScreen({super.key, this.initialVersion = '1.0.0'});
 
   @override
-  ConsumerState<AboutScreen> createState() => _AboutScreenState();
+  State<AboutScreen> createState() => _AboutScreenState();
 }
 
-class _AboutScreenState extends ConsumerState<AboutScreen> {
+class _AboutScreenState extends State<AboutScreen> {
   static final Uri _privacyPolicyUri = Uri.parse(
     'https://theluminair.github.io/chehak-id/privacy-policy.html',
   );
+  static final Uri _wikimediaUri = Uri.parse('https://commons.wikimedia.org');
+  static final Uri _openMeteoUri = Uri.parse('https://open-meteo.com');
 
   late String _version = widget.initialVersion;
   String? _buildNumber;
 
-  Future<void> _openPrivacyPolicy(BuildContext context) async {
+  Future<void> _openExternalUri(
+    BuildContext context,
+    Uri uri,
+    String label,
+  ) async {
     try {
       final launched = await launchUrl(
-        _privacyPolicyUri,
+        uri,
         mode: LaunchMode.externalApplication,
       );
       if (!launched && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open privacy policy link.')),
+          SnackBar(content: Text('Could not open $label link.')),
         );
       }
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open privacy policy link.')),
+          SnackBar(content: Text('Could not open $label link.')),
         );
       }
     }
@@ -81,18 +86,12 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<ChehakTokens>() ?? ChehakTokens.light;
-    final modelAsync = ref.watch(birdNetInitProvider);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-
-    final modelStatusLabel = modelAsync.isLoading
-        ? 'Loading'
-        : (modelAsync.hasError ? 'Unavailable' : 'Ready');
-    final modelStatusIsError = modelAsync.hasError;
 
     return ChehakGlassBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: const ChehakMasthead(showBackButton: true),
+        appBar: const ChehakMasthead(showBackButton: true, title: 'About'),
         body: ListView(
           padding: EdgeInsets.fromLTRB(16, 14, 16, 28 + bottomInset),
           children: [
@@ -126,43 +125,18 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    'Chehak ID',
-                    style: TextStyle(
-                      fontFamily: AppTheme.serifFont,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.text,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Offline-first acoustic bird identification',
+                  const ChehakWordmark(
+                    fontSize: 24,
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: tokens.muted),
                   ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 4.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.accentSoft,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: tokens.accent.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Text(
-                      _versionBadge,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.accentText,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _versionBadge,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.mutedSoft,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -177,10 +151,10 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                         'Created with',
                         style: TextStyle(fontSize: 13, color: tokens.text),
                       ),
-                      const Icon(
+                      Icon(
                         Icons.favorite_rounded,
                         size: 15,
-                        color: Color(0xFFB3261E),
+                        color: tokens.accent,
                       ),
                       Text(
                         'for bird lovers everywhere',
@@ -269,57 +243,13 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'BirdNET+',
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: tokens.text,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: modelStatusIsError
-                                        ? tokens.dangerBg
-                                        : tokens.accentSoft,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: modelStatusIsError
-                                              ? tokens.dangerFg
-                                              : tokens.accent,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        modelStatusLabel,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: modelStatusIsError
-                                              ? tokens.dangerFg
-                                              : tokens.accentText,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                            Text(
+                              'BirdNET+',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.text,
+                              ),
                             ),
                             const SizedBox(height: 2),
                             Text(
@@ -331,39 +261,28 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                               ),
                             ),
                             const SizedBox(height: 10),
-                            Container(
-                              decoration: BoxDecoration(
-                                color: tokens.surfaceTint,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: tokens.border),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _NestedModelRow(
-                                    label: 'Acoustic Model',
-                                    value: 'BirdNET+ V3.0.1 Global 12K',
-                                    meta:
-                                        'Pruned FP16 • 11,725 classes • 32 kHz / 3.0s',
-                                    tokens: tokens,
-                                  ),
-                                  Divider(height: 1, color: tokens.border),
-                                  _NestedModelRow(
-                                    label: 'Geographic Model',
-                                    value: BirdNetService.geoModelDisplayName,
-                                    meta:
-                                        'FP16 • 17,612 species • Location & season filter',
-                                    tokens: tokens,
-                                  ),
-                                  Divider(height: 1, color: tokens.border),
-                                  _NestedModelRow(
-                                    label: 'Runtime',
-                                    value: 'On-device TensorFlow Lite',
-                                    meta: 'All audio stays private on your phone',
-                                    tokens: tokens,
-                                  ),
-                                ],
-                              ),
+                            Divider(height: 1, color: tokens.border),
+                            _NestedModelRow(
+                              label: 'Acoustic Model',
+                              value: 'BirdNET+ V3.0.1 Global 12K',
+                              meta:
+                                  'Pruned FP16 • 11,725 classes • 32 kHz / 3.0s',
+                              tokens: tokens,
+                            ),
+                            Divider(height: 1, color: tokens.border),
+                            _NestedModelRow(
+                              label: 'Geographic Model',
+                              value: BirdNetService.geoModelDisplayName,
+                              meta:
+                                  'FP16 • 17,612 species • Location & season filter',
+                              tokens: tokens,
+                            ),
+                            Divider(height: 1, color: tokens.border),
+                            _NestedModelRow(
+                              label: 'Runtime',
+                              value: 'On-device TensorFlow Lite',
+                              meta: 'All audio stays private on your phone',
+                              tokens: tokens,
                             ),
                           ],
                         ),
@@ -375,43 +294,77 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                 _CreditRow(
                   icon: Icons.photo_library_outlined,
                   title: 'Wikimedia Commons',
-                  subtitle:
-                      'Open-license species photography and thumbnails resolved via Wikipedia & Wikimedia Commons (commons.wikimedia.org). Non-commercial and All Rights Reserved photos are excluded; cached images include creator and license attribution.',
+                  subtitlePrefix:
+                      'Open-license species photography and thumbnails resolved via Wikipedia & Wikimedia Commons (',
+                  linkText: 'commons.wikimedia.org',
+                  subtitleSuffix:
+                      '). Non-commercial and All Rights Reserved photos are excluded; cached images include creator and license attribution.',
+                  onLinkTap: () => _openExternalUri(
+                    context,
+                    _wikimediaUri,
+                    'Wikimedia Commons',
+                  ),
                   tokens: tokens,
                 ),
                 Divider(height: 1, color: tokens.border),
                 _CreditRow(
                   icon: Icons.wb_sunny_outlined,
                   title: 'Open-Meteo',
-                  subtitle:
-                      'Current and historical weather snapshots for recording sessions (open-meteo.com).',
+                  subtitlePrefix:
+                      'Current and historical weather snapshots for recording sessions (',
+                  linkText: 'open-meteo.com',
+                  subtitleSuffix: ').',
+                  onLinkTap: () =>
+                      _openExternalUri(context, _openMeteoUri, 'Open-Meteo'),
                   tokens: tokens,
                 ),
               ],
             ),
             const SizedBox(height: 18),
             Center(
-              child: TextButton.icon(
-                onPressed: () => _openPrivacyPolicy(context),
-                style: TextButton.styleFrom(
-                  foregroundColor: tokens.muted,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
+              child: Material(
+                color: tokens.surfaceTint,
+                shape: StadiumBorder(side: BorderSide(color: tokens.border)),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _openExternalUri(
+                    context,
+                    _privacyPolicyUri,
+                    'privacy policy',
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.privacy_tip_outlined,
+                          size: 14.5,
+                          color: tokens.accentText,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Privacy Policy',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.accentText,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Icon(
+                          Icons.open_in_new_rounded,
+                          size: 12.5,
+                          color: tokens.accentText.withValues(alpha: 0.78),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                icon: const Icon(Icons.privacy_tip_outlined, size: 15),
-                label: const Text(
-                  'Privacy Policy',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Chehak ID · Crafted by Manoj Nair',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11.5, color: tokens.mutedSoft),
             ),
           ],
         ),
@@ -478,7 +431,7 @@ class _NestedModelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(11, 8, 11, 8),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -514,21 +467,60 @@ class _NestedModelRow extends StatelessWidget {
   }
 }
 
-class _CreditRow extends StatelessWidget {
+class _CreditRow extends StatefulWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String subtitlePrefix;
+  final String linkText;
+  final String subtitleSuffix;
+  final VoidCallback onLinkTap;
   final ChehakTokens tokens;
 
   const _CreditRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    required this.subtitlePrefix,
+    required this.linkText,
+    required this.subtitleSuffix,
+    required this.onLinkTap,
     required this.tokens,
   });
 
   @override
+  State<_CreditRow> createState() => _CreditRowState();
+}
+
+class _CreditRowState extends State<_CreditRow> {
+  late TapGestureRecognizer _linkRecognizer;
+
+  @override
+  void initState() {
+    super.initState();
+    _linkRecognizer = TapGestureRecognizer()..onTap = widget.onLinkTap;
+  }
+
+  @override
+  void didUpdateWidget(covariant _CreditRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onLinkTap != widget.onLinkTap) {
+      _linkRecognizer.onTap = widget.onLinkTap;
+    }
+  }
+
+  @override
+  void dispose() {
+    _linkRecognizer.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final tokens = widget.tokens;
+    final bodyStyle = TextStyle(
+      fontSize: 12,
+      height: 1.35,
+      color: tokens.muted,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
       child: Row(
@@ -542,7 +534,7 @@ class _CreditRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(9),
               border: Border.all(color: tokens.border),
             ),
-            child: Icon(icon, size: 17, color: tokens.accentText),
+            child: Icon(widget.icon, size: 17, color: tokens.accentText),
           ),
           const SizedBox(width: 11),
           Expanded(
@@ -550,7 +542,7 @@ class _CreditRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  widget.title,
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w600,
@@ -558,12 +550,25 @@ class _CreditRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.35,
-                    color: tokens.muted,
+                Text.rich(
+                  TextSpan(
+                    style: bodyStyle,
+                    children: [
+                      TextSpan(text: widget.subtitlePrefix),
+                      TextSpan(
+                        text: widget.linkText,
+                        recognizer: _linkRecognizer,
+                        style: bodyStyle.copyWith(
+                          color: tokens.accentText,
+                          fontWeight: FontWeight.w600,
+                          decoration: TextDecoration.underline,
+                          decorationColor: tokens.accentText.withValues(
+                            alpha: 0.5,
+                          ),
+                        ),
+                      ),
+                      TextSpan(text: widget.subtitleSuffix),
+                    ],
                   ),
                 ),
               ],
